@@ -19,11 +19,11 @@ jobs:
           fetch-depth: 1
       - name: Import exact source commit, excluding the signing keystore
         env:
-          SOURCE_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+          SOURCE_TOKEN: ${{ secrets.flight_ticket_helper }}
         run: |
           set -euo pipefail
           if [ -z "${SOURCE_TOKEN:-}" ]; then
-            echo "::error::Repository secret SOURCE_TOKEN is missing."
+            echo "::error::Repository secret flight_ticket_helper is missing."
             exit 1
           fi
 
