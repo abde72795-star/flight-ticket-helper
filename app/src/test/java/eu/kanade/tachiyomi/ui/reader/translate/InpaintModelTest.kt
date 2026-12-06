@@ -6,14 +6,19 @@ import org.junit.jupiter.api.Test
 class InpaintModelTest {
 
     @Test
-    fun `arrows cycle endlessly both ways`() {
-        InpaintModel.OPENCV.next(1) shouldBe InpaintModel.HAYAI
-        InpaintModel.HAYAI.next(1) shouldBe InpaintModel.OPENCV
-        InpaintModel.OPENCV.next(-1) shouldBe InpaintModel.HAYAI
+    fun `arrows cycle endlessly between LaMa and OpenCV`() {
+        InpaintModel.OPENCV.next(1) shouldBe InpaintModel.LAMA
+        InpaintModel.LAMA.next(1) shouldBe InpaintModel.OPENCV
+        InpaintModel.OPENCV.next(-1) shouldBe InpaintModel.LAMA
     }
 
     @Test
-    fun `every download is pinned to a full hash`() {
+    fun `old Hayai preference migrates to LaMa`() {
+        InpaintModel.fromId("hayai") shouldBe InpaintModel.LAMA
+    }
+
+    @Test
+    fun `every downloadable model is pinned to a full hash`() {
         InpaintModel.entries.drop(1).forEach { it.sha256.length shouldBe 64 }
     }
 }

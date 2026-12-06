@@ -2,8 +2,8 @@ package eu.kanade.tachiyomi.ui.reader.translate
 
 // KMK -->
 /**
- * Ways of rebuilding the art under lettering. OpenCV needs no download.
- * LaMa (full and int8) were measured on a phone and removed: 14-15 s per text, hot phone, no better than Hayai.
+ * Background restoration engines. The full LaMa model is downloaded on demand inside the app;
+ * OpenCV remains the fast local fallback and requires no model download.
  */
 enum class InpaintModel(
     val id: String,
@@ -14,14 +14,13 @@ enum class InpaintModel(
     val megabytes: Int,
 ) {
     OPENCV("opencv", "OpenCV", "", "", "", 0),
-    HAYAI(
-        "hayai",
-        "Hayai Nano",
-        "hayai_inpaint_nano_512.onnx",
-        "https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano/resolve/" +
-            "85164ed9a23febf7d17ac8a303b89acf78262764/hayai_inpaint_nano_512.onnx",
-        "77780a305b84485df69eac2405fff715efd3ba36bef94ccec552dcda44197f4e",
-        9,
+    LAMA(
+        "lama",
+        "LaMa الكامل",
+        "lama-manga.onnx",
+        "https://huggingface.co/mayocream/lama-manga-onnx/resolve/main/lama-manga.onnx",
+        "4512adab295ee5a5e02ccd1bdf8d45dccbac88309d9cff1532ffd5de876f02a4",
+        198,
     ),
     ;
 
@@ -29,7 +28,11 @@ enum class InpaintModel(
     fun next(step: Int): InpaintModel = entries[(ordinal + step).mod(entries.size)]
 
     companion object {
-        fun fromId(id: String) = entries.firstOrNull { it.id == id } ?: OPENCV
+        // Existing installs that stored the old Hayai id now select LaMa.
+        fun fromId(id: String) = when (id) {
+            "hayai" -> LAMA
+            else -> entries.firstOrNull { it.id == id } ?: OPENCV
+        }
     }
 }
 // KMK <--
