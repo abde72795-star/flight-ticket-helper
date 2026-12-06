@@ -1,5 +1,6 @@
 name: Import exact private build source
 on:
+  workflow_dispatch:
   push:
     branches:
       - exp/ai-tools
@@ -9,7 +10,7 @@ permissions:
 
 jobs:
   import-source:
-    if: startsWith(github.event.head_commit.message, 'BOOTSTRAP-COPY:')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'BOOTSTRAP-COPY:')
     runs-on: ubuntu-24.04
     steps:
       - name: Check out destination
