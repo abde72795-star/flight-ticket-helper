@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.FabPosition
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallExtendedFloatingActionButton
 import androidx.compose.material3.SnackbarHost
@@ -134,6 +136,21 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.math.roundToInt
+
+@Composable
+private fun MangaReadProgress(read: Int, total: Int) {
+    if (total <= 0) return
+    val progress by animateFloatAsState(
+        targetValue = (read.toFloat() / total).coerceIn(0f, 1f),
+        label = "manga-read-progress",
+    )
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(3.dp),
+        color = MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+    )
+}
 
 @Composable
 fun MangaScreen(
@@ -632,6 +649,7 @@ private fun MangaScreenSmallImpl(
                             coverRatio = coverRatio,
                             // KMK <--
                         )
+                        MangaReadProgress(state.chapters.count { it.chapter.read }, state.chapters.size)
                     }
 
                     item(
@@ -1084,6 +1102,7 @@ private fun MangaScreenLargeImpl(
                             coverRatio = coverRatio,
                             // KMK <--
                         )
+                        MangaReadProgress(state.chapters.count { it.chapter.read }, state.chapters.size)
                         MangaActionRow(
                             favorite = state.manga.favorite,
                             trackingCount = state.trackingCount,
