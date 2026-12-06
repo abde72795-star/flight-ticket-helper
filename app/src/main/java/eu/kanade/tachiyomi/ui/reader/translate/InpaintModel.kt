@@ -1,7 +1,10 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
 // KMK -->
-/** Ways of rebuilding the art under lettering that can be compared. OpenCV needs no download. */
+/**
+ * Ways of rebuilding the art under lettering. OpenCV needs no download.
+ * LaMa (full and int8) were measured on a phone and removed: 14-15 s per text, hot phone, no better than Hayai.
+ */
 enum class InpaintModel(
     val id: String,
     val label: String,
@@ -11,23 +14,6 @@ enum class InpaintModel(
     val megabytes: Int,
 ) {
     OPENCV("opencv", "OpenCV", "", "", "", 0),
-    LAMA(
-        "lama",
-        "LaMa الكامل",
-        "lama-manga.onnx",
-        "https://huggingface.co/mayocream/lama-manga-onnx/resolve/main/lama-manga.onnx",
-        "4512adab295ee5a5e02ccd1bdf8d45dccbac88309d9cff1532ffd5de876f02a4",
-        207,
-    ),
-    LAMA_INT8(
-        "lama-int8",
-        "LaMa int8",
-        "lama-manga_int8.onnx",
-        "https://huggingface.co/Liiesl/lama-manga-onnx-quant/resolve/" +
-            "51d07e18caf9b1258585d3706fec8986ccbb8cfb/lama-manga_int8.onnx",
-        "502ce98fbd8d030501040d4505daea0616003266f4eb82b1d27fd4fca5b55f4a",
-        60,
-    ),
     HAYAI(
         "hayai",
         "Hayai Nano",

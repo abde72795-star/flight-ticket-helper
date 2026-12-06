@@ -7,7 +7,7 @@ class InpaintModelTest {
 
     @Test
     fun `arrows cycle endlessly both ways`() {
-        InpaintModel.OPENCV.next(1) shouldBe InpaintModel.LAMA
+        InpaintModel.OPENCV.next(1) shouldBe InpaintModel.HAYAI
         InpaintModel.HAYAI.next(1) shouldBe InpaintModel.OPENCV
         InpaintModel.OPENCV.next(-1) shouldBe InpaintModel.HAYAI
     }
