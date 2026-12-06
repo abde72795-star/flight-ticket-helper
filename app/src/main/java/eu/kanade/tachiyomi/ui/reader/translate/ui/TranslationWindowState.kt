@@ -28,6 +28,26 @@ object TranslationWindowState {
     /** Bounds of the drawn circle in window pixels. */
     val selections = MutableSharedFlow<RectF>(extraBufferCapacity = 8)
 
+    /** A circled area that is still being read and translated; drawn as a glow until it is done. */
+    data class PendingMark(val id: Long, val bounds: RectF, val failed: Boolean = false)
+
+    val pending = MutableStateFlow<List<PendingMark>>(emptyList())
+    private var nextMarkId = 0L
+
+    fun addPending(bounds: RectF): Long {
+        val id = ++nextMarkId
+        pending.value = pending.value + PendingMark(id, bounds)
+        return id
+    }
+
+    fun markFailed(id: Long) {
+        pending.value = pending.value.map { if (it.id == id) it.copy(failed = true) else it }
+    }
+
+    fun removePending(id: Long) {
+        pending.value = pending.value.filterNot { it.id == id }
+    }
+
     fun requestRetry(pageIndex: Int) {
         retryPageIndex.value = pageIndex
         retrying.value = true

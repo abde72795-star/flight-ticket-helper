@@ -175,28 +175,69 @@ object PageTranslationService {
             val width = ((right - left) * bitmap.width).toInt().coerceIn(1, bitmap.width - x)
             val height = ((bottom - top) * bitmap.height).toInt().coerceIn(1, bitmap.height - y)
             if (width < 16 || height < 16) return "التحديد صغير جدا"
-            val crop = Bitmap.createBitmap(bitmap, x, y, width, height)
-            gate.acquire { -1 }
-            var held = true
-            val lines = try {
-                recogniseWithRetry(crop, ocrLanguage, 2) {
-                    held = false
-                    gate.release()
-                    gate.acquire { -1 }
-                    held = true
+            // Read the circled patch with every help that is cheap: a margin so no letter is cut, a larger
+            // copy for small lettering, then the plain tight crop. Only lines centred inside the circle count.
+            var lines: List<TextBlock> = emptyList()
+            var scale = 1f
+            var originX = x
+            var originY = y
+            for ((margin, enlarge) in listOf(0.12f to true, 0f to false)) {
+                val padX = (width * margin).toInt()
+                val padY = (height * margin).toInt()
+                val areaX = (x - padX).coerceAtLeast(0)
+                val areaY = (y - padY).coerceAtLeast(0)
+                val areaW = (x + width + padX).coerceAtMost(bitmap.width) - areaX
+                val areaH = (y + height + padY).coerceAtMost(bitmap.height) - areaY
+                val base = Bitmap.createBitmap(bitmap, areaX, areaY, areaW, areaH)
+                val factor = if (enlarge) (900f / maxOf(areaW, areaH)).coerceIn(1f, 3f) else 1f
+                val input = if (factor > 1.01f) {
+                    Bitmap.createScaledBitmap(base, (areaW * factor).toInt(), (areaH * factor).toInt(), true)
+                } else {
+                    base
                 }
-            } finally {
-                if (held) gate.release()
-                if (crop !== bitmap) crop.recycle()
-            }.filter { it.text.isNotBlank() }
+                gate.acquire { -1 }
+                var held = true
+                val read = try {
+                    recogniseWithRetry(input, ocrLanguage, OCR_LEVEL_ACCURATE) {
+                        held = false
+                        gate.release()
+                        gate.acquire { -1 }
+                        held = true
+                    }
+                } finally {
+                    if (held) gate.release()
+                    if (input !== base) input.recycle()
+                    base.recycle()
+                }.filter { it.text.isNotBlank() }
+                val circle = Rect(
+                    ((x - areaX) * factor).toInt(),
+                    ((y - areaY) * factor).toInt(),
+                    ((x - areaX + width) * factor).toInt(),
+                    ((y - areaY + height) * factor).toInt(),
+                ).apply { inset(-(width * factor * 0.04f).toInt(), -(height * factor * 0.04f).toInt()) }
+                val inside = read.filter { circle.contains(it.box.centerX(), it.box.centerY()) }
+                if (inside.isNotEmpty()) {
+                    lines = inside
+                    scale = factor
+                    originX = areaX
+                    originY = areaY
+                    break
+                }
+            }
             if (lines.isEmpty()) return "لم يقرأ OCR نصا داخل التحديد"
             val merged = PaddleOcrMath.mergeLines(lines, joinStacked = true, sameSpeechRegion = { _, _ -> true })
             val parts = PaddleOcrMath.orderBlocks(
                 if (merged.any { isCjk(it.text) }) PaddleOcrMath.mergeVerticalColumns(merged) { _, _ -> true } else merged,
             )
-            val box = Rect(parts.first().box)
-            parts.forEach { box.union(it.box) }
-            box.offset(x, y)
+            val area = Rect(parts.first().box)
+            parts.forEach { area.union(it.box) }
+            // Back to page pixels: undo the enlargement, then the offset of the patch.
+            val box = Rect(
+                (area.left / scale).toInt() + originX,
+                (area.top / scale).toInt() + originY,
+                (area.right / scale).toInt() + originX,
+                (area.bottom / scale).toInt() + originY,
+            )
             val cjk = parts.all { isCjk(it.text) }
             val text = parts.joinToString(if (cjk) "" else " ") { it.text.replace("\n", " ") }
             val imageHash = TranslatedPageCache.sha256(bytes)

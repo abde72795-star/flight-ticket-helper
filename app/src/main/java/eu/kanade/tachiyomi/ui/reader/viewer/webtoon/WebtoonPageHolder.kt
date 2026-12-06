@@ -156,14 +156,24 @@ class WebtoonPageHolder(
                     frame.context.toast("أوقف قص الحواف لاستعمال التحديد")
                     return@collect
                 }
-                frame.context.toast("جار ترجمة التحديد...")
+                // The glow over the circle shows the work; a failure turns it red and it fades, with no words.
+                val mark = TranslationWindowState.addPending(selection)
                 // Launched apart, so a second circle is placed at once, before the page moves.
                 launch {
-                    val failure = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom)
-                    if (failure != null) {
-                        frame.context.toast(failure)
-                    } else if (this@WebtoonPageHolder.page?.status == Page.State.Ready) {
-                        setImage()
+                    var failed = false
+                    try {
+                        val failure = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom)
+                        if (failure != null) {
+                            failed = true
+                        } else if (this@WebtoonPageHolder.page?.status == Page.State.Ready) {
+                            setImage()
+                        }
+                    } finally {
+                        if (failed) {
+                            TranslationWindowState.markFailed(mark)
+                            kotlinx.coroutines.delay(900)
+                        }
+                        TranslationWindowState.removePending(mark)
                     }
                 }
             }
