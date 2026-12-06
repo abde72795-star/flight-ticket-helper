@@ -197,6 +197,11 @@ class MainActivity : BaseActivity() {
 
         super.onCreate(savedInstanceState)
 
+        // Prefer the device's 120 Hz display mode when available. The system may cap this to a supported rate.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
+        }
+
         val didMigration = if (isLaunch) {
             Migrator.awaitAndRelease()
         } else {
