@@ -1,0 +1,3 @@
+This repository contains patches adapted from Kotori (https://github.com/tailolicon/kotori),
+licensed under the Apache License 2.0 (see LICENSE). Changes: adapted to Komikku (Mihon fork):
+color by position, per-tab accents, preference icon tiles, chapter rows. Keep this notice when redistributing.

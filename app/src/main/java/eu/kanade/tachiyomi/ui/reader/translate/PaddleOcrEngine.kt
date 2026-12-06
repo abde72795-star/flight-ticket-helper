@@ -1,0 +1,344 @@
+package eu.kanade.tachiyomi.ui.reader.translate
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Rect
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import logcat.LogPriority
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.core.common.util.system.logcat
+import java.io.File
+import java.nio.FloatBuffer
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Optional OCR with the open source PaddleOCR models (PP-OCR, Apache-2.0) run by ONNX Runtime.
+ * Models are downloaded once from Hugging Face into app storage. Any failure (no network, bad model,
+ * vertical text) falls back to [fallback] so the page is still read.
+ */
+class PaddleOcrEngine(
+    private val context: Context,
+    private val client: OkHttpClient,
+    private val directory: File,
+    private val fallback: OcrEngine,
+    private val profile: PaddleOcrModelProfile = PaddleOcrModelProfile.V6,
+    private val fallbackOnEmpty: Boolean = true,
+    private val confidenceThresholdPercent: () -> Int = { 0 },
+) : OcrEngine {
+
+    override val id = when (profile) {
+        PaddleOcrModelProfile.V5_MOBILE -> "pp-ocrv5-mobile-onnx-r3"
+        PaddleOcrModelProfile.MANGA_V6 -> "pp-ocrv6-manga-v0.3-onnx-r1"
+        PaddleOcrModelProfile.V6 -> "paddle-v6-ort1.32.0-r3"
+    }
+
+    private val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
+    private val sessions = HashMap<String, OrtSession>()
+    private val dictionaries = HashMap<String, List<String>>()
+    private val lock = Mutex()
+
+    override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
+        val blocks = try {
+            lock.withLock { withIOContext { run(bitmap, sourceLanguage) } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logcat(LogPriority.WARN, e) { "PaddleOCR failed, using ML Kit" }
+            null
+        }
+        return if (blocks.isNullOrEmpty() && fallbackOnEmpty) fallback.recognise(bitmap, sourceLanguage) else blocks.orEmpty()
+    }
+
+    private fun run(bitmap: Bitmap, language: String): List<TextBlock> {
+        val detRepo = when (profile) {
+            PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
+            PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
+            PaddleOcrModelProfile.V6 -> PaddleOcrMath.DET_REPO
+        }
+        val recRepo = when (profile) {
+            PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
+            else -> PaddleOcrMath.recognitionRepo(language, mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE)
+        }
+        val manga = profile == PaddleOcrModelProfile.MANGA_V6
+        val det = session(detRepo, if (manga) "det/manga_det.onnx" else "inference.onnx")
+        val rec = session(recRepo, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
+        val dictionary = dictionaries.getOrPut(recRepo) {
+            val entries = if (profile == PaddleOcrModelProfile.MANGA_V6) {
+                file(recRepo, "ppocrv6_dict.txt").readLines()
+            } else {
+                PaddleOcrMath.parseDictionary(file(recRepo, "inference.yml").readText())
+            }
+            entries.also { check(it.isNotEmpty()) { "Empty dictionary for $recRepo" } }
+        }
+
+        val boxes = detect(det, bitmap, confidenceThresholdPercent().coerceIn(0, 100) / 100f)
+        if (boxes.isEmpty()) return emptyList()
+        // The manga-specialised PP-OCRv6 detector/recogniser is trained for Japanese and
+        // Chinese manga, including vertical columns; it stays a manually selected engine.
+        if (profile == PaddleOcrModelProfile.V6 && PaddleOcrMath.shouldFallbackForVerticalText(boxes)) {
+            error("This PP-OCRv6 model is horizontal-only; choose PP-OCRv6 Manga for vertical Japanese/Chinese pages.")
+        }
+
+        // KMK: diagnosis only, shows each tall column read upright and turned both ways.
+        orientationLog?.let { log -> boxes.take(MAX_LINES).forEach { logOrientations(log, rec, bitmap, it, dictionary) } }
+
+        val lines = ArrayList<TextBlock>()
+        for (box in boxes.take(MAX_LINES)) {
+            val (text, confidence) = recognise(rec, bitmap, box, dictionary)
+            val clean = text.trim()
+            if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) continue
+            lines.add(TextBlock(Rect(box.left, box.top, box.right, box.bottom), clean, confidence = confidence))
+        }
+        return PaddleOcrMath.orderBlocks(lines)
+    }
+
+    // KMK -->
+    @Volatile
+    var orientationLog: StringBuilder? = null
+
+    private fun logOrientations(
+        log: StringBuilder,
+        session: OrtSession,
+        bitmap: Bitmap,
+        box: PaddleOcrMath.Box,
+        dictionary: List<String>,
+    ) {
+        if (box.height <= box.width * 1.3f) return
+        val crop = Bitmap.createBitmap(bitmap, box.left, box.top, box.width, box.height)
+        try {
+            val results = listOf(
+                "0" to recogniseCrop(session, crop, dictionary),
+                "90" to recogniseRotated(session, crop, 90f, dictionary),
+                "270" to recogniseRotated(session, crop, 270f, dictionary),
+            )
+            log.append("[${box.left},${box.top},${box.right},${box.bottom}]")
+            results.forEach { (degrees, result) ->
+                log.append(" | $degrees: ${result.first} (${(result.second * 100).toInt()})")
+            }
+            log.append('\n')
+        } finally {
+            if (!crop.isRecycled) crop.recycle()
+        }
+    }
+    // KMK <--
+
+    private fun detect(session: OrtSession, bitmap: Bitmap, detectorConfidenceThreshold: Float): List<PaddleOcrMath.Box> {
+        // Preserve the page aspect ratio. Pad only the tensor to a multiple of 32; never
+        // stretch the source page to independent rounded width/height dimensions.
+        val maxSide = if (profile == PaddleOcrModelProfile.MANGA_V6) MANGA_DET_MAX_SIDE else DET_MAX_SIDE
+        val scale = min(1f, maxSide.toFloat() / max(bitmap.width, bitmap.height))
+        val resizedWidth = max(32, (bitmap.width * scale).roundToInt())
+        val resizedHeight = max(32, (bitmap.height * scale).roundToInt())
+        val inputWidth = ceil(resizedWidth / 32f).toInt() * 32
+        val inputHeight = ceil(resizedHeight / 32f).toInt() * 32
+        val resized = Bitmap.createScaledBitmap(bitmap, resizedWidth, resizedHeight, true)
+        val data = try {
+            toTensorDataPadded(resized, inputWidth, inputHeight, DET_MEAN, DET_STD)
+        } finally {
+            if (resized !== bitmap) resized.recycle()
+        }
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1, 3, inputHeight.toLong(), inputWidth.toLong())).use { input ->
+            session.run(mapOf(session.inputNames.first() to input)).use { out ->
+                @Suppress("UNCHECKED_CAST")
+                val map = (out[0].value as Array<Array<Array<FloatArray>>>)[0][0]
+                // Remove padded rows/columns before connected-component post-processing.
+                val prob = FloatArray(resizedWidth * resizedHeight)
+                for (y in 0 until resizedHeight) {
+                    System.arraycopy(map[y], 0, prob, y * resizedWidth, resizedWidth)
+                }
+                val sx = bitmap.width.toFloat() / resizedWidth
+                val sy = bitmap.height.toFloat() / resizedHeight
+                val manga = profile == PaddleOcrModelProfile.MANGA_V6
+                val threshold = if (manga) 0.15f else 0.30f
+                val minimumBoxScore = if (manga) max(0.25f, detectorConfidenceThreshold) else detectorConfidenceThreshold
+                return PaddleOcrMath.detectBoxes(
+                    prob = prob,
+                    w = resizedWidth,
+                    h = resizedHeight,
+                    threshold = threshold,
+                    minScore = minimumBoxScore,
+                    unclip = if (manga) 1.5f else 1.3f,
+                    minDensity = if (manga) 0.006f else 0.008f,
+                ).map {
+                    PaddleOcrMath.Box(
+                        (it.left * sx).roundToInt().coerceIn(0, bitmap.width),
+                        (it.top * sy).roundToInt().coerceIn(0, bitmap.height),
+                        (it.right * sx).roundToInt().coerceIn(0, bitmap.width),
+                        (it.bottom * sy).roundToInt().coerceIn(0, bitmap.height),
+                    )
+                }.filter { it.width > 2 && it.height > 2 }
+            }
+        }
+    }
+
+    /** Normalise real pixels into the top-left of a zero-padded CHW tensor. */
+    private fun toTensorDataPadded(bitmap: Bitmap, inputWidth: Int, inputHeight: Int, mean: FloatArray, std: FloatArray): FloatArray {
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val plane = inputWidth * inputHeight
+        val out = FloatArray(3 * plane)
+        for (y in 0 until bitmap.height) {
+            for (x in 0 until bitmap.width) {
+                val p = pixels[y * bitmap.width + x]
+                val i = y * inputWidth + x
+                val b = (p and 0xFF) / 255f
+                val g = ((p shr 8) and 0xFF) / 255f
+                val r = ((p shr 16) and 0xFF) / 255f
+                out[i] = (b - mean[0]) / std[0]
+                out[plane + i] = (g - mean[1]) / std[1]
+                out[2 * plane + i] = (r - mean[2]) / std[2]
+            }
+        }
+        return out
+    }
+
+    private fun recognise(
+        session: OrtSession,
+        bitmap: Bitmap,
+        box: PaddleOcrMath.Box,
+        dictionary: List<String>,
+    ): Pair<String, Float> {
+        val sourceCrop = Bitmap.createBitmap(bitmap, box.left, box.top, box.width, box.height)
+        val vertical = box.height > box.width * 1.3f
+        if (vertical && profile != PaddleOcrModelProfile.V6) {
+            return try {
+                val clockwise = recogniseRotated(session, sourceCrop, 270f, dictionary)
+                val counterClockwise = recogniseRotated(session, sourceCrop, 90f, dictionary)
+                if (clockwise.second >= counterClockwise.second) clockwise else counterClockwise
+            } finally {
+                sourceCrop.recycle()
+            }
+        }
+        return try {
+            recogniseCrop(session, sourceCrop, dictionary)
+        } finally {
+            sourceCrop.recycle()
+        }
+    }
+
+    /** Evaluate both reading orientations only for vertical crops; keep the higher-confidence decode. */
+    private fun recogniseRotated(
+        session: OrtSession,
+        source: Bitmap,
+        degrees: Float,
+        dictionary: List<String>,
+    ): Pair<String, Float> {
+        val matrix = android.graphics.Matrix().apply { postRotate(degrees) }
+        val rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        return try {
+            recogniseCrop(session, rotated, dictionary)
+        } finally {
+            if (rotated !== source && !rotated.isRecycled) rotated.recycle()
+        }
+    }
+
+    private fun recogniseCrop(session: OrtSession, crop: Bitmap, dictionary: List<String>): Pair<String, Float> {
+        val maxWidth = if (profile == PaddleOcrModelProfile.V5_MOBILE || profile == PaddleOcrModelProfile.MANGA_V6) 3200 else REC_MAX_WIDTH
+        val w = (REC_HEIGHT * crop.width.toFloat() / crop.height).roundToInt().coerceIn(16, maxWidth)
+        val resized = Bitmap.createScaledBitmap(crop, w, REC_HEIGHT, true)
+        val data = try {
+            toTensorData(resized, w, REC_HEIGHT, REC_MEAN, REC_STD)
+        } finally {
+            if (resized !== crop) resized.recycle()
+        }
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1, 3, REC_HEIGHT.toLong(), w.toLong()))
+            .use { input ->
+                session.run(mapOf(session.inputNames.first() to input)).use { out ->
+                    @Suppress("UNCHECKED_CAST")
+                    val scores = (out[0].value as Array<Array<FloatArray>>)[0]
+                    return PaddleOcrMath.ctcDecode(scores, dictionary)
+                }
+            }
+    }
+
+    /** CHW float data in BGR order (the channel order PaddleOCR was trained with), normalised with [mean]/[std]. */
+    private fun toTensorData(bitmap: Bitmap, w: Int, h: Int, mean: FloatArray, std: FloatArray): FloatArray {
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val plane = w * h
+        val out = FloatArray(3 * plane)
+        for (i in 0 until plane) {
+            val p = pixels[i]
+            val b = (p and 0xFF) / 255f
+            val g = ((p shr 8) and 0xFF) / 255f
+            val r = ((p shr 16) and 0xFF) / 255f
+            out[i] = (b - mean[0]) / std[0]
+            out[plane + i] = (g - mean[1]) / std[1]
+            out[2 * plane + i] = (r - mean[2]) / std[2]
+        }
+        return out
+    }
+
+    private fun session(repo: String, modelPath: String = "inference.onnx"): OrtSession {
+        val key = "$repo/$modelPath"
+        return sessions.getOrPut(key) {
+            OrtSession.SessionOptions().use { options ->
+                options.setIntraOpNumThreads(2)
+                env.createSession(file(repo, modelPath).absolutePath, options)
+            }
+        }
+    }
+
+    /** Uses bundled assets when present; otherwise downloads each model once into app storage. */
+    private fun file(repo: String, name: String): File {
+        val target = File(directory, "${repo.substringAfter('/')}/$name")
+        if (target.length() > 0) return target
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.part")
+        val bundledAsset = when {
+            repo == PaddleOcrMath.DET_REPO && name == "inference.onnx" -> "paddle/models/det/inference.onnx"
+            repo == PaddleOcrMath.DEFAULT_REC_REPO -> "paddle/models/rec/$name"
+            repo == PaddleOcrMath.V5_DET_REPO && name == "inference.onnx" -> "paddle/models/v5det/inference.onnx"
+            repo == PaddleOcrMath.V5_DEFAULT_REC_REPO -> "paddle/models/v5rec/$name"
+            else -> null
+        }
+        val copiedFromAssets = bundledAsset?.let { asset ->
+            runCatching {
+                context.assets.open(asset).use { input ->
+                    tmp.outputStream().use { input.copyTo(it) }
+                }
+            }.isSuccess
+        } == true
+        if (!copiedFromAssets) {
+            val url = if (profile == PaddleOcrModelProfile.MANGA_V6) {
+                PaddleOcrMath.mangaModelUrl(name)
+            } else {
+                PaddleOcrMath.modelUrl(repo, name)
+            }
+            val request = Request.Builder().url(url).build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) error("Model download failed: HTTP ${response.code} ($repo)")
+                val body = response.body ?: error("Empty model download response ($repo/$name)")
+                tmp.outputStream().use { output -> body.byteStream().use { input -> input.copyTo(output) } }
+            }
+        }
+        target.delete()
+        check(tmp.renameTo(target)) { "Could not store model $repo" }
+        return target
+    }
+
+    private companion object {
+        const val DET_MAX_SIDE = 1280
+        const val MANGA_DET_MAX_SIDE = 960
+        const val REC_HEIGHT = 48
+        const val REC_MAX_WIDTH = 1600
+        const val MAX_LINES = 80
+        val DET_MEAN = floatArrayOf(0.406f, 0.456f, 0.485f)
+        val DET_STD = floatArrayOf(0.225f, 0.224f, 0.229f)
+        val REC_MEAN = floatArrayOf(0.5f, 0.5f, 0.5f)
+        val REC_STD = floatArrayOf(0.5f, 0.5f, 0.5f)
+    }
+}
+
+
+enum class PaddleOcrModelProfile { V6, V5_MOBILE, MANGA_V6 }

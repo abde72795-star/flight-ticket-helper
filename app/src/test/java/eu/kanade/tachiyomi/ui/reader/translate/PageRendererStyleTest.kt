@@ -1,0 +1,48 @@
+package eu.kanade.tachiyomi.ui.reader.translate
+
+import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Test
+import kotlin.math.abs
+
+class PageRendererStyleTest {
+    @Test
+    fun `Arabic weight is capped to avoid uneven synthetic bolding`() {
+        PageRenderer.effectiveFontWeight("مرحبا", 900) shouldBe 600
+        PageRenderer.effectiveFontWeight("مرحبا", 450) shouldBe 450
+        PageRenderer.effectiveFontWeight("Hello", 900) shouldBe 900
+    }
+
+    @Test
+    fun `Arabic outline is bounded while Latin keeps the configured width`() {
+        (abs(PageRenderer.effectiveStrokeWidth("مرحبا", 20f, 0.11f) - 1.4f) < 0.001f) shouldBe true
+        PageRenderer.effectiveStrokeWidth("مرحبا", 20f, 0.01f) shouldBe 0.65f
+        (abs(PageRenderer.effectiveStrokeWidth("Hello", 20f, 0.11f) - 2.2f) < 0.001f) shouldBe true
+    }
+
+    @Test
+    fun `page uses one text size and keeps real titles large`() {
+        val common = PageRenderer.commonTextSize(listOf(10f, 30f, 32f, 90f, 28f), pageWidth = 800)
+        common shouldBe 30f
+        PageRenderer.unifiedTextSize(10f, common) shouldBe 30f
+        PageRenderer.unifiedTextSize(40f, common) shouldBe 30f
+        PageRenderer.unifiedTextSize(90f, common) shouldBe 90f
+        PageRenderer.commonTextSize(listOf(10f), pageWidth = 1000) shouldBe 1000 * 0.024f
+    }
+}
+
+// KMK -->
+class PageRendererAreaTest {
+
+    @Test
+    fun `two texts sharing a bubble get separate areas`() {
+        val bubble = PageRenderer.Area(0, 0, 200, 300)
+        val sources = listOf(PageRenderer.Area(40, 20, 160, 80), PageRenderer.Area(40, 200, 160, 260))
+
+        val result = PageRenderer.separateAreas(listOf(bubble, bubble), sources)
+
+        result[0].overlaps(result[1]) shouldBe false
+        result[0].bottom shouldBe 140
+        result[1].top shouldBe 140
+    }
+}
+// KMK <--

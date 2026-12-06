@@ -1,0 +1,523 @@
+package eu.kanade.tachiyomi.ui.reader.translate
+
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** Pure helpers of the PaddleOCR pipeline (no Android, no ONNX), so they can be unit tested. */
+object PaddleOcrMath {
+
+    const val DET_REPO = "PaddlePaddle/PP-OCRv6_tiny_det_onnx"
+    const val DEFAULT_REC_REPO = "PaddlePaddle/PP-OCRv6_tiny_rec_onnx"
+    const val V5_DET_REPO = "PaddlePaddle/PP-OCRv5_mobile_det_onnx"
+    const val V5_DEFAULT_REC_REPO = "PaddlePaddle/PP-OCRv5_mobile_rec_onnx"
+    const val MANGA_REPO = "Kellenok/PP-OCRv6_manga"
+    const val MANGA_REVISION = "v0.3"
+
+    private val latinLanguages = setOf(
+        "fr", "es", "de", "it", "pt", "nl", "pl", "tr", "id", "vi", "ro", "cs", "sv", "hu", "ms", "fi", "da", "no",
+    )
+
+    /** Recognition model repository for the source language ("auto", Japanese, Chinese and English use the default). */
+    fun recognitionRepo(language: String, mobileV5: Boolean = false): String = when {
+        language == "ko" -> "PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx"
+        language == "ar" -> "PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx"
+        language == "ru" || language == "uk" || language == "bg" -> "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
+        language == "el" -> "PaddlePaddle/el_PP-OCRv5_mobile_rec_onnx"
+        language == "th" -> "PaddlePaddle/th_PP-OCRv5_mobile_rec_onnx"
+        language == "hi" -> "PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx"
+        language == "ta" -> "PaddlePaddle/ta_PP-OCRv5_mobile_rec_onnx"
+        language == "te" -> "PaddlePaddle/te_PP-OCRv5_mobile_rec_onnx"
+        language in latinLanguages -> "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
+        mobileV5 -> V5_DEFAULT_REC_REPO
+        else -> DEFAULT_REC_REPO
+    }
+
+    fun modelUrl(repo: String, file: String) = "https://huggingface.co/$repo/resolve/main/$file"
+
+    fun mangaModelUrl(file: String) = "https://huggingface.co/$MANGA_REPO/resolve/$MANGA_REVISION/$file"
+
+    /** Reads the `character_dict` list of a PaddleOCR `inference.yml`. */
+    fun parseDictionary(yml: String): List<String> {
+        val lines = yml.lines()
+        val start = lines.indexOfFirst { it.trim() == "character_dict:" }
+        if (start < 0) return emptyList()
+        val chars = ArrayList<String>()
+        for (i in start + 1 until lines.size) {
+            val line = lines[i]
+            val m = ITEM.matchEntire(line) ?: if (line.isBlank()) continue else break
+            val item = m.groupValues[1]
+            chars.add(unquote(item.drop(1)).ifEmpty { " " })
+        }
+        return chars
+    }
+
+    private val ITEM = Regex("""^\s*-(| .*)$""")
+
+    private fun unquote(raw: String): String {
+        if (raw.length >= 2 && raw.first() == '\'' && raw.last() == '\'') {
+            return raw.substring(1, raw.length - 1).replace("''", "'")
+        }
+        if (raw.length >= 2 && raw.first() == '"' && raw.last() == '"') {
+            return raw.substring(1, raw.length - 1).replace("\\\\", "\u0000").replace("\\\"", "\"").replace("\u0000", "\\")
+        }
+        return raw
+    }
+
+    /**
+     * CTC greedy decoding. [scores] holds [steps] x [classes] values, class 0 is the blank,
+     * class i (i >= 1) is `dictionary[i - 1]`, an extra last class is a space.
+     * Returns the text and the mean confidence of the emitted characters.
+     */
+    fun ctcDecode(scores: Array<FloatArray>, dictionary: List<String>): Pair<String, Float> {
+        val sb = StringBuilder()
+        var last = -1
+        var sum = 0f
+        var count = 0
+        for (step in scores) {
+            var best = 0
+            var bestValue = step[0]
+            for (c in 1 until step.size) {
+                if (step[c] > bestValue) {
+                    bestValue = step[c]
+                    best = c
+                }
+            }
+            if (best != 0 && best != last) {
+                val ch = when {
+                    best - 1 < dictionary.size -> dictionary[best - 1]
+                    best - 1 == dictionary.size -> " "
+                    else -> ""
+                }
+                sb.append(ch)
+                sum += bestValue
+                count++
+            }
+            last = best
+        }
+        return sb.toString() to if (count == 0) 0f else sum / count
+    }
+
+    class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        val width get() = right - left
+        val height get() = bottom - top
+    }
+
+    /**
+     * Detect a real vertical-text layout without relying only on the number of boxes.
+     * A manga page can contain just one or two long vertical columns among many horizontal
+     * bubbles, so their share of the detected text area matters as well.
+     */
+    fun shouldFallbackForVerticalText(boxes: List<Box>): Boolean {
+        if (boxes.isEmpty()) return false
+        val vertical = boxes.filter { it.height >= 24 && it.height > it.width * 1.5f }
+        if (vertical.isEmpty()) return false
+        val totalArea = boxes.sumOf { it.width.coerceAtLeast(1).toLong() * it.height.coerceAtLeast(1) }
+        val verticalArea = vertical.sumOf { it.width.coerceAtLeast(1).toLong() * it.height.coerceAtLeast(1) }
+        return vertical.size * 5 >= boxes.size || verticalArea * 100 >= totalArea * 12
+    }
+
+    /**
+     * DB post-processing: threshold the probability map [prob] (width [w] x height [h], row major),
+     * take 4-connected components as text regions, drop weak or tiny ones and grow each box
+     * (the map only covers the shrunk core of the text).
+     */
+    fun detectBoxes(
+        prob: FloatArray,
+        w: Int,
+        h: Int,
+        threshold: Float = 0.3f,
+        minScore: Float = 0.5f,
+        unclip: Float = 1.3f,
+        minSize: Int = 2,
+        minDensity: Float = 0.008f,
+        maxAreaRatio: Float = 0.25f,
+    ): List<Box> {
+        require(w > 0 && h > 0 && prob.size == w * h) { "Invalid OCR probability map dimensions" }
+        val pageArea = w.toLong() * h
+        val minComponentPixels = max(4, (pageArea * 0.000001).toInt())
+        val seen = BooleanArray(w * h)
+        val stack = IntArray(w * h)
+        val boxes = ArrayList<Box>()
+        for (start in 0 until w * h) {
+            if (seen[start] || prob[start] <= threshold) continue
+            var sp = 0
+            stack[sp++] = start
+            seen[start] = true
+            var minX = w
+            var minY = h
+            var maxX = 0
+            var maxY = 0
+            var sum = 0f
+            var n = 0
+            while (sp > 0) {
+                val p = stack[--sp]
+                val x = p % w
+                val y = p / w
+                sum += prob[p]
+                n++
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+                // Eight-neighbour connectivity keeps thin diagonal strokes in one glyph component.
+                for (dy in -1..1) {
+                    val ny = y + dy
+                    if (ny !in 0 until h) continue
+                    for (dx in -1..1) {
+                        if (dx == 0 && dy == 0) continue
+                        val nx = x + dx
+                        if (nx !in 0 until w) continue
+                        val q = ny * w + nx
+                        if (!seen[q] && prob[q] > threshold) {
+                            seen[q] = true
+                            stack[sp++] = q
+                        }
+                    }
+                }
+            }
+            val bw = maxX - minX + 1
+            val bh = maxY - minY + 1
+            val boundsArea = bw.toLong() * bh
+            val density = n.toFloat() / boundsArea.coerceAtLeast(1L)
+            val aspect = bw.toFloat() / bh.coerceAtLeast(1)
+            // Reject isolated specks, huge illustration regions and sparse decorative contours
+            // before unclip. The limits still admit long horizontal and vertical manga lines.
+            if (n < minComponentPixels || min(bw, bh) < minSize ||
+                sum / n < minScore || density < minDensity ||
+                boundsArea.toDouble() / pageArea > maxAreaRatio ||
+                aspect !in 0.025f..40f
+            ) continue
+            val d = (bw * bh * unclip / (2f * (bw + bh))).roundToInt()
+            boxes.add(Box(max(0, minX - d), max(0, minY - d), min(w, maxX + 1 + d), min(h, maxY + 1 + d)))
+        }
+        return boxes
+    }
+
+    /**
+     * Groups recognised text lines into speech bubbles / captions: lines that overlap horizontally,
+     * follow each other closely and have similar height are joined.
+     */
+    fun mergeLines(
+        lines: List<TextBlock>,
+        joinStacked: Boolean = false, // KMK
+        sameSpeechRegion: (TextBlock, TextBlock) -> Boolean = { _, _ -> true },
+    ): List<TextBlock> {
+        // OCR engines may return one box per word or glyph. Reassemble adjacent fragments
+        // on the same horizontal baseline before grouping stacked lines into a dialogue block.
+        // KMK: tall CJK columns are read right to left by mergeVerticalColumns; joining them here
+        // as a horizontal row would put them left to right.
+        val (columns, rows) = lines.partition(::isTallCjkColumn)
+        val horizontal = mergeHorizontalFragments(rows, sameSpeechRegion)
+        val groups = ArrayList<MutableList<TextBlock>>()
+        for (line in horizontal.sortedWith(compareBy({ it.box.top }, { it.box.left }))) {
+            val target = groups.firstOrNull { group ->
+                // KMK: lines set tightly under each other are one sentence even if no bubble outline was found.
+                (
+                    group.all { existing -> sameSpeechRegion(existing, line) } ||
+                        (joinStacked && group.any { existing -> isStackedLine(existing, line) })
+                    ) &&
+                    group.none { existing -> sameHorizontalRow(existing, line) } &&
+                    belongsWithinSpeechGroup(group, line)
+            }
+            if (target != null) target.add(line) else groups.add(mutableListOf(line))
+        }
+        val merged = groups.map { group ->
+            val rtl = isRightToLeftGroup(group)
+            val ordered = group.sortedWith(compareBy<TextBlock> { it.box.top }.thenBy { if (rtl) -it.box.right else it.box.left })
+            val box = android.graphics.Rect(ordered[0].box)
+            ordered.forEach { box.union(it.box) }
+            val text = ordered.joinToString(separator = "\n") { it.text.trim() }
+            TextBlock(box, text, confidence = ordered.mapNotNull { it.confidence }.minOrNull())
+        }
+        return orderBlocks(merged + columns) // KMK
+    }
+
+    // KMK -->
+    private fun isTallCjkColumn(block: TextBlock): Boolean =
+        ScriptDetector.isCjk(block.text) && block.box.height() >= 24 && block.box.height() > block.box.width() * 1.5f
+
+    private fun isStackedLine(first: TextBlock, second: TextBlock): Boolean {
+        val height = min(first.box.height(), second.box.height()).coerceAtLeast(1)
+        val width = min(first.box.width(), second.box.width()).coerceAtLeast(1)
+        val overlap = min(first.box.right, second.box.right) - max(first.box.left, second.box.left)
+        val gap = max(first.box.top, second.box.top) - min(first.box.bottom, second.box.bottom)
+        return overlap >= width * 0.5f && gap <= height * 0.8f
+    }
+    // KMK <--
+
+    private fun mergeHorizontalFragments(
+        lines: List<TextBlock>,
+        sameSpeechRegion: (TextBlock, TextBlock) -> Boolean,
+    ): List<TextBlock> {
+        val rows = ArrayList<MutableList<TextBlock>>()
+        for (line in lines.sortedWith(compareBy({ it.box.centerY() }, { it.box.left }))) {
+            val target = rows.firstOrNull { row ->
+                row.all { existing -> sameSpeechRegion(existing, line) } &&
+                    row.any { existing ->
+                        sameHorizontalRow(existing, line) && canJoinHorizontalFragments(existing, line)
+                    }
+            }
+            if (target == null) rows.add(mutableListOf(line)) else target.add(line)
+        }
+        return rows.map { row ->
+            val rtl = isRightToLeftGroup(row)
+            val ordered = if (rtl) row.sortedByDescending { it.box.right } else row.sortedBy { it.box.left }
+            val bounds = android.graphics.Rect(ordered.first().box)
+            ordered.drop(1).forEach { bounds.union(it.box) }
+            val text = StringBuilder()
+            var previous: TextBlock? = null
+            for (block in ordered) {
+                val prior = previous
+                if (prior != null && needsHorizontalSpace(prior, block)) text.append(' ')
+                text.append(block.text.trim())
+                previous = block
+            }
+            TextBlock(bounds, text.toString(), confidence = ordered.mapNotNull { it.confidence }.minOrNull())
+        }
+    }
+
+    private fun canJoinHorizontalFragments(first: TextBlock, second: TextBlock): Boolean {
+        val height = min(first.box.height(), second.box.height()).coerceAtLeast(1)
+        val gap = max(0, max(first.box.left, second.box.left) - min(first.box.right, second.box.right))
+        val cjk = ScriptDetector.isCjk(first.text) || ScriptDetector.isCjk(second.text)
+        val maxGap = max(8, (height * if (cjk) 0.9f else 1.15f).toInt())
+        return gap <= maxGap
+    }
+
+    private fun needsHorizontalSpace(previous: TextBlock, current: TextBlock): Boolean {
+        // [previous] and [current] are already in the row's reading order,
+        // including right-to-left Japanese rows.
+        val a = previous.text.trim().lastOrNull() ?: return false
+        val b = current.text.trim().firstOrNull() ?: return false
+        if (b in ".,!?;:，。！？；：、)]}»」』】）" || a in "([{«「『【（") return false
+        val height = min(previous.box.height(), current.box.height()).coerceAtLeast(1)
+        val gap = max(0, max(previous.box.left, current.box.left) - min(previous.box.right, current.box.right))
+        val aCjk = ScriptDetector.isCjk(previous.text)
+        val bCjk = ScriptDetector.isCjk(current.text)
+        if (aCjk && bCjk) return false
+        val threshold = if (aCjk || bCjk) height * 0.18f else height * 0.28f
+        return gap > threshold
+    }
+
+    /** Pure geometry/text representation used to unit-test vertical column grouping off-device. */
+    data class VerticalTextColumn(
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int,
+        val text: String,
+        val confidence: Float? = null,
+    ) {
+        val width get() = right - left
+        val height get() = bottom - top
+        val centerX get() = (left + right) / 2
+    }
+
+    /**
+     * Merge adjacent vertical CJK columns into dialogue regions. Manga order is
+     * top-to-bottom inside a column, then right-to-left across columns.
+     */
+    fun mergeVerticalColumnSegments(
+        columns: List<VerticalTextColumn>,
+        sameSpeechRegion: (VerticalTextColumn, VerticalTextColumn) -> Boolean = { _, _ -> true },
+    ): List<VerticalTextColumn> {
+        if (columns.size < 2) return columns
+        val groups = ArrayList<MutableList<VerticalTextColumn>>()
+        for (column in columns.sortedByDescending { it.centerX }) {
+            val group = groups.firstOrNull { candidate ->
+                candidate.all { sameSpeechRegion(it, column) } &&
+                    candidate.any { areAdjacentVerticalColumns(it, column) }
+            }
+            if (group == null) groups.add(mutableListOf(column)) else group.add(column)
+        }
+        return groups.map { group ->
+            val ordered = group.sortedByDescending { it.centerX }
+            VerticalTextColumn(
+                left = ordered.minOf { it.left },
+                top = ordered.minOf { it.top },
+                right = ordered.maxOf { it.right },
+                bottom = ordered.maxOf { it.bottom },
+                text = ordered.joinToString(separator = "") { it.text.replace("\n", "").trim() },
+                confidence = ordered.mapNotNull { it.confidence }.minOrNull(),
+            )
+        }.sortedByDescending { it.centerX }
+    }
+
+    /** Android adapter used by the live OCR pipeline. */
+    fun mergeVerticalColumns(
+        blocks: List<TextBlock>,
+        sameSpeechRegion: (TextBlock, TextBlock) -> Boolean = { _, _ -> true },
+    ): List<TextBlock> {
+        fun isVertical(block: TextBlock): Boolean =
+            ScriptDetector.isCjk(block.text) && block.box.height() >= 24 &&
+                block.box.height() > block.box.width() * 1.2f
+
+        val vertical = blocks.filter(::isVertical)
+        if (vertical.isEmpty()) return blocks
+        val nonVertical = blocks.filterNot(::isVertical)
+
+        // ML Kit may return several short line fragments for one physical vertical column.
+        // Join those fragments top-to-bottom before considering neighbouring columns.
+        val fragmentGroups = ArrayList<MutableList<TextBlock>>()
+        for (fragment in vertical.sortedWith(compareBy({ it.box.centerX() }, { it.box.top }))) {
+            val target = fragmentGroups.mapNotNull { group ->
+                val left = group.minOf { it.box.left }
+                val right = group.maxOf { it.box.right }
+                val top = group.minOf { it.box.top }
+                val bottom = group.maxOf { it.box.bottom }
+                val overlapX = min(right, fragment.box.right) - max(left, fragment.box.left)
+                val overlapRatio = overlapX.toFloat() / min(right - left, fragment.box.width()).coerceAtLeast(1)
+                val gapY = max(0, max(top, fragment.box.top) - min(bottom, fragment.box.bottom))
+                val typicalHeight = group.map { it.box.height() }.average().toFloat().coerceAtLeast(1f)
+                val maxGap = max(24, (max(typicalHeight, fragment.box.height().toFloat()) * 1.5f).toInt())
+                if (overlapRatio >= 0.35f && gapY <= maxGap && group.all { sameSpeechRegion(it, fragment) }) {
+                    abs((left + right) / 2 - fragment.box.centerX()) to group
+                } else null
+            }.minByOrNull { it.first }?.second
+            if (target == null) fragmentGroups.add(mutableListOf(fragment)) else target.add(fragment)
+        }
+
+        val columnBlocks = fragmentGroups.map { group ->
+            val ordered = group.sortedBy { it.box.top }
+            val bounds = android.graphics.Rect(ordered.first().box)
+            ordered.drop(1).forEach { bounds.union(it.box) }
+            TextBlock(
+                bounds,
+                ordered.joinToString(separator = "") { it.text.replace("\n", "").trim() },
+                verticalSource = true,
+                confidence = ordered.mapNotNull { it.confidence }.minOrNull(),
+            )
+        }
+        val merged = mergeVerticalColumnSegments(
+            columns = columnBlocks.map { VerticalTextColumn(it.box.left, it.box.top, it.box.right, it.box.bottom, it.text, it.confidence) },
+            sameSpeechRegion = { a, b ->
+                sameSpeechRegion(
+                    TextBlock(android.graphics.Rect(a.left, a.top, a.right, a.bottom), a.text),
+                    TextBlock(android.graphics.Rect(b.left, b.top, b.right, b.bottom), b.text),
+                )
+            },
+        ).map {
+            TextBlock(
+                android.graphics.Rect(it.left, it.top, it.right, it.bottom),
+                it.text,
+                verticalSource = true,
+                confidence = it.confidence,
+            )
+        }
+        return orderBlocks(nonVertical + merged)
+    }
+
+    private fun areAdjacentVerticalColumns(a: VerticalTextColumn, b: VerticalTextColumn): Boolean {
+        val minHeight = min(a.height, b.height).coerceAtLeast(1)
+        val overlapY = min(a.bottom, b.bottom) - max(a.top, b.top)
+        if (overlapY.toFloat() / minHeight < 0.45f) return false
+        val gapX = max(0, max(a.left, b.left) - min(a.right, b.right))
+        val maxWidth = max(a.width, b.width).coerceAtLeast(1)
+        if (gapX > max(16, (maxWidth * 1.1f).toInt())) return false
+        val heightRatio = max(a.height, b.height).toFloat() / min(a.height, b.height).coerceAtLeast(1)
+        return heightRatio <= 2.2f
+    }
+
+    /**
+     * Vertical CJK columns retain manga right-to-left/top-to-bottom order.
+     * Horizontal rows infer direction from their own Unicode text, independently per row.
+     */
+    fun orderBlocks(blocks: List<TextBlock>): List<TextBlock> {
+        if (blocks.size < 2) return blocks
+        val verticalCjk = blocks.filter { block ->
+            block.verticalSource || (ScriptDetector.isCjk(block.text) && block.box.height() > block.box.width() * 1.35f)
+        }
+        val totalArea = blocks.sumOf { it.box.width().coerceAtLeast(1).toLong() * it.box.height().coerceAtLeast(1) }
+        val verticalArea = verticalCjk.sumOf { it.box.width().coerceAtLeast(1).toLong() * it.box.height().coerceAtLeast(1) }
+        val verticalLayout = verticalCjk.isNotEmpty() &&
+            (verticalCjk.size * 5 >= blocks.size || verticalArea * 100 >= totalArea * 12)
+        val rows = ArrayList<MutableList<TextBlock>>()
+        for (block in blocks.filterNot { it in verticalCjk }.sortedBy { it.box.top }) {
+            val row = rows.firstOrNull { candidate -> candidate.any { sameHorizontalRow(it, block) } }
+            if (row == null) rows.add(mutableListOf(block)) else row.add(block)
+        }
+        if (verticalLayout) {
+            // Keep vertical manga columns right-to-left, but treat each horizontal row as
+            // one reading unit so its own Chinese/English direction is preserved.
+            data class ReadingUnit(val blocks: List<TextBlock>, val centerX: Float, val top: Int, val vertical: Boolean)
+            val units = verticalCjk.map { block ->
+                ReadingUnit(listOf(block), block.box.exactCenterX(), block.box.top, vertical = true)
+            } + rows.map { row ->
+                val left = row.minOf { it.box.left }
+                val right = row.maxOf { it.box.right }
+                ReadingUnit(row, (left + right) / 2f, row.minOf { it.box.top }, vertical = false)
+            }
+            return units.sortedWith(compareByDescending<ReadingUnit> { it.centerX }.thenBy { it.top })
+                .flatMap { unit ->
+                    if (unit.vertical) unit.blocks.sortedBy { it.box.top }
+                    else if (isRightToLeftGroup(unit.blocks)) unit.blocks.sortedByDescending { it.box.right }
+                    else unit.blocks.sortedBy { it.box.left }
+                }
+        }
+        return rows.sortedBy { row -> row.minOf { it.box.top } }.flatMap { row ->
+            if (isRightToLeftGroup(row)) row.sortedByDescending { it.box.right } else row.sortedBy { it.box.left }
+        }
+    }
+
+    private fun isRightToLeftGroup(blocks: List<TextBlock>): Boolean {
+        var rtlWeight = 0
+        var ltrWeight = 0
+        blocks.forEach { block ->
+            val weight = block.text.count(Char::isLetter).coerceAtLeast(1)
+            val script = ScriptDetector.detect(block.text)
+            val readsRightToLeft = ScriptDetector.isRightToLeft(block.text) || script == Script.JAPANESE
+            if (readsRightToLeft) rtlWeight += weight else ltrWeight += weight
+        }
+        return rtlWeight > 0 && rtlWeight >= ltrWeight
+    }
+
+    private fun sameHorizontalRow(first: TextBlock, second: TextBlock): Boolean {
+        val overlap = min(first.box.bottom, second.box.bottom) - max(first.box.top, second.box.top)
+        val minHeight = min(first.box.height(), second.box.height()).coerceAtLeast(1)
+        return overlap.toFloat() / minHeight >= 0.35f ||
+            abs(first.box.centerY() - second.box.centerY()) <= max(8, (minHeight * 0.35f).toInt())
+    }
+
+    private fun belongsWithinSpeechGroup(group: List<TextBlock>, candidate: TextBlock): Boolean {
+        if (group.isEmpty()) return false
+        val heights = group.map { it.box.height().coerceAtLeast(1) }.sorted()
+        val typicalHeight = heights[heights.size / 2]
+        val candidateHeight = candidate.box.height().coerceAtLeast(1)
+        val heightRatio = max(typicalHeight, candidateHeight).toFloat() / min(typicalHeight, candidateHeight)
+        if (heightRatio > 2f) return false
+        val groupTop = group.minOf { it.box.top }
+        val groupBottom = group.maxOf { it.box.bottom }
+        val verticalGap = when {
+            candidate.box.top >= groupBottom -> candidate.box.top - groupBottom
+            groupTop >= candidate.box.bottom -> groupTop - candidate.box.bottom
+            else -> 0
+        }
+        return verticalGap <= 1.35f * min(typicalHeight, candidateHeight)
+    }
+
+    /** Preserve CJK line flow while keeping word boundaries when CJK and Latin lines mix. */
+    fun normalizeForTranslation(text: String): String {
+        val lines = text.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+        if (lines.size < 2) return lines.joinToString(" ")
+        return buildString {
+            lines.forEachIndexed { index, line ->
+                if (index > 0) {
+                    val previous = lines[index - 1].lastOrNull()
+                    val next = line.firstOrNull()
+                    val previousCjk = previous?.let(::isCjkCharacter) == true
+                    val nextCjk = next?.let(::isCjkCharacter) == true
+                    val closingPunctuation = next != null && next in ".,!?;:，。！？；：、)]}»」』】）"
+                    val openingPunctuation = previous != null && previous in "([{«「『【（"
+                    if (!(previousCjk && nextCjk) && !closingPunctuation && !openingPunctuation) append(' ')
+                }
+                append(line)
+            }
+        }
+    }
+
+    private fun isCjkCharacter(char: Char): Boolean =
+        char.code in 0x2E80..0x9FFF || char.code in 0xF900..0xFAFF ||
+            char.code in 0x3040..0x30FF || char.code in 0x31F0..0x31FF
+}

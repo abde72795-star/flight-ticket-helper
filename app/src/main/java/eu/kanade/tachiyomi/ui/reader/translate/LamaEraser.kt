@@ -1,0 +1,254 @@
+package eu.kanade.tachiyomi.ui.reader.translate
+
+// KMK -->
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import ai.onnxruntime.TensorInfo
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import logcat.LogPriority
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import tachiyomi.core.common.util.system.logcat
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+import java.io.File
+import java.nio.FloatBuffer
+import java.security.MessageDigest
+import java.util.Collections
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Experimental: rebuilds the art under lettering with one of the [InpaintModel] networks,
+ * running on the phone. Only one of them is held in memory at a time.
+ */
+internal object LamaEraser {
+
+    private const val SIZE = 512
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val application: Application by lazy { Injekt.get<Application>() }
+    private fun fileOf(model: InpaintModel) = File(application.filesDir, "lama/${model.file}")
+
+    private var session: Pair<InpaintModel, OrtSession>? = null
+
+    private val downloading = Collections.synchronizedSet(mutableSetOf<InpaintModel>())
+
+    private val _status = MutableStateFlow<Map<InpaintModel, String>>(emptyMap())
+
+    /** Download progress or the last failure of each model; shown in the popup. */
+    val status = _status.asStateFlow()
+
+    private val _failed = MutableStateFlow<Set<InpaintModel>>(emptySet())
+
+    /** Models whose last run failed, so OpenCV did their work; the popup shows it by name only. */
+    val failed = _failed.asStateFlow()
+
+    private val _times = MutableStateFlow<Map<InpaintModel, String>>(emptyMap())
+
+    /** How long each way took on the last page it really worked on. */
+    val times = _times.asStateFlow()
+
+    private fun report(model: InpaintModel, text: String) = _status.update { it + (model to text) }
+
+    fun recordTime(model: InpaintModel, milliseconds: Long, blocks: Int) {
+        if (blocks == 0) return
+        val total = milliseconds / 1000f
+        val text = String.format(Locale.US, "%.2f ث للصفحة · %d نص · %.2f ث للنص", total, blocks, total / blocks)
+        _times.update { it + (model to text) }
+    }
+
+    fun isDownloaded(model: InpaintModel) =
+        model == InpaintModel.OPENCV || fileOf(model).let { it.isFile && it.length() > 0 }
+
+    /** Downloads the model once; [onReady] runs when it is on disk and its hash matches. */
+    fun prepare(model: InpaintModel, onReady: () -> Unit) {
+        if (isDownloaded(model)) {
+            onReady()
+            return
+        }
+        if (!downloading.add(model)) return
+        scope.launch {
+            val target = fileOf(model)
+            val part = File(target.parentFile, "${target.name}.part")
+            try {
+                target.parentFile?.mkdirs()
+                report(model, "جار تنزيل النموذج...")
+                download(model, part)
+                check(part.renameTo(target)) { "تعذر حفظ النموذج" }
+                report(model, "")
+                onReady()
+            } catch (e: Throwable) {
+                logcat(LogPriority.WARN, e) { "Inpainting model download failed" }
+                part.delete()
+                report(model, "فشل التنزيل: ${e.message}")
+            } finally {
+                downloading.remove(model)
+            }
+        }
+    }
+
+    private fun download(model: InpaintModel, target: File) {
+        val client = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()
+        val digest = MessageDigest.getInstance("SHA-256")
+        client.newCall(Request.Builder().url(model.url).build()).execute().use { response ->
+            check(response.isSuccessful) { "HTTP ${response.code}" }
+            val body = checkNotNull(response.body) { "رد فارغ" }
+            var done = 0L
+            var shown = -1L
+            body.byteStream().use { input ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(1 shl 16)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        done += read
+                        val megabytes = done shr 20
+                        if (megabytes != shown) {
+                            shown = megabytes
+                            report(model, "تنزيل: $megabytes MB من نحو ${model.megabytes}")
+                        }
+                    }
+                }
+            }
+        }
+        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+        check(hash == model.sha256) { "بصمة الملف مختلفة: ${hash.take(12)}" }
+    }
+
+    /** Frees the model memory when OpenCV is chosen again. */
+    fun release() {
+        scope.launch {
+            synchronized(this@LamaEraser) {
+                session?.second?.close()
+                session = null
+            }
+        }
+    }
+
+    private fun open(model: InpaintModel): OrtSession {
+        session?.let { (loaded, open) ->
+            if (loaded == model) return open
+            open.close()
+            session = null
+        }
+        return OrtSession.SessionOptions().use { options ->
+            options.setIntraOpNumThreads(4)
+            OrtEnvironment.getEnvironment().createSession(fileOf(model).absolutePath, options)
+        }.also { session = model to it }
+    }
+
+    /**
+     * Square piece of the page around [area] with room for context, kept inside the page.
+     * Returned as left, top, right, bottom.
+     */
+    fun cropFor(left: Int, top: Int, right: Int, bottom: Int, width: Int, height: Int): IntArray {
+        val side = max(SIZE, max(right - left, bottom - top) * 2)
+        val cropWidth = min(side, width)
+        val cropHeight = min(side, height)
+        val x = ((left + right - cropWidth) / 2).coerceIn(0, width - cropWidth)
+        val y = ((top + bottom - cropHeight) / 2).coerceIn(0, height - cropHeight)
+        return intArrayOf(x, y, x + cropWidth, y + cropHeight)
+    }
+
+    /**
+     * Rebuilds [area] of [bitmap]. Every rectangle in [texts] is hidden from the model so it cannot
+     * copy neighbouring lettering. False when it could not, so the caller falls back.
+     */
+    @Synchronized
+    fun erase(model: InpaintModel, bitmap: Bitmap, area: Rect, texts: List<Rect>): Boolean {
+        if (model == InpaintModel.OPENCV || area.width() < 4 || area.height() < 4 || !isDownloaded(model)) return false
+        return try {
+            inpaint(open(model), bitmap, area, texts)
+            _failed.update { it - model }
+            true
+        } catch (e: Throwable) {
+            // Includes running out of memory: the page is then restored the old way.
+            logcat(LogPriority.WARN, e) { "The model could not restore a text block" }
+            _failed.update { it + model }
+            false
+        }
+    }
+
+    private fun inpaint(session: OrtSession, bitmap: Bitmap, area: Rect, texts: List<Rect>) {
+        val c = cropFor(area.left, area.top, area.right, area.bottom, bitmap.width, bitmap.height)
+        val crop = Rect(c[0], c[1], c[2], c[3])
+        val small = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+        Canvas(small).drawBitmap(bitmap, crop, Rect(0, 0, SIZE, SIZE), Paint(Paint.FILTER_BITMAP_FLAG))
+        val pixels = IntArray(SIZE * SIZE)
+        small.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
+
+        val plane = SIZE * SIZE
+        val image = FloatArray(plane * 3)
+        val mask = FloatArray(plane)
+        for (text in texts + area) {
+            val left = ((text.left - crop.left) * SIZE / crop.width()).coerceIn(0, SIZE)
+            val right = (((text.right - crop.left) * SIZE + crop.width() - 1) / crop.width()).coerceIn(0, SIZE)
+            val top = ((text.top - crop.top) * SIZE / crop.height()).coerceIn(0, SIZE)
+            val bottom = (((text.bottom - crop.top) * SIZE + crop.height() - 1) / crop.height()).coerceIn(0, SIZE)
+            for (y in top until bottom) mask.fill(1f, y * SIZE + left, y * SIZE + right.coerceAtLeast(left))
+        }
+        for (i in 0 until plane) {
+            if (mask[i] > 0f) continue
+            val p = pixels[i]
+            image[i] = (p shr 16 and 0xFF) / 255f
+            image[plane + i] = (p shr 8 and 0xFF) / 255f
+            image[plane * 2 + i] = (p and 0xFF) / 255f
+        }
+
+        val environment = OrtEnvironment.getEnvironment()
+        val size = SIZE.toLong()
+        fun tensor(data: FloatArray, channels: Long) =
+            OnnxTensor.createTensor(environment, FloatBuffer.wrap(data), longArrayOf(1, channels, size, size))
+
+        // The int8 export takes one tensor of colour and mask together; the others take them apart.
+        val tensors = if (session.inputNames.size == 1) {
+            mapOf(session.inputNames.first() to tensor(image + mask, 4))
+        } else {
+            val maskName = session.inputInfo.entries.first { (it.value.info as TensorInfo).shape[1] == 1L }.key
+            val imageName = session.inputNames.first { it != maskName }
+            mapOf(imageName to tensor(image, 3), maskName to tensor(mask, 1))
+        }
+        try {
+            session.run(tensors).use { result ->
+                val buffer = (result[0] as OnnxTensor).floatBuffer
+                val out = FloatArray(plane * 3)
+                buffer.get(out)
+                // Exports differ: some answer in 0..1, others in 0..255.
+                val scale = if (out.max() <= 1.5f) 255f else 1f
+                fun channel(i: Int) = (out[i] * scale).toInt().coerceIn(0, 255)
+                for (i in 0 until plane) {
+                    pixels[i] = -0x1000000 or (channel(i) shl 16) or (channel(plane + i) shl 8) or channel(plane * 2 + i)
+                }
+            }
+        } finally {
+            tensors.values.forEach { it.close() }
+        }
+        small.setPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
+
+        // Only the text area is pasted back; the art around it keeps its original sharpness.
+        val canvas = Canvas(bitmap)
+        canvas.save()
+        canvas.clipRect(area)
+        canvas.drawBitmap(small, null, crop, Paint(Paint.FILTER_BITMAP_FLAG))
+        canvas.restore()
+        small.recycle()
+    }
+}
+// KMK <--

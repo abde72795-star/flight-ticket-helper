@@ -1,0 +1,480 @@
+import mihon.buildlogic.Config
+import mihon.buildlogic.getBuildTime
+import mihon.buildlogic.getCommitCount
+import mihon.buildlogic.getGitSha
+import java.net.URL
+
+plugins {
+    id("mihon.android.application")
+    id("mihon.android.application.compose")
+    id("com.github.zellius.shortcut-helper")
+    kotlin("plugin.parcelize")
+    kotlin("plugin.serialization")
+    alias(libs.plugins.aboutLibraries)
+    id("com.github.ben-manes.versions")
+}
+
+if (Config.includeTelemetry) {
+    pluginManager.apply {
+        apply(libs.plugins.google.services.get().pluginId)
+        apply(libs.plugins.firebase.crashlytics.get().pluginId)
+    }
+}
+
+shortcutHelper.setFilePath("./shortcuts.xml")
+
+/*
+ * These seven Arabic typefaces are included in the APK itself. The task downloads the
+ * unmodified TTF files and their SIL Open Font License notices from the official Google Fonts
+ * repository. Gradle caches the generated output between builds.
+ */
+val bundledTranslationFontFiles = listOf(
+    "CairoPlay.ttf" to "https://raw.githubusercontent.com/google/fonts/main/ofl/cairoplay/CairoPlay%5Bslnt%2Cwght%5D.ttf",
+    "Firjar.ttf" to "https://raw.githubusercontent.com/google/fonts/main/ofl/firjar/Firjar%5Bwdth%2Cwght%5D.ttf",
+    "Lemonada.ttf" to "https://raw.githubusercontent.com/google/fonts/main/ofl/lemonada/Lemonada%5Bwght%5D.ttf",
+    "NotoKufiArabic.ttf" to "https://raw.githubusercontent.com/google/fonts/main/ofl/notokufiarabic/NotoKufiArabic%5Bwght%5D.ttf",
+    "ReemKufi.ttf" to "https://raw.githubusercontent.com/google/fonts/main/ofl/reemkufi/ReemKufi%5Bwght%5D.ttf",
+    "Tajawal.ttf" to "https://raw.githubusercontent.com/google/fonts/main/ofl/tajawal/Tajawal-Regular.ttf",
+    "Zain.ttf" to "https://raw.githubusercontent.com/google/fonts/main/ofl/zain/Zain-Regular.ttf",
+)
+val translationFontLicenses = listOf("cairoplay", "firjar", "lemonada", "notokufiarabic", "reemkufi", "tajawal", "zain")
+val bundledTranslationFontsDir = layout.buildDirectory.dir("generated/translationFonts")
+val downloadBundledTranslationFonts = tasks.register("downloadBundledTranslationFonts") {
+    outputs.dir(bundledTranslationFontsDir)
+    doLast {
+        val root = bundledTranslationFontsDir.get().asFile
+        val fontsDir = File(root, "translation_fonts")
+        val licensesDir = File(root, "translation_fonts/licenses")
+        fontsDir.mkdirs()
+        licensesDir.mkdirs()
+        fun fetch(url: String, destination: File) {
+            if (destination.isFile && destination.length() > 1024L) return
+            val connection = URL(url).openConnection()
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 45_000
+            val temporary = File(destination.parentFile, destination.name + ".part")
+            destination.delete()
+            temporary.delete()
+            connection.getInputStream().use { input -> temporary.outputStream().use { input.copyTo(it) } }
+            check(temporary.length() > 1024L) { "Downloaded font asset is empty: $url" }
+            check(temporary.renameTo(destination)) { "Could not save font asset: ${destination.name}" }
+        }
+        bundledTranslationFontFiles.forEach { (name, url) -> fetch(url, File(fontsDir, name)) }
+        translationFontLicenses.forEach { family ->
+            fetch(
+                "https://raw.githubusercontent.com/google/fonts/main/ofl/$family/OFL.txt",
+                File(licensesDir, "$family-OFL.txt"),
+            )
+        }
+    }
+}
+
+android {
+    namespace = "eu.kanade.tachiyomi"
+
+    defaultConfig {
+        applicationId = "app.komikku"
+
+        versionCode = 83
+        versionName = "1.14.2"
+
+        buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")
+        buildConfigField("String", "COMMIT_SHA", "\"${getGitSha()}\"")
+        buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLastCommitTime = false)}\"")
+        buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
+        buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // KMK -->
+    // Fixed key for the experimental preview build, so every build can update the previous one.
+    // It is intentionally not secret: it only provides a stable signature for this test app.
+    signingConfigs {
+        create("kodomoExperimental") {
+            storeFile = file("kodomo-experimental.keystore")
+            storePassword = "android"
+            keyAlias = "kodomo"
+            keyPassword = "android"
+        }
+    }
+    // KMK <--
+
+    buildTypes {
+        val debug by getting {
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-${getCommitCount()}"
+            isPseudoLocalesEnabled = true
+        }
+        val release by getting {
+            isMinifyEnabled = Config.enableCodeShrink
+            isShrinkResources = Config.enableCodeShrink
+
+            proguardFiles("proguard-android-optimize.txt", "proguard-rules.pro")
+
+            buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLastCommitTime = true)}\"")
+        }
+
+        val commonMatchingFallbacks = listOf(release.name)
+
+        create("releaseTest") {
+            initWith(release)
+
+            applicationIdSuffix = ".rt"
+            isMinifyEnabled = false
+            isShrinkResources = false
+
+            matchingFallbacks.addAll(commonMatchingFallbacks)
+        }
+        create("foss") {
+            initWith(release)
+
+            applicationIdSuffix = ".foss"
+
+            matchingFallbacks.addAll(commonMatchingFallbacks)
+        }
+        create("preview") {
+            initWith(release)
+            // Keep the experimental APK fast to build and avoid shrinking newly added reader/OCR code.
+            isMinifyEnabled = false
+            isShrinkResources = false
+
+            // KMK -->
+            // Separate application id so this experimental build installs next to the official Komikku
+            applicationIdSuffix = ".lamatest" // experiment/lama: installs beside the other builds
+            // KMK <--
+
+            versionNameSuffix = debug.versionNameSuffix
+            // KMK -->
+            signingConfig = signingConfigs.getByName("kodomoExperimental")
+            // KMK <--
+
+            matchingFallbacks.addAll(commonMatchingFallbacks)
+
+            buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLastCommitTime = false)}\"")
+        }
+        create("benchmark") {
+            initWith(release)
+
+            isDebuggable = false
+            isProfileable = true
+            versionNameSuffix = "${debug.versionNameSuffix}-benchmark"
+            applicationIdSuffix = ".benchmark"
+
+            signingConfig = debug.signingConfig
+
+            matchingFallbacks.addAll(commonMatchingFallbacks)
+        }
+    }
+
+    ndkVersion = "30.0.16248370"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/jni/CMakeLists.txt")
+            version = "3.31.5"
+        }
+    }
+    defaultConfig {
+        externalNativeBuild {
+            cmake { arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON") }
+        }
+    }
+    sourceSets {
+        getByName("main").java.srcDir("../third_party/PaddleOCR/deploy/ppocr-android/ppocr-sdk/src/main/java")
+        getByName("main").assets.srcDir("src/main/ocrAssets")
+        getByName("main").assets.srcDir(bundledTranslationFontsDir)
+        getByName("preview").res.srcDirs("src/beta/res")
+        getByName("benchmark").res.srcDirs("src/debug/res")
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            isUniversalApk = false
+            reset()
+            include("arm64-v8a")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            keepDebugSymbols += listOf(
+                "libandroidx.graphics.path",
+                "libarchive-jni",
+                "libconscrypt_jni",
+                "libimagedecoder",
+                "libquickjs",
+                "libsqlite3x",
+            )
+                .map { "**/$it.so" }
+        }
+        resources {
+            excludes += setOf(
+                "kotlin-tooling-metadata.json",
+                "LICENSE.txt",
+                "META-INF/**/*.properties",
+                "META-INF/**/LICENSE.txt",
+                "META-INF/*.properties",
+                "META-INF/*.version",
+                "META-INF/INDEX.LIST",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE",
+                "META-INF/NOTICE",
+                "META-INF/README.md",
+                "META-INF/services/org.jetbrains.kotlin.compiler.plugin.*",
+                "META-INF/services/org.jetbrains.kotlin.diagnostics.rendering.*",
+            )
+        }
+    }
+
+    dependenciesInfo {
+        includeInApk = Config.includeDependencyInfo
+        includeInBundle = Config.includeDependencyInfo
+    }
+
+    buildFeatures {
+        viewBinding = true
+        buildConfig = true
+        aidl = true
+
+        // Disable some unused things
+        renderScript = false
+        shaders = false
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        freeCompilerArgs.addAll(
+            "-opt-in=androidx.compose.animation.ExperimentalAnimationApi",
+            "-opt-in=androidx.compose.animation.graphics.ExperimentalAnimationGraphicsApi",
+            "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi",
+            "-opt-in=androidx.compose.foundation.layout.ExperimentalLayoutApi",
+            "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
+            "-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
+            "-opt-in=androidx.compose.ui.ExperimentalComposeUiApi",
+            "-opt-in=coil3.annotation.ExperimentalCoilApi",
+            "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",
+            "-opt-in=kotlinx.coroutines.FlowPreview",
+            "-opt-in=kotlinx.coroutines.InternalCoroutinesApi",
+            "-opt-in=kotlinx.serialization.ExperimentalSerializationApi",
+            "-Xannotation-default-target=param-property",
+        )
+    }
+}
+
+dependencies {
+    implementation(projects.i18n)
+    // KMK -->
+    implementation(projects.i18nKmk)
+    // KMK <--
+    // SY -->
+    implementation(projects.i18nSy)
+    // SY <--
+    implementation(projects.core.archive)
+    implementation(projects.core.common)
+    implementation(projects.coreMetadata)
+    implementation(projects.sourceApi)
+    implementation(projects.sourceLocal)
+    implementation(projects.data)
+    implementation(projects.domain)
+    implementation(projects.presentationCore)
+    implementation(projects.presentationWidget)
+    implementation(projects.telemetry)
+
+    // Compose
+    implementation(compose.activity)
+    implementation(compose.foundation)
+    implementation(compose.material3.core)
+    implementation(compose.material.icons)
+    implementation(compose.animation)
+    implementation(compose.animation.graphics)
+    debugImplementation(compose.ui.tooling)
+    implementation(compose.ui.tooling.preview)
+    implementation(compose.ui.util)
+    implementation(androidx.navigationevent)
+
+    implementation(androidx.interpolator)
+
+    implementation(androidx.paging.runtime)
+    implementation(androidx.paging.compose)
+
+    implementation(androidx.sqlite.bundled)
+
+    // SY -->
+    implementation(sylibs.sqlcipher)
+    // SY <--
+
+    implementation(kotlinx.reflect)
+    implementation(kotlinx.immutables)
+
+    implementation(platform(kotlinx.coroutines.bom))
+    implementation(kotlinx.bundles.coroutines)
+
+    // AndroidX libraries
+    implementation(androidx.annotation)
+    implementation(androidx.appcompat)
+    implementation(androidx.biometricktx)
+    implementation(androidx.constraintlayout)
+    implementation(androidx.corektx)
+    implementation(androidx.splashscreen)
+    implementation(androidx.recyclerview)
+    implementation(androidx.viewpager)
+    implementation(androidx.profileinstaller)
+
+    implementation(androidx.bundles.lifecycle)
+
+    // Job scheduling
+    implementation(androidx.workmanager)
+
+    // RxJava
+    implementation(libs.rxjava)
+
+    // Networking
+    implementation(libs.bundles.okhttp)
+    implementation(libs.okio)
+    implementation(libs.conscrypt.android) // TLS 1.3 support for Android < 10
+
+    // Data serialization (JSON, protobuf, xml)
+    implementation(kotlinx.bundles.serialization)
+
+    // HTML parser
+    implementation(libs.jsoup)
+
+    // Disk
+    implementation(libs.disklrucache)
+
+    // KMK -->
+    // Page translation: on-device OCR (models bundled in the APK, arm64-v8a only)
+    implementation(libs.mlkit.text.latin)
+    implementation(libs.mlkit.text.chinese)
+    implementation(libs.mlkit.text.japanese)
+    implementation(libs.mlkit.text.korean)
+    implementation("com.google.mlkit:language-id:17.0.6")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    implementation("org.opencv:opencv:4.14.0")
+    // KMK <--
+    implementation(libs.unifile)
+
+    // Preferences
+    implementation(libs.preferencektx)
+
+    // Dependency injection
+    implementation(libs.injekt)
+
+    // Image loading
+    implementation(platform(libs.coil.bom))
+    implementation(libs.bundles.coil)
+    implementation(libs.subsamplingscaleimageview) {
+        exclude(module = "image-decoder")
+    }
+    implementation(libs.image.decoder)
+
+    // UI libraries
+    implementation(libs.material)
+    implementation(libs.flexibleAdapter)
+    implementation(libs.photoview)
+    implementation(libs.directionalviewpager) {
+        exclude(group = "androidx.viewpager", module = "viewpager")
+    }
+    implementation(libs.richeditor.compose)
+    implementation(libs.aboutLibraries.compose)
+    implementation(libs.bundles.voyager)
+    implementation(libs.compose.materialmotion)
+    implementation(libs.swipe)
+    implementation(libs.compose.webview)
+    implementation(libs.compose.grid)
+    implementation(libs.reorderable)
+    implementation(libs.bundles.markdown)
+    implementation(libs.materialKolor)
+
+    // KMK -->
+    implementation(libs.palette.ktx)
+    implementation(libs.haze)
+    implementation(compose.colorpicker)
+    implementation(projects.flagkit)
+    // KMK <--
+
+    // Logging
+    implementation(libs.timber)
+    implementation(libs.logcat)
+
+    // Shizuku
+    implementation(libs.bundles.shizuku)
+
+    // String similarity
+    implementation(libs.stringSimilarity)
+
+    // Tests
+    testImplementation(libs.bundles.test)
+    testImplementation("org.robolectric:junit-platform:4.19-beta-1")
+    testRuntimeOnly(libs.junit.platform.launcher)
+
+    // For detecting memory leaks; see https://square.github.io/leakcanary/
+    // debugImplementation(libs.leakcanary.android)
+    implementation(libs.leakcanary.plumber)
+
+    testImplementation(kotlinx.coroutines.test)
+
+    // SY -->
+    // Better logging (EH)
+    implementation(sylibs.xlog)
+
+    // RatingBar (SY)
+    implementation(sylibs.ratingbar)
+    implementation(sylibs.composeRatingbar)
+
+    // Google drive
+    implementation(sylibs.google.api.services.drive)
+
+    // ZXing Android Embedded
+    implementation(sylibs.zxing.android.embedded)
+}
+
+tasks.named("preBuild").configure {
+    dependsOn(downloadBundledTranslationFonts)
+}
+
+androidComponents {
+    onVariants(selector().withFlavor("default" to "standard")) {
+        // Only excluding in standard flavor because this breaks
+        // Layout Inspector's Compose tree
+        it.packaging.resources.excludes.add("META-INF/*.version")
+    }
+}
+
+buildscript {
+    dependencies {
+        classpath(kotlinx.gradle)
+    }
+}
+
+
+// Keep the full underlying exception from Robolectric/JVM test failures in CI logs.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showStackTraces = true
+    }
+}
+
+// KMK -->
+// Keep Android's Conscrypt JNI out of host-JVM Robolectric test runtimes.
+// Robolectric supplies conscrypt-openjdk-uber for the Linux test host.
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }
+    .configureEach {
+        exclude(group = "org.conscrypt", module = "conscrypt-android")
+    }
+// KMK <--

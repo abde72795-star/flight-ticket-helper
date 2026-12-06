@@ -1,0 +1,69 @@
+package eu.kanade.tachiyomi.ui.reader.translate
+
+// KMK -->
+import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Test
+
+class CaptionRegionTest {
+
+    private val white = 0xFFFFFF
+
+    /** A white caption from (20,20) to (80,180) on a black page, with two dark columns inside. */
+    private val pixels = IntArray(200 * 300) { index ->
+        val x = index % 200
+        val y = index / 200
+        val inside = x in 20 until 80 && y in 20 until 180
+        val ink = (x in 30 until 40 || x in 60 until 70) && y in 40 until 160
+        if (inside && !ink) white else 0
+    }
+
+    @Test
+    fun `fill flows around the neighbouring column to the caption edge`() {
+        val area = CaptionRegion.fill(pixels, 200, 300, PageRenderer.Area(60, 40, 70, 160), white)
+
+        area shouldBe PageRenderer.Area(20, 20, 80, 180)
+    }
+
+    @Test
+    fun `columns of one caption group right to left`() {
+        val caption = PageRenderer.Area(20, 20, 80, 180)
+        val boxes = listOf(PageRenderer.Area(30, 40, 40, 160), PageRenderer.Area(60, 40, 70, 160))
+
+        CaptionRegion.group(boxes, listOf(caption, caption)) shouldBe listOf(listOf(1, 0))
+    }
+
+    @Test
+    fun `room grows to the outline and not past it`() {
+        val page = IntArray(200 * 300) { index ->
+            val x = index % 200
+            val y = index / 200
+            if (x in 20 until 180 && y in 20 until 120) white else 0
+        }
+
+        val room = CaptionRegion.grow(page, 200, 300, PageRenderer.Area(80, 50, 120, 90), white)
+
+        (room!!.left >= 20 && room.right <= 180 && room.top >= 20 && room.bottom <= 120) shouldBe true
+        (room.right - room.left >= 90) shouldBe true
+    }
+
+    @Test
+    fun `columns from a real report join into one sentence each side of the gap`() {
+        // Boxes reported by PP-OCRv6 Manga on a 1446x2110 page.
+        val boxes = listOf(
+            PageRenderer.Area(1274, 815, 1331, 965),
+            PageRenderer.Area(1218, 816, 1273, 1050),
+            PageRenderer.Area(1161, 816, 1218, 1009),
+            PageRenderer.Area(873, 823, 926, 935),
+        )
+
+        val groups = CaptionRegion.tightColumns(boxes, List(boxes.size) { true })
+
+        groups.toSet() shouldBe setOf(listOf(0, 1, 2), listOf(3))
+    }
+
+    @Test
+    fun `a lone column is widened inside the page`() {
+        PageRenderer.widen(PageRenderer.Area(0, 0, 40, 400), 800) shouldBe PageRenderer.Area(0, 0, 120, 400)
+    }
+}
+// KMK <--

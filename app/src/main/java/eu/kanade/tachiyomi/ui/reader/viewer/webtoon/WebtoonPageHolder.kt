@@ -1,0 +1,452 @@
+package eu.kanade.tachiyomi.ui.reader.viewer.webtoon
+
+import android.content.res.Resources
+import android.view.LayoutInflater
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
+import androidx.annotation.ColorInt
+import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
+import androidx.core.view.updateMargins
+import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+import eu.kanade.presentation.util.formattedMessage
+import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
+import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.ui.reader.translate.PageOrder
+import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
+import eu.kanade.tachiyomi.ui.reader.translate.TextStylePreferences
+import eu.kanade.tachiyomi.ui.reader.translate.TranslationPreferences
+import eu.kanade.tachiyomi.ui.reader.translate.ui.TranslationWindowState
+import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
+import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
+import eu.kanade.tachiyomi.ui.webview.WebViewActivity
+import eu.kanade.tachiyomi.util.system.dpToPx
+import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import logcat.LogPriority
+import okio.Buffer
+import okio.BufferedSource
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.core.common.util.lang.withUIContext
+import tachiyomi.core.common.util.system.ImageUtil
+import tachiyomi.core.common.util.system.logcat
+import tachiyomi.i18n.MR
+import uy.kohesive.injekt.injectLazy
+
+/**
+ * Holder of the webtoon reader for a single page of a chapter.
+ *
+ * @param frame the root view for this holder.
+ * @param viewer the webtoon viewer.
+ * @constructor creates a new webtoon holder.
+ */
+class WebtoonPageHolder(
+    private val frame: ReaderPageImageView,
+    viewer: WebtoonViewer,
+    // KMK -->
+    @ColorInt private val seedColor: Int? = null,
+    // KMK <--
+) : WebtoonBaseHolder(frame, viewer) {
+
+    /**
+     * Loading progress bar to indicate the current progress.
+     */
+    private val progressIndicator = createProgressIndicator()
+
+    /**
+     * Progress bar container. Needed to keep a minimum height size of the holder, otherwise the
+     * adapter would create more views to fill the screen, which is not wanted.
+     */
+    private lateinit var progressContainer: ViewGroup
+
+    /**
+     * Error layout to show when the image fails to load.
+     */
+    private var errorLayout: ReaderErrorBinding? = null
+
+    /**
+     * Getter to retrieve the height of the recycler view.
+     */
+    private val parentHeight
+        get() = viewer.recycler.height
+
+    /**
+     * Page of a chapter.
+     */
+    private var page: ReaderPage? = null
+
+    private val scope = MainScope()
+
+    /**
+     * Job for loading the page.
+     */
+    private var loadJob: Job? = null
+
+    // KMK -->
+    private val translationPreferences: TranslationPreferences by injectLazy()
+    private val textStylePreferences: TextStylePreferences by injectLazy()
+
+    /** Re-renders the page when page translation is switched on or off. */
+    private var translationToggleJob: Job? = null
+    private var translationRetryJob: Job? = null
+    private var imageGeneration = 0
+    private var originalImageBytes: ByteArray? = null
+    private var translatedImageBytes: ByteArray? = null
+    private var previewConfig: ReaderPageImageView.Config? = null
+    private var originalPreviewJob: Job? = null
+    private var selectionJob: Job? = null
+    // KMK <--
+
+    init {
+        refreshLayoutParams()
+
+        frame.onImageLoaded = { onImageDecoded() }
+        frame.onImageLoadError = { error -> setError(error) }
+        frame.onScaleChanged = { viewer.activity.hideMenu() }
+    }
+
+    /**
+     * Binds the given [page] with this view holder, subscribing to its state.
+     */
+    fun bind(page: ReaderPage) {
+        this.page = page
+        imageGeneration++
+        loadJob?.cancel()
+        loadJob = scope.launch { loadPageAndProcessStatus() }
+        // KMK -->
+        translationToggleJob?.cancel()
+        translationToggleJob = scope.launch {
+            translationPreferences.reloadSignal(textStylePreferences.changes()).drop(1).collectLatest {
+                imageGeneration++
+                if (page.status == Page.State.Ready) setImage()
+            }
+        }
+        translationRetryJob?.cancel()
+        translationRetryJob = scope.launch {
+            TranslationWindowState.retryRequest.drop(1).collectLatest {
+                val current = this@WebtoonPageHolder.page
+                if (current != null && TranslationWindowState.retryPageIndex.value == current.index && current.status == Page.State.Ready) {
+                    try {
+                        setImage(forceRetranslate = true)
+                    } finally {
+                        TranslationWindowState.finishRetry(translatedImageBytes != null)
+                    }
+                }
+            }
+        }
+        selectionJob?.cancel()
+        selectionJob = scope.launch {
+            TranslationWindowState.selections.collect { selection ->
+                val bytes = originalImageBytes ?: return@collect
+                val part = frame.imageFractions(selection) ?: return@collect
+                // Cropped borders shift the shown image against the file, so the circle cannot be placed.
+                if (previewConfig?.cropBorders == true) {
+                    frame.context.toast("أوقف قص الحواف لاستعمال التحديد")
+                    return@collect
+                }
+                frame.context.toast("جار ترجمة التحديد...")
+                // Launched apart, so a second circle is placed at once, before the page moves.
+                launch {
+                    val failure = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom)
+                    if (failure != null) {
+                        frame.context.toast(failure)
+                    } else if (this@WebtoonPageHolder.page?.status == Page.State.Ready) {
+                        setImage()
+                    }
+                }
+            }
+        }
+        originalPreviewJob?.cancel()
+        originalPreviewJob = scope.launch {
+            TranslationWindowState.showOriginal.dropWhile { !it }.collectLatest { showOriginal ->
+                val bytes = if (showOriginal) originalImageBytes else translatedImageBytes ?: originalImageBytes
+                val config = previewConfig
+                if (bytes != null && config != null) withUIContext {
+                    frame.setImage(Buffer().write(bytes), false, config)
+                }
+            }
+        }
+        // KMK <--
+        refreshLayoutParams()
+    }
+
+    private fun refreshLayoutParams() {
+        frame.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            if (!viewer.isContinuous) {
+                bottomMargin = 15.dpToPx
+            }
+
+            val margin = Resources.getSystem().displayMetrics.widthPixels * (viewer.config.sidePadding / 100f)
+            marginEnd = margin.toInt()
+            marginStart = margin.toInt()
+        }
+    }
+
+    /**
+     * Called when the view is recycled and added to the view pool.
+     */
+    override fun recycle() {
+        loadJob?.cancel()
+        loadJob = null
+        // KMK -->
+        translationToggleJob?.cancel()
+        translationToggleJob = null
+        translationRetryJob?.cancel()
+        translationRetryJob = null
+        originalPreviewJob?.cancel()
+        originalPreviewJob = null
+        selectionJob?.cancel()
+        selectionJob = null
+        originalImageBytes = null
+        translatedImageBytes = null
+        // KMK <--
+
+        removeErrorLayout()
+        frame.recycle()
+        progressIndicator.setProgress(0)
+        progressContainer.isVisible = true
+    }
+
+    /**
+     * Loads the page and processes changes to the page's status.
+     *
+     * Returns immediately if there is no page or the page has no PageLoader.
+     * Otherwise, this function does not return. It will continue to process status changes until
+     * the Job is cancelled.
+     */
+    private suspend fun loadPageAndProcessStatus() {
+        val page = page ?: return
+        val loader = page.chapter.pageLoader ?: return
+        supervisorScope {
+            launchIO {
+                loader.loadPage(page)
+            }
+            page.statusFlow.collectLatest { state ->
+                when (state) {
+                    Page.State.Queue -> setQueued()
+                    Page.State.LoadPage -> setLoading()
+                    Page.State.DownloadImage -> {
+                        setDownloading()
+                        page.progressFlow.collectLatest { value ->
+                            progressIndicator.setProgress(value)
+                        }
+                    }
+                    Page.State.Ready -> setImage()
+                    is Page.State.Error -> setError(state.error)
+                }
+            }
+        }
+    }
+
+    /**
+     * Called when the page is queued.
+     */
+    private fun setQueued() {
+        progressContainer.isVisible = true
+        progressIndicator.show()
+        removeErrorLayout()
+    }
+
+    /**
+     * Called when the page is loading.
+     */
+    private fun setLoading() {
+        progressContainer.isVisible = true
+        progressIndicator.show()
+        removeErrorLayout()
+    }
+
+    /**
+     * Called when the page is downloading
+     */
+    private fun setDownloading() {
+        progressContainer.isVisible = true
+        progressIndicator.show()
+        removeErrorLayout()
+    }
+
+    /**
+     * Called when the page is ready.
+     */
+    private suspend fun setImage(forceRetranslate: Boolean = false) {
+        val generation = ++imageGeneration
+        progressIndicator.setProgress(0)
+
+        val streamFn = page?.stream ?: return
+
+        try {
+            val (source, isAnimated) = withIOContext {
+                val image = streamFn().use { process(Buffer().readFrom(it)) }
+                image to ImageUtil.isAnimatedAndSupported(image)
+            }
+            val sourceBytes = withIOContext { source.peek().readByteArray() }
+            // KMK: while the same page is drawn again, its old translation stays on screen.
+            val previous = translatedImageBytes?.takeIf {
+                translationPreferences.enabled().get() && originalImageBytes?.contentEquals(sourceBytes) == true
+            }
+            originalImageBytes = sourceBytes
+            translatedImageBytes = previous
+            val config = ReaderPageImageView.Config(
+                zoomDuration = viewer.config.doubleTapAnimDuration,
+                minimumScaleType = SubsamplingScaleImageView.SCALE_TYPE_FIT_WIDTH,
+                cropBorders =
+                (viewer.config.imageCropBorders && viewer.isContinuous) ||
+                    (viewer.config.continuousCropBorders && !viewer.isContinuous),
+            )
+            previewConfig = config
+            // Always reveal the original page first. A slow or unavailable AI provider must
+            // never leave the reader on a black/loading page.
+            withUIContext {
+                if (previous == null) frame.setImage(source, isAnimated, config)
+                removeErrorLayout()
+            }
+            if (!isAnimated && translationPreferences.enabled().get()) {
+                // KMK -->
+                // The page nearest to the reader is translated first; TranslationLookahead handles the next ones.
+                val translated = PageTranslationService.translateBytes(
+                    sourceBytes,
+                    forceRetranslate = forceRetranslate,
+                    seriesId = page?.chapter?.chapter?.manga_id,
+                ) { PageOrder.rank(page?.chapter?.chapter?.id, page?.index ?: 0) }
+                // Nothing to show for the new settings: back to the original rather than a stale result.
+                if (translated == null && previous != null && generation == imageGeneration) {
+                    translatedImageBytes = null
+                    withUIContext { frame.setImage(Buffer().write(sourceBytes), false, config) }
+                }
+                // KMK <--
+                if (translated != null && generation == imageGeneration && translationPreferences.enabled().get()) {
+                    translatedImageBytes = translated
+                    val visibleBytes = if (TranslationWindowState.showOriginal.value) sourceBytes else translated
+                    withUIContext {
+                        frame.setImage(Buffer().write(visibleBytes), false, config)
+                        removeErrorLayout()
+                    }
+                }
+
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logcat(LogPriority.ERROR, e)
+            withUIContext {
+                setError(e)
+            }
+        }
+    }
+
+    private fun process(imageSource: BufferedSource): BufferedSource {
+        if (viewer.config.dualPageRotateToFit) {
+            return rotateDualPage(imageSource)
+        }
+
+        if (viewer.config.dualPageSplit) {
+            val isDoublePage = ImageUtil.isWideImage(imageSource)
+            if (isDoublePage) {
+                val upperSide = if (viewer.config.dualPageInvert) ImageUtil.Side.LEFT else ImageUtil.Side.RIGHT
+                return ImageUtil.splitAndMerge(imageSource, upperSide)
+            }
+        }
+
+        return imageSource
+    }
+
+    private fun rotateDualPage(imageSource: BufferedSource): BufferedSource {
+        val isDoublePage = ImageUtil.isWideImage(imageSource)
+        return if (isDoublePage) {
+            val rotation = if (viewer.config.dualPageRotateToFitInvert) -90f else 90f
+            ImageUtil.rotateImage(imageSource, rotation)
+        } else {
+            imageSource
+        }
+    }
+
+    /**
+     * Called when the page has an error.
+     */
+    private fun setError(error: Throwable?) {
+        progressContainer.isVisible = false
+        initErrorLayout(error)
+    }
+
+    /**
+     * Called when the image is decoded and going to be displayed.
+     */
+    private fun onImageDecoded() {
+        progressContainer.isVisible = false
+        removeErrorLayout()
+    }
+
+    /**
+     * Creates a new progress bar.
+     */
+    private fun createProgressIndicator(): ReaderProgressIndicator {
+        progressContainer = FrameLayout(context)
+        frame.addView(progressContainer, MATCH_PARENT, parentHeight)
+
+        val progress = ReaderProgressIndicator(
+            context,
+            // KMK -->
+            seedColor = seedColor,
+            // KMK <--
+        ).apply {
+            updateLayoutParams<FrameLayout.LayoutParams> {
+                updateMargins(top = parentHeight / 4)
+            }
+        }
+        progressContainer.addView(progress)
+        return progress
+    }
+
+    /**
+     * Initializes a button to retry pages.
+     */
+    private fun initErrorLayout(error: Throwable?): ReaderErrorBinding {
+        if (errorLayout == null) {
+            errorLayout = ReaderErrorBinding.inflate(LayoutInflater.from(context), frame, true)
+            errorLayout?.root?.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, (parentHeight * 0.8).toInt())
+            errorLayout?.actionRetry?.setOnClickListener {
+                page?.let { it.chapter.pageLoader?.retryPage(it) }
+            }
+        }
+
+        val imageUrl = page?.imageUrl
+        errorLayout?.actionOpenInWebView?.isVisible = imageUrl != null
+        if (imageUrl != null) {
+            if (imageUrl.startsWith("http", true)) {
+                errorLayout?.actionOpenInWebView?.setOnClickListener {
+                    val sourceId = viewer.activity.viewModel.manga?.source
+
+                    val intent = WebViewActivity.newIntent(context, imageUrl, sourceId)
+                    context.startActivity(intent)
+                }
+            }
+        }
+
+        errorLayout?.errorMessage?.text = with(context) { error?.formattedMessage }
+            ?: context.stringResource(MR.strings.decode_image_error)
+
+        return errorLayout!!
+    }
+
+    /**
+     * Removes the decode error layout from the holder, if found.
+     */
+    private fun removeErrorLayout() {
+        errorLayout?.let {
+            frame.removeView(it.root)
+            errorLayout = null
+        }
+    }
+}

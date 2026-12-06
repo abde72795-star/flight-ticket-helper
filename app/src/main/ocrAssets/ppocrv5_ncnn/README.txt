@@ -1,0 +1,1 @@
+PP-OCRv5 Mobile NCNN models, bundled at build time from nihui/ncnn-android-ppocrv5 release 20260527.671ac4a. Model family license: Apache-2.0. ncnn: BSD-3-Clause. opencv-mobile: Apache-2.0. All inference runs locally on-device.

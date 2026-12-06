@@ -1,0 +1,159 @@
+name: Translation branch build
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - bandrs
+      - merge/kotori-ui
+      - shinpo/consolidated-ocr-glm
+      - gpt/reader-translation-dock
+      - translation-audit-107
+      - translation-audit-130
+      - chore/update-translation-engines
+      - perf/translation-speed
+      - experiment/lama
+    paths:
+      - 'app/**'
+      - 'i18n-kmk/**'
+      - 'gradle/**'
+      - 'settings.gradle.kts'
+      - 'build.gradle.kts'
+      - '.github/workflows/translation-branch-build.yml'
+      - '.github/scripts/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  # Give every pushed revision its own group: GitHub otherwise replaces older pending runs.
+  group: translation-branch-build-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  verify-lama-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check the model file, its tensors and one restoration
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check onnxruntime numpy
+          curl -fsSL -o lama.onnx https://huggingface.co/mayocream/lama-manga-onnx/resolve/main/lama-manga.onnx
+          ls -l lama.onnx
+          echo "4512adab295ee5a5e02ccd1bdf8d45dccbac88309d9cff1532ffd5de876f02a4  lama.onnx" | sha256sum -c -
+          python - <<'PY'
+          import time, numpy as np, onnxruntime as ort
+          s = ort.InferenceSession("lama.onnx", providers=["CPUExecutionProvider"])
+          for t in s.get_inputs() + s.get_outputs():
+              print("TENSOR", t.name, t.shape, t.type)
+          mask = np.zeros((1, 1, 512, 512), np.float32)
+          mask[..., 200:300, 150:350] = 1
+          image = np.full((1, 3, 512, 512), 0.5, np.float32) * (1 - mask)
+          names = {t.shape[1]: t.name for t in s.get_inputs()}
+          started = time.time()
+          out = s.run(None, {names[3]: image, names[1]: mask})[0]
+          hole = out[..., 200:300, 150:350]
+          print("RESULT seconds", time.time() - started, "min", out.min(), "max", out.max(), "hole mean", hole.mean())
+          scale = 255 if out.max() <= 1.5 else 1
+          assert abs(hole.mean() * scale - 127.5) < 20, "grey hole was not rebuilt as grey"
+          PY
+
+  validate-and-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          submodules: false
+
+      - name: Set up JDK
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          # Keep Gradle wrapper, dependency and build caches between workflow runs.
+          cache-disabled: false
+          cache-read-only: false
+
+      - name: Verify official PaddleOCR Cloud token isolation
+        shell: bash
+        run: |
+          grep -q 'paddleocr.aistudio-app.com' app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PaddleOcrCloudEngine.kt
+          grep -q '/api/v2/ocr/jobs' app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PaddleOcrCloudEngine.kt
+          grep -q 'PADDLE_OCR_CLOUD_TOKEN_ID' app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ai/AiProfileStore.kt
+          grep -q 'AndroidKeyStore' app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ai/KeyVault.kt
+          if grep -R -nE 'PADDLEOCR_ACCESS_TOKEN=[^[:space:]]+' app/src/main; then
+            echo "A PaddleOCR access token must never be hardcoded in app sources."
+            exit 1
+          fi
+
+      - name: Prepare PP-OCRv5 NCNN native dependencies and models
+        shell: bash
+        run: bash .github/scripts/prepare_ocr_native.sh
+
+      - name: Prepare bandrs launcher artwork
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_NAME" = "bandrs" ] && [ -f 1796066198807.jpg ]; then
+            python -m pip install --disable-pip-version-check Pillow
+            python .github/scripts/prepare_bandrs_icon.py
+          else
+            echo "Not the bandrs branch; preserving the Shinpo/app icon unchanged."
+          fi
+
+      - name: Compile, test and build preview APK (retry transient network failures)
+        shell: bash
+        run: |
+          set -uo pipefail
+          # KMK -->
+          # Log memory and disk every 30s, so a runner shutdown can be diagnosed from the log.
+          ( while true; do
+              echo "[monitor $(date -u +%T)] $(free -m | awk '/^Mem:/{print "mem_used="$3"MB mem_avail="$7"MB"} /^Swap:/{print "swap_used="$3"MB"}' | tr '\n' ' ')disk_free=$(df -h --output=avail / | tail -1 | tr -d ' ')"
+              sleep 30
+            done ) &
+          monitor_pid=$!
+          trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
+          # Lower peak memory: one task at a time and smaller Gradle/Kotlin heaps (CI only).
+          low_memory=(--no-parallel --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8" "-Pkotlin.daemon.jvmargs=-Xmx2g")
+          # KMK <--
+          retry_gradle() {
+            local attempt=1 status=0 log_file="$RUNNER_TEMP/gradle-attempt.log"
+            while (( attempt <= 3 )); do
+              echo "Gradle command attempt ${attempt}/3: $*"
+              set +e
+              ./gradlew "${low_memory[@]}" "$@" 2>&1 | tee "$log_file"
+              status=${PIPESTATUS[0]}
+              set -e
+              if (( status == 0 )); then return 0; fi
+              if ! grep -Eiq 'HTTP (429|5[0-9][0-9])|Too Many Requests|Service Unavailable|temporarily unavailable|Connection reset|Connection timed out|Read timed out|UnknownHostException|Could not (GET|HEAD)' "$log_file"; then
+                echo "Non-transient Gradle failure; stopping without retry."
+                return "$status"
+              fi
+              if (( attempt == 3 )); then break; fi
+              local delay=$(( attempt * 20 ))
+              echo "Transient repository/network failure; retrying in ${delay}s."
+              sleep "$delay"
+              ((attempt+=1))
+            done
+            return "$status"
+          }
+          retry_gradle :app:compilePreviewKotlin --stacktrace --console=plain
+          retry_gradle :app:testReleaseUnitTest --tests 'eu.kanade.tachiyomi.ui.reader.translate.*' --console=plain
+          # KMK: free the daemons' memory before packaging the APK.
+          ./gradlew --stop
+          retry_gradle assemblePreview --console=plain
+
+      - name: Upload preview APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Komikku-translation-preview-${{ github.sha }}
+          path: app/build/outputs/apk/preview/*.apk
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,530 @@
+package eu.kanade.presentation.reader.appbars
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Translate
+import eu.kanade.tachiyomi.ui.reader.translate.TranslationEngine
+import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.surfaceColorAtElevation
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import eu.kanade.presentation.reader.components.ChapterNavigator
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
+import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
+import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
+import eu.kanade.tachiyomi.ui.reader.translate.TranslationPreferences
+import eu.kanade.tachiyomi.ui.reader.translate.ui.TranslationWindowState
+import eu.kanade.tachiyomi.ui.reader.viewer.pager.R2LPagerViewer
+import kotlinx.collections.immutable.ImmutableSet
+import tachiyomi.presentation.core.components.material.padding
+import tachiyomi.presentation.core.util.collectAsState
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+
+private val readerBarsSlideAnimationSpec = tween<IntOffset>(200)
+private val readerBarsFadeAnimationSpec = tween<Float>(150)
+
+// SY -->
+enum class NavBarType {
+    VerticalRight,
+    VerticalLeft,
+    Bottom,
+}
+// SY <--
+
+@Composable
+fun ReaderAppBars(
+    visible: Boolean,
+
+    mangaTitle: String?,
+    chapterTitle: String?,
+    navigateUp: () -> Unit,
+    onClickTopAppBar: () -> Unit,
+    bookmarked: Boolean,
+    onToggleBookmarked: () -> Unit,
+    onOpenInWebView: (() -> Unit)?,
+    onOpenInBrowser: (() -> Unit)?,
+    onShare: (() -> Unit)?,
+
+    viewer: Viewer?,
+    onNextChapter: () -> Unit,
+    enabledNext: Boolean,
+    onPreviousChapter: () -> Unit,
+    enabledPrevious: Boolean,
+    currentPage: Int,
+    totalPages: Int,
+    onPageIndexChange: (Int) -> Unit,
+
+    readingMode: ReadingMode,
+    onClickReadingMode: () -> Unit,
+    orientation: ReaderOrientation,
+    onClickOrientation: () -> Unit,
+    cropEnabled: Boolean,
+    onClickCropBorder: () -> Unit,
+    onClickSettings: () -> Unit,
+    // SY -->
+    isExhToolsVisible: Boolean,
+    onSetExhUtilsVisibility: (Boolean) -> Unit,
+    isAutoScroll: Boolean,
+    isAutoScrollEnabled: Boolean,
+    onToggleAutoscroll: (Boolean) -> Unit,
+    autoScrollFrequency: String,
+    onSetAutoScrollFrequency: (String) -> Unit,
+    onClickAutoScrollHelp: () -> Unit,
+    onClickRetryAll: () -> Unit,
+    onClickRetryAllHelp: () -> Unit,
+    onClickBoostPage: () -> Unit,
+    onClickBoostPageHelp: () -> Unit,
+    navBarType: NavBarType,
+    currentPageText: String,
+    enabledButtons: ImmutableSet<String>,
+    currentReadingMode: ReadingMode,
+    dualPageSplitEnabled: Boolean,
+    doublePages: Boolean,
+    onClickChapterList: () -> Unit,
+    onClickPageLayout: () -> Unit,
+    onClickShiftPage: () -> Unit,
+    // SY <--
+) {
+    val isRtl = viewer is R2LPagerViewer
+    val backgroundColor = MaterialTheme.colorScheme
+        .surfaceColorAtElevation(3.dp)
+        .copy(alpha = if (isSystemInDarkTheme()) 0.9f else 0.95f)
+    // KMK -->
+    // Keeps the chapter navigator and ExhUtils clear of side system navigation buttons and display cutouts
+    // (e.g. in landscape)
+    val navigatorInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+    // KMK <--
+
+    Box(modifier = Modifier.fillMaxSize()) {
+      Column(modifier = Modifier.fillMaxHeight()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInVertically(initialOffsetY = { -it }, animationSpec = readerBarsSlideAnimationSpec) +
+                fadeIn(animationSpec = readerBarsFadeAnimationSpec),
+            exit = slideOutVertically(targetOffsetY = { -it }, animationSpec = readerBarsSlideAnimationSpec) +
+                fadeOut(animationSpec = readerBarsFadeAnimationSpec),
+        ) {
+            // SY -->
+            Column {
+                // SY <--
+                ReaderTopBar(
+                    modifier = Modifier
+                        .background(backgroundColor)
+                        .clickable(onClick = onClickTopAppBar),
+                    mangaTitle = mangaTitle,
+                    chapterTitle = chapterTitle,
+                    navigateUp = navigateUp,
+                    bookmarked = bookmarked,
+                    onToggleBookmarked = onToggleBookmarked,
+                    // SY -->
+                    onOpenInWebView = null, // onOpenInWebView,
+                    onOpenInBrowser = null, // onOpenInBrowser,
+                    onShare = null, // onShare,
+                    // SY <--
+                )
+                // SY -->
+                ExhUtils(
+                    isVisible = isExhToolsVisible,
+                    onSetExhUtilsVisibility = onSetExhUtilsVisibility,
+                    backgroundColor = backgroundColor,
+                    isAutoScroll = isAutoScroll,
+                    isAutoScrollEnabled = isAutoScrollEnabled,
+                    onToggleAutoscroll = onToggleAutoscroll,
+                    autoScrollFrequency = autoScrollFrequency,
+                    onSetAutoScrollFrequency = onSetAutoScrollFrequency,
+                    onClickAutoScrollHelp = onClickAutoScrollHelp,
+                    onClickRetryAll = onClickRetryAll,
+                    onClickRetryAllHelp = onClickRetryAllHelp,
+                    onClickBoostPage = onClickBoostPage,
+                    onClickBoostPageHelp = onClickBoostPageHelp,
+                    // KMK -->
+                    windowInsets = navigatorInsets.only(WindowInsetsSides.Horizontal),
+                    // KMK <--
+                )
+            }
+            // SY <--
+        }
+
+        // KMK -->
+        when (navBarType) {
+            NavBarType.VerticalLeft -> {
+                AnimatedVisibility(
+                    visible = visible,
+                    enter = slideInHorizontally(
+                        initialOffsetX = { -it },
+                        animationSpec = readerBarsSlideAnimationSpec,
+                    ) +
+                        fadeIn(animationSpec = readerBarsFadeAnimationSpec),
+                    exit = slideOutHorizontally(
+                        targetOffsetX = { -it },
+                        animationSpec = readerBarsSlideAnimationSpec,
+                    ) +
+                        fadeOut(animationSpec = readerBarsFadeAnimationSpec),
+                    modifier = Modifier
+                        .weight(1f)
+                        .align(Alignment.Start),
+                ) {
+                    ChapterNavigator(
+                        isRtl = isRtl,
+                        onNextChapter = onNextChapter,
+                        enabledNext = enabledNext,
+                        onPreviousChapter = onPreviousChapter,
+                        enabledPrevious = enabledPrevious,
+                        currentPage = currentPage,
+                        totalPages = totalPages,
+                        onPageIndexChange = onPageIndexChange,
+                        // SY -->
+                        isVerticalSlider = true,
+                        currentPageText = currentPageText,
+                        // SY <--
+                        modifier = Modifier.windowInsetsPadding(navigatorInsets.only(WindowInsetsSides.Start)),
+                    )
+                }
+            }
+
+            NavBarType.VerticalRight -> {
+                AnimatedVisibility(
+                    visible = visible,
+                    enter = slideInHorizontally(
+                        initialOffsetX = { it },
+                        animationSpec = readerBarsSlideAnimationSpec,
+                    ) +
+                        fadeIn(animationSpec = readerBarsFadeAnimationSpec),
+                    exit = slideOutHorizontally(
+                        targetOffsetX = { it },
+                        animationSpec = readerBarsSlideAnimationSpec,
+                    ) +
+                        fadeOut(animationSpec = readerBarsFadeAnimationSpec),
+                    modifier = Modifier
+                        .weight(1f)
+                        .align(Alignment.End),
+                ) {
+                    ChapterNavigator(
+                        isRtl = isRtl,
+                        onNextChapter = onNextChapter,
+                        enabledNext = enabledNext,
+                        onPreviousChapter = onPreviousChapter,
+                        enabledPrevious = enabledPrevious,
+                        currentPage = currentPage,
+                        totalPages = totalPages,
+                        onPageIndexChange = onPageIndexChange,
+                        // SY -->
+                        isVerticalSlider = true,
+                        currentPageText = currentPageText,
+                        // SY <--
+                        modifier = Modifier.windowInsetsPadding(navigatorInsets.only(WindowInsetsSides.End)),
+                    )
+                }
+            }
+            // KMK <--
+            else -> Spacer(modifier = Modifier.weight(1f))
+        }
+
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInVertically(initialOffsetY = { it }, animationSpec = readerBarsSlideAnimationSpec) +
+                fadeIn(animationSpec = readerBarsFadeAnimationSpec),
+            exit = slideOutVertically(targetOffsetY = { it }, animationSpec = readerBarsSlideAnimationSpec) +
+                fadeOut(animationSpec = readerBarsFadeAnimationSpec),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small)) {
+                // SY -->
+                if (navBarType == NavBarType.Bottom) {
+                    // SY <--
+                    ChapterNavigator(
+                        isRtl = isRtl,
+                        onNextChapter = onNextChapter,
+                        enabledNext = enabledNext,
+                        onPreviousChapter = onPreviousChapter,
+                        enabledPrevious = enabledPrevious,
+                        currentPage = currentPage,
+                        totalPages = totalPages,
+                        onPageIndexChange = onPageIndexChange,
+                        // SY -->
+                        isVerticalSlider = false,
+                        currentPageText = currentPageText,
+                        // SY <--
+                        // KMK -->
+                        modifier = Modifier.windowInsetsPadding(navigatorInsets.only(WindowInsetsSides.Horizontal)),
+                        // KMK <--
+                    )
+                }
+                ReaderBottomBar(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(backgroundColor)
+                        .padding(horizontal = MaterialTheme.padding.small)
+                        .windowInsetsPadding(WindowInsets.navigationBars),
+                    readingMode = readingMode,
+                    onClickReadingMode = onClickReadingMode,
+                    orientation = orientation,
+                    onClickOrientation = onClickOrientation,
+                    cropEnabled = cropEnabled,
+                    onClickCropBorder = onClickCropBorder,
+                    onClickSettings = onClickSettings,
+                    // SY -->
+                    enabledButtons = enabledButtons,
+                    currentReadingMode = currentReadingMode,
+                    dualPageSplitEnabled = dualPageSplitEnabled,
+                    doublePages = doublePages,
+                    onClickChapterList = onClickChapterList,
+                    onClickWebView = onOpenInWebView,
+                    onClickBrowser = onOpenInBrowser,
+                    onClickShare = onShare,
+                    onClickPageLayout = onClickPageLayout,
+                    onClickShiftPage = onClickShiftPage,
+                    // SY <--
+                )
+            }
+        }
+      }
+
+      val translationAlignment = when (navBarType) {
+          NavBarType.VerticalRight -> Alignment.TopEnd
+          NavBarType.VerticalLeft -> Alignment.TopEnd
+          NavBarType.Bottom -> Alignment.BottomEnd
+      }
+      val translationPadding = when (navBarType) {
+          NavBarType.VerticalRight -> androidx.compose.foundation.layout.PaddingValues(end = 8.dp, top = 42.dp)
+          NavBarType.VerticalLeft -> androidx.compose.foundation.layout.PaddingValues(end = 8.dp, top = 42.dp)
+          NavBarType.Bottom -> androidx.compose.foundation.layout.PaddingValues(end = 10.dp, bottom = 116.dp)
+      }
+      AnimatedVisibility(
+          visible = visible,
+          enter = fadeIn(animationSpec = readerBarsFadeAnimationSpec),
+          exit = fadeOut(animationSpec = readerBarsFadeAnimationSpec),
+          modifier = Modifier.align(translationAlignment).padding(translationPadding),
+      ) {
+          Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(3.dp),
+          ) {
+              TranslationFloatingButton()
+              TranslationRetryButton(currentPage)
+          }
+      }
+    }
+}
+
+
+@Composable
+private fun TranslationRetryButton(currentPage: Int) {
+    val preferences = remember { Injekt.get<TranslationPreferences>() }
+    val selectedEngine by preferences.engine().collectAsState()
+    val retrying by TranslationWindowState.retrying.collectAsState()
+    var menuExpanded by remember { mutableStateOf(false) }
+    val tint = if (retrying) Color(0xFFB88AFF) else Color.White
+    val engines = listOf(
+        TranslationEngine.ONLINE.id to "Google Translate",
+        TranslationEngine.YANDEX.id to "Yandex Translate",
+        TranslationEngine.MICROSOFT.id to "Microsoft Translator",
+        TranslationEngine.DEEPL_WEB.id to "DeepL Web",
+        TranslationEngine.CAIYUN.id to "Caiyun Web",
+        TranslationEngine.REVERSO.id to "Reverso",
+        TranslationEngine.MYMEMORY.id to "MyMemory",
+        TranslationEngine.AI.id to "الذكاء الاصطناعي",
+    )
+    Box {
+        Box(
+            modifier = Modifier.size(42.dp).pointerInput(currentPage) {
+                detectTapGestures(
+                    onTap = { TranslationWindowState.requestRetry((currentPage - 1).coerceAtLeast(0)) },
+                    onLongPress = { menuExpanded = true },
+                )
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier.size(32.dp).clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f))
+                    .border(1.dp, tint.copy(alpha = 0.3f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (retrying) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(23.dp),
+                        color = tint,
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        Icons.Outlined.Refresh,
+                        contentDescription = "إعادة ترجمة الصفحة الحالية",
+                        tint = tint,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+            }
+        }
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+        ) {
+            engines.forEach { (id, name) ->
+                DropdownMenuItem(
+                    text = { Text(if (id == selectedEngine) "✓ $name" else name) },
+                    onClick = {
+                        preferences.engine().set(id)
+                        menuExpanded = false
+                        TranslationWindowState.requestRetry((currentPage - 1).coerceAtLeast(0))
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TranslationFloatingButton() {
+    val preferences = remember { Injekt.get<TranslationPreferences>() }
+    val translationEnabled by preferences.enabled().collectAsState()
+    val status by PageTranslationService.status.collectAsState()
+    val retrying by TranslationWindowState.retrying.collectAsState()
+    val retryCompleted by TranslationWindowState.retryCompleted.collectAsState()
+    val ocrEngine by preferences.ocrEngine().collectAsState()
+    var ocrMenuExpanded by remember { mutableStateOf(false) }
+    val ocrEngines = listOf(
+        OcrEngineMode.PADDLE.id to "PP-OCRv6 · محلي",
+        OcrEngineMode.PADDLE_MANGA_V6.id to "PP-OCRv6 Manga · محلي",
+        OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
+        OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
+        OcrEngineMode.MLKIT.id to "Google ML Kit · محلي",
+        OcrEngineMode.PADDLE_CLOUD.id to "PaddleOCR Cloud · سحابي",
+        OcrEngineMode.PADDLE_VL_CLOUD.id to "PaddleOCR-VL-1.6 · سحابي",
+        OcrEngineMode.GLM_OCR_CLOUD.id to "GLM-OCR · Z.AI سحابي",
+    )
+    val working = translationEnabled && status is PageTranslationService.Status.Working && !retrying
+    val completed = translationEnabled && (retryCompleted || status is PageTranslationService.Status.Done)
+    val failed = status is PageTranslationService.Status.Failed
+    val failureMessage = (status as? PageTranslationService.Status.Failed)?.message.orEmpty()
+    val compactFailure = when {
+        failureMessage.contains("لا يوجد نص", ignoreCase = true) ||
+            failureMessage.contains("No text found", ignoreCase = true) -> "لا يوجد نص"
+        failureMessage.contains("OCR", ignoreCase = true) -> "تعذّر OCR"
+        else -> "فشلت الترجمة"
+    }
+    val tint = when {
+        !translationEnabled -> Color(0xFFFF4D5A)
+        working -> Color(0xFFB88AFF)
+        completed -> Color(0xFF35D07F)
+        failed -> Color(0xFFFF667A)
+        else -> Color.White
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box {
+            Box(
+                modifier = Modifier.size(42.dp).pointerInput(ocrEngine) {
+                    detectTapGestures(
+                        onTap = { TranslationWindowState.expanded.value = true },
+                        onLongPress = { ocrMenuExpanded = true },
+                    )
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+            Box(
+                modifier = Modifier.size(32.dp).clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f))
+                    .border(1.dp, if (working) Color(0xFFB88AFF).copy(alpha = 0.85f) else tint.copy(alpha = 0.24f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (working) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(23.dp),
+                        color = Color(0xFFB88AFF),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        Icons.Outlined.Translate,
+                        contentDescription = when {
+                            !translationEnabled -> "Translation stopped"
+                            completed -> "Translation complete"
+                            else -> "افتح الإعدادات، أو اضغط مطولاً لعرض النص الأصلي"
+                        },
+                        tint = tint,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+            }
+            DropdownMenu(
+                expanded = ocrMenuExpanded,
+                onDismissRequest = { ocrMenuExpanded = false },
+            ) {
+                ocrEngines.forEach { (id, name) ->
+                    DropdownMenuItem(
+                        text = { Text(if (id == ocrEngine) "✓ $name" else name) },
+                        onClick = {
+                            preferences.ocrEngine().set(id)
+                            ocrMenuExpanded = false
+                        },
+                    )
+                }
+            }
+        }
+        }
+        if (failed) {
+            Text(
+                compactFailure,
+                color = Color.White,
+                fontSize = 9.sp,
+                maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xD92B1720))
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+            )
+        }
+    }
+}
