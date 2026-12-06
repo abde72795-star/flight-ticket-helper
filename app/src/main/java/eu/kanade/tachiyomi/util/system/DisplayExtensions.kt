@@ -80,3 +80,19 @@ fun Context.isNavigationBarNeedsScrim(): Boolean {
     return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
         InternalResourceHelper.getBoolean(this, "config_navBarNeedsScrim", true)
 }
+
+// KMK -->
+/**
+ * Asks the system for the highest refresh rate of this screen (e.g. 120 Hz). It is only a request:
+ * the system may still lower it (battery saver, "motion smoothness" set to standard).
+ */
+fun Activity.requestHighRefreshRate() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+    try {
+        val best = display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: return
+        window.attributes = window.attributes.also { it.preferredRefreshRate = best }
+    } catch (_: Exception) {
+        // keep the system default
+    }
+}
+// KMK <--

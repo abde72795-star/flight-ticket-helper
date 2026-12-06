@@ -34,11 +34,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+// KMK -->
+import dev.chrisbanes.haze.HazeDefaults
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.hazeEffect
+// KMK <--
 
 /** Kotori floating glass bottom navigation pill (adapted from tailolicon/kotori, Apache-2.0). */
 @Composable
 fun KotoriNavBar(
     modifier: Modifier = Modifier,
+    // KMK -->
+    /** When set, the bar blurs what is drawn behind it (real glass) instead of a flat fill. */
+    hazeState: HazeState? = null,
+    // KMK <--
     content: @Composable RowScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -54,8 +64,26 @@ fun KotoriNavBar(
                 spotColor = Color.Black.copy(alpha = 0.45f),
             )
             .clip(KotoriShapes.nav)
-            .background(colors.surfaceContainer.copy(alpha = 0.94f))
-            .border(1.dp, colors.onSurface.copy(alpha = 0.10f), KotoriShapes.nav)
+            // KMK -->
+            .then(
+                if (hazeState != null) {
+                    Modifier
+                        .hazeEffect(
+                            state = hazeState,
+                            style = HazeStyle(
+                                backgroundColor = colors.surface,
+                                tint = HazeDefaults.tint(colors.surfaceContainer),
+                                blurRadius = 24.dp,
+                            ),
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), KotoriShapes.nav)
+                } else {
+                    Modifier
+                        .background(colors.surfaceContainer.copy(alpha = 0.94f))
+                        .border(1.dp, colors.onSurface.copy(alpha = 0.10f), KotoriShapes.nav)
+                },
+            )
+            // KMK <--
             .padding(horizontal = 10.dp, vertical = 9.dp)
             .selectableGroup(),
         verticalAlignment = Alignment.CenterVertically,

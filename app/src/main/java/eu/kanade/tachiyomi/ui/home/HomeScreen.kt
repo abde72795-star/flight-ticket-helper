@@ -11,6 +11,12 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
+// KMK -->
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+// KMK <--
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -81,6 +87,10 @@ object HomeScreen : Screen() {
     @Suppress("ConstPropertyName")
     private const val TabFadeDuration = 200
 
+    // KMK -->
+    private val GlassOverlap = 28.dp
+    // KMK <--
+
     @Suppress("ConstPropertyName")
     private const val TabNavigatorKey = "HomeTabs"
 
@@ -102,6 +112,11 @@ object HomeScreen : Screen() {
             Injekt.get<UiPreferences>().bottomBarLabels().asState(scope)
         }
         // SY <--
+        // KMK -->
+        val glass by remember { Injekt.get<UiPreferences>().glassTheme().asState(scope) }
+        val hazeState = remember { HazeState() }
+        val layoutDirection = LocalLayoutDirection.current
+        // KMK <--
 
         TabNavigator(
             tab = LibraryTab,
@@ -136,7 +151,7 @@ object HomeScreen : Screen() {
                                     exit = shrinkVertically(),
                                 ) {
                                     // Kotori-style floating bar: every tab has its own accent color
-                                    KotoriNavBar {
+                                    KotoriNavBar(hazeState = if (glass) hazeState else null) {
                                         TABS
                                             // SY -->
                                             .fastFilter { it.isEnabled() }
@@ -152,7 +167,23 @@ object HomeScreen : Screen() {
                     ) { contentPadding ->
                         Box(
                             modifier = Modifier
-                                .padding(contentPadding)
+                                // KMK -->
+                                .then(
+                                    if (glass && !isTabletUi()) {
+                                        // Let the lists run a little under the glass bar so there is something to blur
+                                        Modifier.padding(
+                                            start = contentPadding.calculateStartPadding(layoutDirection),
+                                            top = contentPadding.calculateTopPadding(),
+                                            end = contentPadding.calculateEndPadding(layoutDirection),
+                                            bottom = (contentPadding.calculateBottomPadding() - GlassOverlap)
+                                                .coerceAtLeast(0.dp),
+                                        )
+                                    } else {
+                                        Modifier.padding(contentPadding)
+                                    },
+                                )
+                                .then(if (glass) Modifier.hazeSource(state = hazeState) else Modifier)
+                                // KMK <--
                                 .consumeWindowInsets(contentPadding),
                         ) {
                             // Screen colors follow the active tab (Library overrides with its category color)

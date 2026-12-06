@@ -80,6 +80,11 @@ class UiPreferences(
 
     fun bottomBarLabels() = preferenceStore.getBoolean("pref_show_bottom_bar_labels", true)
 
+    // KMK -->
+    /** Real backdrop-blur glass on the outer screens (bottom bar). Off = the original look. */
+    fun glassTheme() = preferenceStore.getBoolean("pref_glass_theme", false)
+    // KMK <--
+
     fun showNavUpdates() = preferenceStore.getBoolean("pref_show_updates_button", true)
 
     fun showNavHistory() = preferenceStore.getBoolean("pref_show_history_button", true)
