@@ -12,6 +12,7 @@ on:
       - chore/update-translation-engines
       - perf/translation-speed
       - experiment/lama
+      - exp/ai-tools
     paths:
       - 'app/**'
       - 'i18n-kmk/**'
