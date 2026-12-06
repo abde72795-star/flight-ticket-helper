@@ -75,7 +75,7 @@ android {
     defaultConfig {
         applicationId = "app.komikku"
 
-        versionCode = 83
+        versionCode = 84
         versionName = "1.14.2"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")
@@ -139,13 +139,15 @@ android {
             // Keep the experimental APK fast to build and avoid shrinking newly added reader/OCR code.
             isMinifyEnabled = false
             isShrinkResources = false
+            // Profileable benchmark build; keep preview's application ID and signing identity.
+            isProfileable = true
 
             // KMK -->
             // Separate application id so this experimental build installs next to the official Komikku
             applicationIdSuffix = ".shinbo" // own id + own key: installs beside every other build
             // KMK <--
 
-            versionNameSuffix = debug.versionNameSuffix
+            versionNameSuffix = "${debug.versionNameSuffix}-benchmark"
             // KMK -->
             signingConfig = signingConfigs.getByName("kodomoExperimental")
             // KMK <--

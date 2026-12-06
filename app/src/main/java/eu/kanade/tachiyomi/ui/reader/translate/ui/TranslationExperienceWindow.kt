@@ -304,7 +304,12 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
         // KMK -->
         val textStyle = remember { Injekt.get<TextStylePreferences>() }
         val autoOutline by textStyle.autoOutline().collectAsState()
+        val restoreEnabled by textStyle.restoreBackgroundEnabled().collectAsState()
         PopupSwitch("حدود معاكسة للون الخط", autoOutline) { textStyle.autoOutline().set(it) }
+        PopupSwitch("تشغيل ترميم الخلفية", restoreEnabled) {
+            textStyle.restoreBackgroundEnabled().set(it)
+            textStyle.inpaintRevision().let { revision -> revision.set(revision.get() + 1) }
+        }
         if (enabled) {
             PopupButton("تحديد حر: ترجم فقاعة (وضع الويبتون)") {
                 TranslationWindowState.expanded.value = false
@@ -343,7 +348,7 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     DisposableEffect(Unit) { onDispose { apply(shown) } }
     fun redraw() = textStyle.inpaintRevision().let { it.set(it.get() + 1) }
 
-    Text("ترميم الخلفية (تجريبي)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+    Text("محرك ترميم الخلفية", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         PopupButton("‹") { shown = shown.next(-1) }
         Text(
@@ -358,6 +363,9 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     }
     // Reading the status here also refreshes the download state.
     val message = status[shown].orEmpty()
+    if (shown == InpaintModel.OPENCV) {
+        Text("OpenCV يعمل محلياً ولا يحتاج تنزيل نموذج", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+    }
     if (!LamaEraser.isDownloaded(shown)) {
         PopupButton("تنزيل ${shown.label} (نحو ${shown.megabytes}MB)") { LamaEraser.prepare(shown) { redraw() } }
         Text("حتى ينزل يستعمل OpenCV", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)

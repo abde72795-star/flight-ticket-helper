@@ -50,7 +50,7 @@ data class RenderStyle(
 object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
-    const val VERSION = 20 // KMK: text wraps and stays inside the bubble
+    const val VERSION = 21 // Reuse clean-background patches independently of OCR and text styling
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
@@ -106,16 +106,14 @@ object PageRenderer {
             // KMK -->
             if (style.restoreBackground && !TextEraser.isFlat(out, p.area, p.background)) {
                 val useModel = style.inpaint != InpaintModel.OPENCV.id
-                if (useModel) {
-                    if (modelErase(out, p.area, written.map { it.area })) {
-                        restored.add(p)
-                        continue
-                    }
-                    onModelFailed()
+                if (modelErase(out, p.area, written.map { it.area })) {
+                    restored.add(p)
+                    continue
                 }
+                if (useModel) onModelFailed()
                 val started = System.nanoTime()
                 if (TextEraser.erase(out, p.area)) {
-                    if (!useModel) onOpenCv(System.nanoTime() - started)
+                    onOpenCv(System.nanoTime() - started)
                     restored.add(p)
                     continue
                 }

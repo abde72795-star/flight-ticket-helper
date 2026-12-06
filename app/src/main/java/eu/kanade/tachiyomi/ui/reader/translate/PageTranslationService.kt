@@ -717,31 +717,56 @@ object PageTranslationService {
                 val inpaint = InpaintModel.fromId(style.inpaint)
                 var restoreNanos = 0L
                 var restored = 0
+                var openCvNanos = 0L
+                var openCvRestored = 0
                 val rendered = PageRenderer.render(
                     bitmap,
                     withManual(translatedBlocks, manual),
                     style,
                     targetLanguage = target,
                     modelErase = { page, area, texts ->
-                        cleanBackground.erase("$imageHash-${inpaint.id}", page, area) { missing ->
-                            // Between two model runs a page nearer to the reader is drawn first.
-                            runBlocking { renderGate.yieldTo(priority) }
-                            val started = System.nanoTime()
-                            LamaEraser.erase(inpaint, page, missing, texts).also {
-                                if (it) {
-                                    restoreNanos += System.nanoTime() - started
-                                    restored++
+                        val modelRestored = if (inpaint == InpaintModel.OPENCV) {
+                            false
+                        } else {
+                            cleanBackground.erase("$imageHash-${inpaint.id}", page, area) { missing ->
+                                runBlocking { renderGate.yieldTo(priority) }
+                                val started = System.nanoTime()
+                                LamaEraser.erase(inpaint, page, missing, texts).also {
+                                    if (it) {
+                                        restoreNanos += System.nanoTime() - started
+                                        restored++
+                                    }
+                                }
+                            }
+                        }
+                        if (modelRestored) {
+                            true
+                        } else {
+                            if (inpaint != InpaintModel.OPENCV) modelFailed = true
+                            // OpenCV results are also persisted, so font/OCR/retranslation changes
+                            // reuse the cleaned artwork and never rerun the inpaint pass unnecessarily.
+                            cleanBackground.erase("$imageHash-opencv", page, area) { missing ->
+                                runBlocking { renderGate.yieldTo(priority) }
+                                val started = System.nanoTime()
+                                TextEraser.erase(page, missing).also {
+                                    if (it) {
+                                        openCvNanos += System.nanoTime() - started
+                                        openCvRestored++
+                                    }
                                 }
                             }
                         }
                     },
                     onOpenCv = {
-                        restoreNanos += it
-                        restored++
+                        openCvNanos += it
+                        openCvRestored++
                     },
                     onModelFailed = { modelFailed = true },
                 )
                 LamaEraser.recordTime(inpaint, restoreNanos / 1_000_000, restored)
+                if (inpaint != InpaintModel.OPENCV) {
+                    LamaEraser.recordTime(InpaintModel.OPENCV, openCvNanos / 1_000_000, openCvRestored)
+                }
                 val out = encode(rendered)
                 if (complete && !modelFailed) cache.put(pageKey, out)
                 if (publishStatus) _status.value = Status.Done(cached = false)

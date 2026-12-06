@@ -99,13 +99,22 @@ internal object TextEraser {
             val threshold = Imgproc.threshold(strokes, found, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
             if (threshold < MIN_CONTRAST) Imgproc.threshold(strokes, found, MIN_CONTRAST, 255.0, Imgproc.THRESH_BINARY)
 
-            val mask = Mat.zeros(found.size(), found.type()).also { mats.add(it) }
-            val textOnly = found.submat(inside).also { mats.add(it) }
+            // Close tiny gaps in antialiased glyph strokes before expanding their mask.
+            val joined = mat()
+            val joinKernel = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(3.0, 3.0)).also { mats.add(it) }
+            Imgproc.morphologyEx(found, joined, Imgproc.MORPH_CLOSE, joinKernel)
+
+            val mask = Mat.zeros(joined.size(), joined.type()).also { mats.add(it) }
+            val textOnly = joined.submat(inside).also { mats.add(it) }
             val target = mask.submat(inside).also { mats.add(it) }
             textOnly.copyTo(target)
             if (Core.countNonZero(mask) == 0) return false
             // Take in the outline and soft edges around each letter.
-            val grow = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(7.0, 7.0)).also { mats.add(it) }
+            val growSide = (min(area.width(), area.height()) / 28).coerceIn(5, 11) or 1
+            val grow = Imgproc.getStructuringElement(
+                Imgproc.MORPH_ELLIPSE,
+                Size(growSide.toDouble(), growSide.toDouble()),
+            ).also { mats.add(it) }
             Imgproc.dilate(mask, mask, grow)
 
             val restored = mat()
@@ -123,8 +132,8 @@ internal object TextEraser {
 
     private const val FLAT_DIFFERENCE = 36
     private const val FLAT_SHARE = 0.85
-    private const val CONTEXT_PX = 12
+    private const val CONTEXT_PX = 16
     private const val MIN_CONTRAST = 24.0
-    private const val INPAINT_RADIUS = 4.0
+    private const val INPAINT_RADIUS = 5.0
 }
 // KMK <--

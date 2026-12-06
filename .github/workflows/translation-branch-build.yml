@@ -155,7 +155,7 @@ jobs:
       - name: Upload preview APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Komikku-translation-preview-${{ github.sha }}
+          name: Komikku-translation-benchmark-${{ github.sha }}
           path: app/build/outputs/apk/preview/*.apk
           if-no-files-found: error
           retention-days: 7

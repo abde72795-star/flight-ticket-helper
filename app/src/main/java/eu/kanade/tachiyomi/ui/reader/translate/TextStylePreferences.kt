@@ -76,8 +76,11 @@ class TextStylePreferences(
     /** White around black lettering and black around white lettering. */
     fun autoOutline() = preferenceStore.getBoolean("pref_tstyle_auto_outline", true)
 
-    /** Experimental: which way rebuilds the background. */
-    fun inpaintModel() = preferenceStore.getString("pref_tstyle_inpaint_model", InpaintModel.OPENCV.id)
+    /** Selected background restoration engine. */
+    fun inpaintModel() = preferenceStore.getString("pref_tstyle_inpaint_model", InpaintModel.LAMA.id)
+
+    /** Real master switch: when off, neither LaMa nor OpenCV is invoked. */
+    fun restoreBackgroundEnabled() = preferenceStore.getBoolean("pref_tstyle_restore_background_enabled", true)
 
     /** Bumped when a download ends or a new measurement is asked for, so open pages are drawn again. */
     fun inpaintRevision() = preferenceStore.getInt("pref_tstyle_inpaint_revision", 0)
@@ -115,7 +118,7 @@ class TextStylePreferences(
             strokeColor(), strokeCustomColor(), strokeWidth(), shadowEnabled(), shadowColor(), shadowRadius(),
             lineSpacing(), lineHeightExtra(), alignment(), opacity(), constrainTextToBubble(),
             autoOutline(),
-            inpaintModel(),
+            inpaintModel(), restoreBackgroundEnabled(),
         ).forEach { it.delete() }
     }
 
@@ -142,8 +145,9 @@ class TextStylePreferences(
             alignment = TextAlign.fromId(alignment().get()),
             opacity = opacity().get(),
             constrainTextToBubble = constrainTextToBubble().get(),
+            restoreBackground = restoreBackgroundEnabled().get(),
             inpaint = InpaintModel.fromId(inpaintModel().get())
-                .takeIf { LamaEraser.isDownloaded(it) }?.id ?: InpaintModel.OPENCV.id, // KMK
+                .takeIf { it == InpaintModel.OPENCV || LamaEraser.isDownloaded(it) }?.id ?: InpaintModel.OPENCV.id, // KMK
         )
     }
 
@@ -155,7 +159,7 @@ class TextStylePreferences(
             strokeCustomColor().changes(), strokeWidth().changes(), shadowEnabled().changes(), shadowColor().changes(),
             shadowRadius().changes(), lineSpacing().changes(), lineHeightExtra().changes(), alignment().changes(),
             opacity().changes(), constrainTextToBubble().changes(), autoOutline().changes(),
-            inpaintModel().changes(), inpaintRevision().changes(), // KMK
+            inpaintModel().changes(), restoreBackgroundEnabled().changes(), inpaintRevision().changes(), // KMK
         ),
     ) { it.toList() }
 }

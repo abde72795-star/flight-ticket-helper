@@ -33,8 +33,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Experimental: rebuilds the art under lettering with one of the [InpaintModel] networks,
- * running on the phone. Only one of them is held in memory at a time.
+ * Rebuilds the art under lettering with the selected on-device [InpaintModel].
+ * The full LaMa ONNX model is downloaded only after the user taps its in-app download button.
+ * Only one inference session is held in memory at a time.
  */
 internal object LamaEraser {
 
@@ -148,10 +149,24 @@ internal object LamaEraser {
             open.close()
             session = null
         }
-        return OrtSession.SessionOptions().use { options ->
+        val modelPath = fileOf(model).absolutePath
+        // Prefer NNAPI on supported phones; retain a CPU fallback for unsupported graph operators.
+        val accelerated = runCatching {
+            OrtSession.SessionOptions().use { options ->
+                options.setIntraOpNumThreads(4)
+                options.setInterOpNumThreads(1)
+                options.addNnapi()
+                OrtEnvironment.getEnvironment().createSession(modelPath, options)
+            }
+        }.onFailure {
+            logcat(LogPriority.INFO, it) { "NNAPI LaMa session unavailable; using CPU execution" }
+        }.getOrNull()
+        val created = accelerated ?: OrtSession.SessionOptions().use { options ->
             options.setIntraOpNumThreads(4)
-            OrtEnvironment.getEnvironment().createSession(fileOf(model).absolutePath, options)
-        }.also { session = model to it }
+            options.setInterOpNumThreads(1)
+            OrtEnvironment.getEnvironment().createSession(modelPath, options)
+        }
+        return created.also { session = model to it }
     }
 
     /**
