@@ -4,6 +4,7 @@ package eu.kanade.tachiyomi.ui.reader.translate.ui
 import android.graphics.RectF
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
