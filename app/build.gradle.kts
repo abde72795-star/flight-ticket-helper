@@ -92,7 +92,8 @@ android {
     // It is intentionally not secret: it only provides a stable signature for this test app.
     signingConfigs {
         create("kodomoExperimental") {
-            storeFile = file("kodomo-experimental.keystore")
+            // Side-by-side test key (new signature, throwaway, intentionally not secret).
+            storeFile = file("kodomo-side.keystore")
             storePassword = "android"
             keyAlias = "kodomo"
             keyPassword = "android"
@@ -141,7 +142,7 @@ android {
 
             // KMK -->
             // Separate application id so this experimental build installs next to the official Komikku
-            applicationIdSuffix = ".lamatest" // experiment/lama: installs beside the other builds
+            applicationIdSuffix = ".lamaside" // new id + new key: installs beside every other build
             // KMK <--
 
             versionNameSuffix = debug.versionNameSuffix
