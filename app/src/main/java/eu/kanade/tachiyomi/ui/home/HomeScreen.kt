@@ -73,6 +73,7 @@ import soup.compose.material.motion.animation.materialFadeThroughOut
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.NavigationRail
+import tachiyomi.presentation.core.components.material.LocalBottomReserve
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import uy.kohesive.injekt.Injekt
@@ -88,10 +89,6 @@ object HomeScreen : Screen() {
 
     @Suppress("ConstPropertyName")
     private const val TabFadeDuration = 200
-
-    // KMK -->
-    private val GlassOverlap = 28.dp
-    // KMK <--
 
     @Suppress("ConstPropertyName")
     private const val TabNavigatorKey = "HomeTabs"
@@ -167,42 +164,49 @@ object HomeScreen : Screen() {
                         },
                         contentWindowInsets = WindowInsets(0),
                     ) { contentPadding ->
-                        Box(
-                            modifier = Modifier
-                                // KMK -->
-                                .then(
-                                    if (glass && !isTabletUi()) {
-                                        // Let the lists run a little under the glass bar so there is something to blur
-                                        Modifier.padding(
-                                            start = contentPadding.calculateStartPadding(layoutDirection),
-                                            top = contentPadding.calculateTopPadding(),
-                                            end = contentPadding.calculateEndPadding(layoutDirection),
-                                            bottom = (contentPadding.calculateBottomPadding() - GlassOverlap)
-                                                .coerceAtLeast(0.dp),
-                                        )
-                                    } else {
-                                        Modifier.padding(contentPadding)
-                                    },
-                                )
-                                .then(if (glass) Modifier.hazeSource(state = hazeState) else Modifier)
-                                // KMK <--
-                                .consumeWindowInsets(contentPadding),
+                        // KMK -->
+                        // With glass the screens run to the bottom edge behind the bar; lists keep the bar's
+                        // height as room so the last item can still be scrolled above it.
+                        CompositionLocalProvider(
+                            LocalBottomReserve provides
+                                if (glass && !isTabletUi()) contentPadding.calculateBottomPadding() else 0.dp,
                         ) {
-                            // Screen colors follow the active tab (Library overrides with its category color)
-                            KotoriAccentTheme(
-                                positionAccent(TABS.indexOfFirst { it::class == tabNavigator.current::class }),
+                            // KMK <--
+                            Box(
+                                modifier = Modifier
+                                    // KMK -->
+                                    .then(
+                                        if (glass && !isTabletUi()) {
+                                            // Full height: lists scroll behind the glass bar and fade out at the display edge
+                                            Modifier.padding(
+                                                start = contentPadding.calculateStartPadding(layoutDirection),
+                                                top = contentPadding.calculateTopPadding(),
+                                                end = contentPadding.calculateEndPadding(layoutDirection),
+                                            )
+                                        } else {
+                                            Modifier.padding(contentPadding)
+                                        },
+                                    )
+                                    .then(if (glass) Modifier.hazeSource(state = hazeState) else Modifier)
+                                    // KMK <--
+                                    .consumeWindowInsets(contentPadding),
                             ) {
-                                AnimatedContent(
-                                    targetState = tabNavigator.current,
-                                    transitionSpec = {
-                                        materialFadeThroughIn(initialScale = 1f, durationMillis = TabFadeDuration) togetherWith
-                                            materialFadeThroughOut(durationMillis = TabFadeDuration)
-                                    },
-                                    label = "tabContent",
-                                    contentKey = { it.key },
+                                // Screen colors follow the active tab (Library overrides with its category color)
+                                KotoriAccentTheme(
+                                    positionAccent(TABS.indexOfFirst { it::class == tabNavigator.current::class }),
                                 ) {
-                                    tabNavigator.saveableState(key = "currentTab", it) {
-                                        it.Content()
+                                    AnimatedContent(
+                                        targetState = tabNavigator.current,
+                                        transitionSpec = {
+                                            materialFadeThroughIn(initialScale = 1f, durationMillis = TabFadeDuration) togetherWith
+                                                materialFadeThroughOut(durationMillis = TabFadeDuration)
+                                        },
+                                        label = "tabContent",
+                                        contentKey = { it.key },
+                                    ) {
+                                        tabNavigator.saveableState(key = "currentTab", it) {
+                                            it.Content()
+                                        }
                                     }
                                 }
                             }

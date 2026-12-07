@@ -54,7 +54,6 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
-import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -66,7 +65,7 @@ class AppIconScreen : Screen() {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val uiPreferences = remember { Injekt.get<UiPreferences>() }
-        val selected by uiPreferences.appIcon().collectAsState()
+        val selected = remember { AppIcons.currentId(context) }
         var pending by remember { mutableStateOf<AppIconOption?>(null) }
 
         Scaffold(

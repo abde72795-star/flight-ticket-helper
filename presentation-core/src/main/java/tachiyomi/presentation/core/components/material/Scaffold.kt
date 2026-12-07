@@ -38,6 +38,8 @@ import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -138,13 +140,37 @@ fun Scaffold(
             topBar = { topBar(topBarScrollBehavior) },
             startBar = startBar,
             bottomBar = bottomBar,
-            content = content,
+            // KMK -->
+            content = { padding ->
+                // Under a floating glass bar the content runs behind it; lists keep the bar's height as room.
+                val reserve = LocalBottomReserve.current
+                CompositionLocalProvider(LocalBottomReserve provides 0.dp) {
+                    content(
+                        if (reserve > 0.dp) {
+                            PaddingValues(
+                                start = padding.calculateStartPadding(LayoutDirection.Ltr),
+                                top = padding.calculateTopPadding(),
+                                end = padding.calculateEndPadding(LayoutDirection.Ltr),
+                                bottom = padding.calculateBottomPadding() + reserve,
+                            )
+                        } else {
+                            padding
+                        },
+                    )
+                }
+            },
+            // KMK <--
             snackbar = snackbarHost,
             contentWindowInsets = remainingWindowInsets,
             fab = floatingActionButton,
         )
     }
 }
+
+// KMK -->
+/** Height of a floating bar that overlaps the screen's content; the next [Scaffold] adds it to its bottom padding. */
+val LocalBottomReserve = compositionLocalOf { 0.dp }
+// KMK <--
 
 /**
  * Layout for a [Scaffold]'s content.

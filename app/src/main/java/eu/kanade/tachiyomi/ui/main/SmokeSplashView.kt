@@ -41,7 +41,7 @@ internal class SmokeSplashView(context: Context, private val canStart: () -> Boo
     private val backdrop = BitmapFactory.decodeResource(resources, backgroundRes, options)
     private val icon = BitmapFactory.decodeResource(
         resources,
-        AppIcons.byId(uiPreferences.appIcon().get()).splashRes,
+        AppIcons.byId(AppIcons.currentId(context)).splashRes,
         options,
     )
     // KMK <--

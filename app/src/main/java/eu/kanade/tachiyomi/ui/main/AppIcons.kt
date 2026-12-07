@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.ui.main
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
 import eu.kanade.tachiyomi.R
 
 // KMK -->
@@ -63,6 +66,20 @@ object AppIcons {
     )
 
     fun byId(id: Int): AppIconOption = options.firstOrNull { it.id == id } ?: options.first()
+
+    /**
+     * The icon whose launcher alias is enabled right now. The system keeps that setting, so it is always
+     * what the home screen shows, and it cannot be lost when the app restarts straight after a change.
+     */
+    fun currentId(context: Context): Int {
+        val pm = context.packageManager
+        fun state(id: Int) = runCatching {
+            pm.getComponentEnabledSetting(ComponentName(context.packageName, aliasName(id)))
+        }.getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+        options.firstOrNull { it.id != 0 && state(it.id) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED }
+            ?.let { return it.id }
+        return 0
+    }
 
     /** Launcher alias for an icon id; alias 0 is the one that is enabled in the manifest. */
     fun aliasName(id: Int) = "eu.kanade.tachiyomi.ui.main.MainActivityIcon$id"
