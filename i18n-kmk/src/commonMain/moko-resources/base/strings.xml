@@ -461,4 +461,5 @@
     <string name="app_icon_restart_title">Restart the app?</string>
     <string name="app_icon_restart_message">The app has to restart to change the icon.</string>
     <string name="app_icon_restart_confirm">Restart</string>
+    <string name="manga_reading_progress">Reading progress</string>
 </resources>

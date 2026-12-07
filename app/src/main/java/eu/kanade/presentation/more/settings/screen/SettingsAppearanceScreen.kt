@@ -349,12 +349,6 @@ object SettingsAppearanceScreen : SearchableSettings {
                     preference = uiPreferences.bottomBarLabels(),
                     title = stringResource(SYMR.strings.pref_show_bottom_bar_labels),
                 ),
-                // KMK -->
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = uiPreferences.glassTheme(),
-                    title = stringResource(KMR.strings.pref_glass_theme),
-                ),
-                // KMK <--
             ),
         )
     }

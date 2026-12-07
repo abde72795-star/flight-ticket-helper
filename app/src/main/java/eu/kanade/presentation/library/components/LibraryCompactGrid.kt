@@ -60,6 +60,12 @@ internal fun LibraryCompactGrid(
                     SourceIconBadge(source = libraryItem.source)
                     // KMK <--
                 },
+                // KMK -->
+                // Every title shows how far it has been read, from nothing to finished.
+                readProgress = libraryItem.libraryManga.totalChapters.takeIf { it > 0 }?.let {
+                    (libraryItem.libraryManga.readCount.toFloat() / it).coerceIn(0f, 1f)
+                },
+                // KMK <--
                 onLongClick = { onLongClick(libraryItem.libraryManga) },
                 onClick = { onClick(libraryItem.libraryManga) },
                 onClickContinueReading = if (onClickContinueReading != null && libraryItem.unreadCount > 0) {

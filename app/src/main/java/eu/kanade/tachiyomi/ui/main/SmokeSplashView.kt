@@ -17,9 +17,6 @@ import android.view.ViewGroup
 import android.view.animation.LinearInterpolator
 import androidx.annotation.RequiresApi
 import androidx.core.animation.doOnEnd
-import eu.kanade.domain.ui.UiPreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.math.max
 
 /**
@@ -32,12 +29,7 @@ internal class SmokeSplashView(context: Context, private val canStart: () -> Boo
     // KMK -->
     // Only the two pictures change: the next background in turn and the icon chosen in the settings.
     // The effect below is untouched, and both pictures keep the original size and position.
-    private val uiPreferences = Injekt.get<UiPreferences>()
-    private val backgroundRes = AppIcons.backgrounds.let { list ->
-        val index = uiPreferences.splashBackgroundIndex().get().mod(list.size)
-        uiPreferences.splashBackgroundIndex().set((index + 1) % list.size)
-        list[index]
-    }
+    private val backgroundRes = AppIcons.splashBackground(context)
     private val backdrop = BitmapFactory.decodeResource(resources, backgroundRes, options)
     private val icon = BitmapFactory.decodeResource(
         resources,

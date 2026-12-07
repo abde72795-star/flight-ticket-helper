@@ -3,6 +3,12 @@ package eu.kanade.tachiyomi.ui.main
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import eu.kanade.domain.ui.UiPreferences
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import eu.kanade.tachiyomi.R
 
 // KMK -->
@@ -80,6 +86,40 @@ object AppIcons {
             ?.let { return it.id }
         return 0
     }
+
+    private var pickedBackground = 0
+    private var pickedAt = 0L
+
+    /**
+     * The background for this start. The first caller moves the rotation on; the start-up picture and the
+     * lock screen ask within seconds of each other and both get the same one, so no other picture flashes by.
+     */
+    @Synchronized
+    fun splashBackground(context: Context): Int {
+        val now = System.currentTimeMillis()
+        if (pickedAt == 0L || now - pickedAt > SAME_START_MS) {
+            val preference = Injekt.get<UiPreferences>().splashBackgroundIndex()
+            val index = preference.get().mod(backgrounds.size)
+            preference.set((index + 1) % backgrounds.size)
+            pickedBackground = backgrounds[index]
+        }
+        pickedAt = now
+        return pickedBackground
+    }
+
+    /** The start-up picture without the effect: this start's background with the chosen icon in its place. */
+    fun splashPicture(context: Context): Bitmap {
+        val options = BitmapFactory.Options().apply { inScaled = false }
+        val backdrop = BitmapFactory.decodeResource(context.resources, splashBackground(context), options)
+        val icon = BitmapFactory.decodeResource(context.resources, byId(currentId(context)).splashRes, options)
+        val picture = backdrop.copy(Bitmap.Config.ARGB_8888, true)
+        Canvas(picture).drawBitmap(icon, ICON_LEFT.toFloat(), ICON_TOP.toFloat(), null)
+        return picture
+    }
+
+    const val ICON_LEFT = 190
+    const val ICON_TOP = 635
+    private const val SAME_START_MS = 20_000L
 
     /** Launcher alias for an icon id; alias 0 is the one that is enabled in the manifest. */
     fun aliasName(id: Int) = "eu.kanade.tachiyomi.ui.main.MainActivityIcon$id"

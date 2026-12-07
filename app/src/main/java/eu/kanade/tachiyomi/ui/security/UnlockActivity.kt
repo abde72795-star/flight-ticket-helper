@@ -6,7 +6,7 @@ import android.widget.ImageView
 import androidx.biometric.BiometricPrompt
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
-import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.ui.main.AppIcons
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
 import eu.kanade.tachiyomi.util.system.AuthenticatorUtil
@@ -30,7 +30,8 @@ class UnlockActivity : BaseActivity() {
         setContentView(
             ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                setImageResource(R.drawable.shinpo_splash_background)
+                // The same picture the start-up effect uses: this start's background and the chosen icon.
+                setImageBitmap(AppIcons.splashPicture(context))
             },
         )
         // KMK <--

@@ -82,7 +82,7 @@ class UiPreferences(
 
     // KMK -->
     /** Real backdrop-blur glass on the outer screens (bottom bar). Off = the original look. */
-    fun glassTheme() = preferenceStore.getBoolean("pref_glass_theme", false)
+    fun glassTheme() = preferenceStore.getBoolean("pref_glass_theme", true)
 
     /** Chosen app icon (see AppIcons); 0 is the original one. */
     fun appIcon() = preferenceStore.getInt("pref_app_icon", 0)

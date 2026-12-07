@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import eu.kanade.presentation.components.ReadProgressPill
 import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.presentation.manga.components.MangaCoverHide
 import eu.kanade.presentation.manga.components.RatioSwitchToPanorama
@@ -89,6 +90,7 @@ fun MangaCompactGridItem(
     coverBadgeEnd: @Composable (RowScope.() -> Unit)? = null,
     // KMK -->
     libraryColored: Boolean = true,
+    readProgress: Float? = null,
     // KMK <--
 ) {
     // KMK -->
@@ -131,6 +133,9 @@ fun MangaCompactGridItem(
             },
             badgesStart = coverBadgeStart,
             badgesEnd = coverBadgeEnd,
+            // KMK -->
+            readProgress = readProgress,
+            // KMK <--
             content = {
                 if (title != null) {
                     CoverTextOverlay(
@@ -222,6 +227,7 @@ fun MangaComfortableGridItem(
     onClickContinueReading: (() -> Unit)? = null,
     // KMK -->
     libraryColored: Boolean = true,
+    readProgress: Float? = null,
     coverRatio: MutableFloatState = remember { mutableFloatStateOf(1f) },
     usePanoramaCover: Boolean,
     fitToPanoramaCover: Boolean = false,
@@ -303,6 +309,9 @@ fun MangaComfortableGridItem(
                 // KMK <--
                 badgesStart = coverBadgeStart,
                 badgesEnd = coverBadgeEnd,
+                // KMK -->
+                readProgress = readProgress,
+                // KMK <--
                 content = {
                     if (onClickContinueReading != null) {
                         ContinueReadingButton(
@@ -339,6 +348,9 @@ private fun MangaGridCover(
     // KMK <--
     badgesStart: (@Composable RowScope.() -> Unit)? = null,
     badgesEnd: (@Composable RowScope.() -> Unit)? = null,
+    // KMK -->
+    readProgress: Float? = null,
+    // KMK <--
     content: @Composable (BoxScope.() -> Unit)? = null,
 ) {
     Box(
@@ -348,6 +360,16 @@ private fun MangaGridCover(
     ) {
         cover()
         content?.invoke(this)
+        // KMK -->
+        if (readProgress != null) {
+            ReadProgressPill(
+                progress = readProgress,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
+            )
+        }
+        // KMK <--
         if (badgesStart != null) {
             BadgeGroup(
                 modifier = Modifier

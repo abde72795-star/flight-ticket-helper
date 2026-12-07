@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.FabPosition
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallExtendedFloatingActionButton
 import androidx.compose.material3.SnackbarHost
@@ -70,6 +69,7 @@ import dev.chrisbanes.haze.hazeSource
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.browse.RelatedMangaTitle
+import eu.kanade.presentation.components.MangaReadProgressCard
 import eu.kanade.presentation.components.relativeDateText
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.manga.components.ChapterHeader
@@ -137,20 +137,10 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.math.roundToInt
 
+// KMK -->
 @Composable
-private fun MangaReadProgress(read: Int, total: Int) {
-    if (total <= 0) return
-    val progress by animateFloatAsState(
-        targetValue = (read.toFloat() / total).coerceIn(0f, 1f),
-        label = "manga-read-progress",
-    )
-    LinearProgressIndicator(
-        progress = { progress },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(3.dp),
-        color = MaterialTheme.colorScheme.primary,
-        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
-    )
-}
+private fun MangaReadProgress(read: Int, total: Int) = MangaReadProgressCard(read, total)
+// KMK <--
 
 @Composable
 fun MangaScreen(
