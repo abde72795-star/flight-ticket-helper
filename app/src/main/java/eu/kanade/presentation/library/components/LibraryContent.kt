@@ -1,5 +1,6 @@
 package eu.kanade.presentation.library.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import eu.kanade.core.preference.PreferenceMutableState
+import eu.kanade.presentation.theme.kotori.KotoriAccent
 import eu.kanade.presentation.theme.kotori.MangaAccent
 import eu.kanade.presentation.theme.kotori.kotoriAccentGlow
 import eu.kanade.tachiyomi.ui.library.LibraryItem
@@ -65,19 +67,31 @@ fun LibraryContent(
         ?: CategoryStyle(MangaAccent, Icons.Filled.CollectionsBookmark)
 
     // KMK -->
-    // The colour follows the swipe: halfway between two pages it is halfway between their colours.
-    // Sixteen steps per page: smooth to the eye, without re-theming the whole library on every frame.
+    // The colour follows the pager's real position: halfway between two pages it is halfway between their
+    // colours, so it never gets ahead of the movement. Sixteen steps per page keep the re-theming light.
+    var jump by remember { mutableStateOf<TabJump?>(null) }
+    val jumpProgress = remember { Animatable(0f) }
     val blendStep by remember(pagerState) {
         derivedStateOf { ((pagerState.currentPage + pagerState.currentPageOffsetFraction) * BLEND_STEPS).roundToInt() }
     }
+    val jumpStep by remember { derivedStateOf { (jumpProgress.value * BLEND_STEPS).roundToInt() } }
     val position = blendStep / BLEND_STEPS
     val lastIndex = (categories.size - 1).coerceAtLeast(0)
     val fromIndex = floor(position).toInt().coerceIn(0, lastIndex)
     val toIndex = (fromIndex + 1).coerceAtMost(lastIndex)
-    val blendedStyle = if (categories.isEmpty()) {
-        currentStyle
-    } else {
-        CategoryStyle(
+    val activeJump = jump
+    val blendedStyle = when {
+        categories.isEmpty() -> currentStyle
+        // A tap on a far category: fade from the colour it started with to the target's while the page slides.
+        activeJump != null -> CategoryStyle(
+            accent = blendAccent(
+                activeJump.from,
+                categoryStyle(categories[activeJump.to.coerceIn(0, lastIndex)], activeJump.to).accent,
+                jumpStep / BLEND_STEPS,
+            ),
+            icon = currentStyle.icon,
+        )
+        else -> CategoryStyle(
             accent = blendAccent(
                 categoryStyle(categories[fromIndex], fromIndex).accent,
                 categoryStyle(categories[toIndex], toIndex).accent,
@@ -119,16 +133,22 @@ fun LibraryContent(
                     onTabItemClick = { target ->
                         scope.launch {
                             // KMK -->
-                            // Far tabs: jump next to the target and slide only the last page, so nothing blank
-                            // flies past and the colour blends over one step.
+                            val slide = tween<Float>(durationMillis = 380, easing = FastOutSlowInEasing)
                             val current = pagerState.currentPage
                             if (abs(target - current) > 1) {
+                                // Far tab: jump next to it and slide only the last page so nothing blank flies
+                                // past. The colour fades from where it was to the target's over the same slide,
+                                // instead of leaping with the jump.
+                                jump = TabJump(blendedStyle.accent, target)
+                                jumpProgress.snapTo(0f)
+                                val fade = launch { jumpProgress.animateTo(1f, slide) }
                                 pagerState.scrollToPage(if (target > current) target - 1 else target + 1)
+                                pagerState.animateScrollToPage(target, animationSpec = slide)
+                                fade.join()
+                                jump = null
+                            } else {
+                                pagerState.animateScrollToPage(target, animationSpec = slide)
                             }
-                            pagerState.animateScrollToPage(
-                                target,
-                                animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
-                            )
                             // KMK <--
                         }
                     },
@@ -181,4 +201,7 @@ fun LibraryContent(
 
 // KMK -->
 private const val BLEND_STEPS = 16f
+
+/** A tap on a category more than one page away: where the colour started and which page it is heading for. */
+private class TabJump(val from: KotoriAccent, val to: Int)
 // KMK <--
