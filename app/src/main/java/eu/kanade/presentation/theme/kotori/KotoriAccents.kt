@@ -72,9 +72,15 @@ fun animateKotoriAccent(target: KotoriAccent): KotoriAccent {
 @Composable
 fun KotoriAccentTheme(
     accent: KotoriAccent,
+    // KMK -->
+    /** False when [accent] is already moving smoothly (like a blend that follows a swipe). */
+    animate: Boolean = true,
+    // KMK <--
     content: @Composable () -> Unit,
 ) {
-    val animated = animateKotoriAccent(accent)
+    // KMK -->
+    val animated = if (animate) animateKotoriAccent(accent) else accent
+    // KMK <--
     val base = MaterialTheme.colorScheme
     val scheme = remember(base, animated) {
         base.copy(

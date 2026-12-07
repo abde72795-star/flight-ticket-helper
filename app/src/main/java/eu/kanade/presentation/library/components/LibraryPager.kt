@@ -48,10 +48,15 @@ fun LibraryPager(
         state = state,
         verticalAlignment = Alignment.Top,
     ) { page ->
-        if (page !in ((state.currentPage - 1)..(state.currentPage + 1))) {
+        // KMK -->
+        // Pages around where the pager is heading are composed too, so the one sliding in is never blank.
+        if (page !in ((state.currentPage - 1)..(state.currentPage + 1)) &&
+            page !in ((state.targetPage - 1)..(state.targetPage + 1))
+        ) {
             // To make sure only one offscreen page is being composed
             return@HorizontalPager
         }
+        // KMK <--
         val category = getCategoryForPage(page)
         val items = getItemsForCategory(category)
 

@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,8 +94,23 @@ fun categoryStyle(category: Category, index: Int): CategoryStyle {
 @Composable
 fun KotoriCategoryTheme(
     style: CategoryStyle,
+    // KMK -->
+    animate: Boolean = true,
+    // KMK <--
     content: @Composable () -> Unit,
-) = KotoriAccentTheme(style.accent, content)
+) = KotoriAccentTheme(style.accent, animate, content)
+
+// KMK -->
+/** Colour halfway between two categories: [fraction] 0 is [from], 1 is [to]. */
+fun blendAccent(from: KotoriAccent, to: KotoriAccent, fraction: Float): KotoriAccent = KotoriAccent(
+    start = lerp(from.start, to.start, fraction),
+    end = lerp(from.end, to.end, fraction),
+    light = lerp(from.light, to.light, fraction),
+    ctaStart = lerp(from.ctaStart, to.ctaStart, fraction),
+    ctaEnd = lerp(from.ctaEnd, to.ctaEnd, fraction),
+    onAccent = lerp(from.onAccent, to.onAccent, fraction),
+)
+// KMK <--
 
 /**
  * Category chip. Selected: this category's gradient + glow + Kotori corner. Unselected: soft glass
