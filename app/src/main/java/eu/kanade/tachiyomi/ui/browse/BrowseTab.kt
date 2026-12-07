@@ -25,6 +25,7 @@ import eu.kanade.tachiyomi.ui.browse.migration.sources.migrateSourceTab
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
 import eu.kanade.tachiyomi.ui.browse.source.sourcesTab
 // KMK -->
+import eu.kanade.tachiyomi.ui.browse.source.trust.SourceTrustScreenModel
 import eu.kanade.tachiyomi.ui.browse.source.trust.sourceTrustTab
 // KMK <--
 import eu.kanade.tachiyomi.ui.main.MainActivity
@@ -78,9 +79,10 @@ data object BrowseTab : Tab {
 
         // KMK -->
         // The source trust list takes the place of the feed tab. The feed code stays in the project, unused.
+        val sourceTrustScreenModel = rememberScreenModel { SourceTrustScreenModel() }
         val tabs = persistentListOf(
             sourcesTab(),
-            sourceTrustTab(),
+            sourceTrustTab(sourceTrustScreenModel),
             extensionsTab(extensionsScreenModel),
             migrateSourceTab(),
         )
