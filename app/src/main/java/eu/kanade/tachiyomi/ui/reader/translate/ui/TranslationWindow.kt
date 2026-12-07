@@ -106,7 +106,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
     val active = profiles.firstOrNull { it.id == defaultId } ?: profiles.firstOrNull()
     val autoLabel = stringResource(KMR.strings.pref_page_translation_auto)
     fun languageName(code: String) =
-        if (code == TranslationLanguages.AUTO) autoLabel else TranslationLanguages.nameOf(code)
+        if (code == TranslationLanguages.AUTO) autoLabel else TranslationLanguages.displayNameOf(code)
 
     Dialog(
         onDismissRequest = { TranslationWindowState.expanded.value = false },
@@ -141,7 +141,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                     Chooser(
                         label = stringResource(KMR.strings.translate_window_from),
                         current = languageName(source),
-                        options = listOf(TranslationLanguages.AUTO to autoLabel) + TranslationLanguages.all,
+                        options = listOf(TranslationLanguages.AUTO to autoLabel) + TranslationLanguages.display,
                         onPick = { prefs.sourceLanguage().set(it) },
                     )
                 }
@@ -155,7 +155,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                     Chooser(
                         label = stringResource(KMR.strings.translate_window_to),
                         current = languageName(target),
-                        options = TranslationLanguages.all,
+                        options = TranslationLanguages.display,
                         onPick = { prefs.targetLanguage().set(it) },
                     )
                 }

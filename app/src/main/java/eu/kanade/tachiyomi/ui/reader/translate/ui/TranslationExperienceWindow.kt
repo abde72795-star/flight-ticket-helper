@@ -219,11 +219,11 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
     val ocrLanguage by prefs.ocrRecognitionLanguage().collectAsState()
     val enabled by prefs.enabled().collectAsState()
     val auto = stringResource(KMR.strings.pref_page_translation_auto)
-    fun lang(code: String) = if (code == TranslationLanguages.AUTO) auto else TranslationLanguages.nameOf(code)
+    fun lang(code: String) = if (code == TranslationLanguages.AUTO) auto else TranslationLanguages.displayNameOf(code)
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
-                PopupChooser("من", lang(source), listOf(TranslationLanguages.AUTO to auto) + TranslationLanguages.all) { prefs.sourceLanguage().set(it) }
+                PopupChooser("من", lang(source), listOf(TranslationLanguages.AUTO to auto) + TranslationLanguages.display) { prefs.sourceLanguage().set(it) }
             }
             PopupButton("⇄") {
                 if (source != TranslationLanguages.AUTO) {
@@ -232,7 +232,7 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
                 }
             }
             Box(Modifier.weight(1f)) {
-                PopupChooser("إلى", lang(target), TranslationLanguages.all) { prefs.targetLanguage().set(it) }
+                PopupChooser("إلى", lang(target), TranslationLanguages.display) { prefs.targetLanguage().set(it) }
             }
         }
         val ocrItems = listOf(
@@ -273,7 +273,7 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
             PopupChooser(
                 "لغة قاموس OCR",
                 lang(ocrLanguage),
-                listOf(TranslationLanguages.AUTO to auto) + TranslationLanguages.all,
+                listOf(TranslationLanguages.AUTO to auto) + TranslationLanguages.display,
             ) {
                 prefs.ocrRecognitionLanguage().set(it)
                 prefs.requestRetranslate()
@@ -451,9 +451,9 @@ private fun PopupPower() {
     val secondaryLanguage by prefs.translationSecondaryLanguage().collectAsState()
     val tertiaryLanguage by prefs.translationTertiaryLanguage().collectAsState()
     val autoLanguage = stringResource(KMR.strings.pref_page_translation_auto)
-    fun languageName(code: String) = if (code == TranslationLanguages.AUTO) autoLanguage else TranslationLanguages.nameOf(code)
+    fun languageName(code: String) = if (code == TranslationLanguages.AUTO) autoLanguage else TranslationLanguages.displayNameOf(code)
     val languageOptions = listOf(TranslationLanguages.AUTO to "تلقائي حسب كثافة الصفحة") +
-        TranslationLanguages.all.filter { it.first != sourceLanguage }.map { it.first to it.second }
+        TranslationLanguages.display.filter { it.first != sourceLanguage }
     val engines = mapOf(
         TranslationEngine.AI.id to stringResource(KMR.strings.translate_engine_ai),
         TranslationEngine.ONLINE.id to "Google Translate",

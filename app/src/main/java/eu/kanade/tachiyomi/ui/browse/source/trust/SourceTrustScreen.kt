@@ -115,110 +115,119 @@ class SourceTrustScreen : Screen() {
                 )
             },
         ) { contentPadding ->
-            if (state.loading) {
-                LoadingScreen(Modifier.padding(contentPadding))
-                return@Scaffold
-            }
-            if (state.showTrustExtensionsDialog) {
-                AlertDialog(
-                    onDismissRequest = { screenModel.setTrustExtensionsDialog(false) },
-                    title = { Text(stringResource(KMR.strings.source_trust_extensions_action)) },
-                    text = {
-                        Text(
-                            stringResource(
-                                KMR.strings.source_trust_extensions_message,
-                                state.untrustedExtensions,
-                                state.untrustedNames.take(8).joinToString(),
-                            ),
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                screenModel.trustAllInstalledExtensions()
-                                screenModel.setTrustExtensionsDialog(false)
-                            },
-                            enabled = state.untrustedExtensions > 0,
-                        ) { Text(stringResource(KMR.strings.source_trust_extensions_confirm)) }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { screenModel.setTrustExtensionsDialog(false) }) {
-                            Text(stringResource(KMR.strings.source_trust_extensions_cancel))
-                        }
-                    },
-                )
-            }
-            Column(modifier = Modifier.padding(contentPadding)) {
-                Text(
-                    text = stringResource(KMR.strings.source_trust_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium),
-                )
-                Text(
-                    text = stringResource(
-                        KMR.strings.source_trust_counts,
-                        state.trustedCount,
-                        state.rows.size,
-                        state.selection.size,
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(MaterialTheme.padding.medium),
-                )
-                Row(
-                    modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium),
-                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
-                ) {
-                    Button(onClick = screenModel::trustSelected, enabled = state.selection.isNotEmpty()) {
-                        Text(stringResource(KMR.strings.source_trust_trust_selected))
+            SourceTrustBody(screenModel, state, contentPadding)
+        }
+    }
+}
+
+@Composable
+fun SourceTrustBody(
+    screenModel: SourceTrustScreenModel,
+    state: SourceTrustScreenModel.State,
+    contentPadding: androidx.compose.foundation.layout.PaddingValues,
+) {
+        if (state.loading) {
+            LoadingScreen(Modifier.padding(contentPadding))
+            return
+        }
+        if (state.showTrustExtensionsDialog) {
+            AlertDialog(
+                onDismissRequest = { screenModel.setTrustExtensionsDialog(false) },
+                title = { Text(stringResource(KMR.strings.source_trust_extensions_action)) },
+                text = {
+                    Text(
+                        stringResource(
+                            KMR.strings.source_trust_extensions_message,
+                            state.untrustedExtensions,
+                            state.untrustedNames.take(8).joinToString(),
+                        ),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            screenModel.trustAllInstalledExtensions()
+                            screenModel.setTrustExtensionsDialog(false)
+                        },
+                        enabled = state.untrustedExtensions > 0,
+                    ) { Text(stringResource(KMR.strings.source_trust_extensions_confirm)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { screenModel.setTrustExtensionsDialog(false) }) {
+                        Text(stringResource(KMR.strings.source_trust_extensions_cancel))
                     }
-                    OutlinedButton(onClick = screenModel::untrustSelected, enabled = state.selection.isNotEmpty()) {
-                        Text(stringResource(KMR.strings.source_trust_untrust_selected))
-                    }
+                },
+            )
+        }
+        Column(modifier = Modifier.padding(contentPadding)) {
+            Text(
+                text = stringResource(KMR.strings.source_trust_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium),
+            )
+            Text(
+                text = stringResource(
+                    KMR.strings.source_trust_counts,
+                    state.trustedCount,
+                    state.rows.size,
+                    state.selection.size,
+                ),
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(MaterialTheme.padding.medium),
+            )
+            Row(
+                modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium),
+                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+            ) {
+                Button(onClick = screenModel::trustSelected, enabled = state.selection.isNotEmpty()) {
+                    Text(stringResource(KMR.strings.source_trust_trust_selected))
                 }
-                LazyColumn {
-                    items(state.filtered, key = { it.id }) { row ->
-                        val trusted = SourceTrust.isTrusted(row.id, state.untrusted)
-                        val excluded = row.id.toString() in state.excluded
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { screenModel.toggleSelect(row.id) }
-                                .padding(horizontal = MaterialTheme.padding.small),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(
-                                checked = row.id in state.selection,
-                                onCheckedChange = { screenModel.toggleSelect(row.id) },
+                OutlinedButton(onClick = screenModel::untrustSelected, enabled = state.selection.isNotEmpty()) {
+                    Text(stringResource(KMR.strings.source_trust_untrust_selected))
+                }
+            }
+            LazyColumn {
+                items(state.filtered, key = { it.id }) { row ->
+                    val trusted = SourceTrust.isTrusted(row.id, state.untrusted)
+                    val excluded = row.id.toString() in state.excluded
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { screenModel.toggleSelect(row.id) }
+                            .padding(horizontal = MaterialTheme.padding.small),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = row.id in state.selection,
+                            onCheckedChange = { screenModel.toggleSelect(row.id) },
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = row.name + (row.extension?.takeIf { it != row.name }?.let { " ($it)" } ?: ""),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyMedium,
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = row.name + (row.extension?.takeIf { it != row.name }?.let { " ($it)" } ?: ""),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                Text(
-                                    text = LocaleHelper.getLocalizedDisplayName(row.lang) + " · " +
-                                        stringResource(
-                                            if (trusted) KMR.strings.source_trust_state_trusted else KMR.strings.source_trust_state_untrusted,
-                                        ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (trusted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                                )
-                            }
-                            IconButton(onClick = { screenModel.toggleExcluded(row.id) }) {
-                                Icon(
-                                    imageVector = if (excluded) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
-                                    contentDescription = stringResource(KMR.strings.source_trust_exclude),
-                                )
-                            }
-                            Switch(checked = trusted, onCheckedChange = { screenModel.toggleTrust(row.id) })
+                            Text(
+                                text = LocaleHelper.getLocalizedDisplayName(row.lang) + " · " +
+                                    stringResource(
+                                        if (trusted) KMR.strings.source_trust_state_trusted else KMR.strings.source_trust_state_untrusted,
+                                    ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (trusted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            )
                         }
+                        IconButton(onClick = { screenModel.toggleExcluded(row.id) }) {
+                            Icon(
+                                imageVector = if (excluded) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                                contentDescription = stringResource(KMR.strings.source_trust_exclude),
+                            )
+                        }
+                        Switch(checked = trusted, onCheckedChange = { screenModel.toggleTrust(row.id) })
                     }
                 }
             }
         }
-    }
 }
 // KMK <--

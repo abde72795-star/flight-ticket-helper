@@ -707,8 +707,8 @@ object SettingsReaderScreen : SearchableSettings {
             value = withIOContext { PageTranslationService.cache.sizeBytes() }
         }
         val auto = stringResource(KMR.strings.pref_page_translation_auto)
-        val languages = (listOf(TranslationLanguages.AUTO to auto) + TranslationLanguages.all).toMap().toImmutableMap()
-        val targets = TranslationLanguages.all.toMap().toImmutableMap()
+        val languages = (listOf(TranslationLanguages.AUTO to auto) + TranslationLanguages.display).toMap().toImmutableMap()
+        val targets = TranslationLanguages.display.toMap().toImmutableMap()
         val templates = persistentMapOf(
             StyleTemplate.PROFESSIONAL.id to stringResource(KMR.strings.page_translation_style_professional),
             StyleTemplate.NATURAL.id to stringResource(KMR.strings.page_translation_style_natural),

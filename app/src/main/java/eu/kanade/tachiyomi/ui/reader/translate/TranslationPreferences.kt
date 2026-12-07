@@ -235,4 +235,16 @@ object TranslationLanguages {
     )
 
     fun nameOf(code: String): String = all.firstOrNull { it.first == code }?.second ?: code
+
+    // KMK -->
+    /** Name for the screen, in the app's language (Arabic names in an Arabic app). [nameOf] stays English for prompts. */
+    fun displayNameOf(code: String): String {
+        val locale = java.util.Locale.getDefault()
+        val name = java.util.Locale.forLanguageTag(code).getDisplayName(locale)
+        return if (name.isBlank() || name == code) nameOf(code) else name.replaceFirstChar { it.uppercase(locale) }
+    }
+
+    /** [all] with names for the screen. */
+    val display: List<Pair<String, String>> get() = all.map { it.first to displayNameOf(it.first) }
+    // KMK <--
 }
