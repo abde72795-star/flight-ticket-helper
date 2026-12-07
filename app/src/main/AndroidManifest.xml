@@ -67,11 +67,7 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:theme="@style/Theme.Tachiyomi.SplashScreen">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+            <!-- KMK: the launcher entry now lives in the icon aliases below. -->
 
             <!-- Legacy deeplink to add extension store -->
             <intent-filter android:label="@string/action_addExtensionStore">
@@ -127,6 +123,414 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- KMK start: app icon aliases, exactly one is enabled at a time -->
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon0"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@drawable/shinpo_icon"
+            android:roundIcon="@drawable/shinpo_icon"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon1"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_01"
+            android:roundIcon="@drawable/shinpo_launcher_01"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon2"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_02"
+            android:roundIcon="@drawable/shinpo_launcher_02"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon3"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_03"
+            android:roundIcon="@drawable/shinpo_launcher_03"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon4"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_04"
+            android:roundIcon="@drawable/shinpo_launcher_04"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon5"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_05"
+            android:roundIcon="@drawable/shinpo_launcher_05"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon6"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_06"
+            android:roundIcon="@drawable/shinpo_launcher_06"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon7"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_07"
+            android:roundIcon="@drawable/shinpo_launcher_07"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon8"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_08"
+            android:roundIcon="@drawable/shinpo_launcher_08"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon9"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_09"
+            android:roundIcon="@drawable/shinpo_launcher_09"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon10"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_10"
+            android:roundIcon="@drawable/shinpo_launcher_10"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon11"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_11"
+            android:roundIcon="@drawable/shinpo_launcher_11"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon12"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_12"
+            android:roundIcon="@drawable/shinpo_launcher_12"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon13"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_13"
+            android:roundIcon="@drawable/shinpo_launcher_13"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon14"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_14"
+            android:roundIcon="@drawable/shinpo_launcher_14"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon15"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_15"
+            android:roundIcon="@drawable/shinpo_launcher_15"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon16"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_16"
+            android:roundIcon="@drawable/shinpo_launcher_16"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon17"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_17"
+            android:roundIcon="@drawable/shinpo_launcher_17"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon18"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_18"
+            android:roundIcon="@drawable/shinpo_launcher_18"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon19"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_19"
+            android:roundIcon="@drawable/shinpo_launcher_19"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon20"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_20"
+            android:roundIcon="@drawable/shinpo_launcher_20"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon21"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_21"
+            android:roundIcon="@drawable/shinpo_launcher_21"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon22"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_22"
+            android:roundIcon="@drawable/shinpo_launcher_22"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon23"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_23"
+            android:roundIcon="@drawable/shinpo_launcher_23"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon24"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_24"
+            android:roundIcon="@drawable/shinpo_launcher_24"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon25"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_25"
+            android:roundIcon="@drawable/shinpo_launcher_25"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon26"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_26"
+            android:roundIcon="@drawable/shinpo_launcher_26"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon27"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_27"
+            android:roundIcon="@drawable/shinpo_launcher_27"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.main.MainActivityIcon28"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/shinpo_launcher_28"
+            android:roundIcon="@drawable/shinpo_launcher_28"
+            android:targetActivity=".ui.main.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <!-- KMK end: icon aliases -->
 
         <activity
             android:name=".crash.CrashActivity"

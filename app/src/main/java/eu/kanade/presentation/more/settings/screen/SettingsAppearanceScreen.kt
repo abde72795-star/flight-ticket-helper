@@ -21,6 +21,7 @@ import eu.kanade.domain.ui.model.ThemeMode
 import eu.kanade.domain.ui.model.setAppCompatDelegateThemeMode
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.appearance.AppCustomThemeColorPickerScreen
+import eu.kanade.presentation.more.settings.screen.appearance.AppIconScreen
 import eu.kanade.presentation.more.settings.screen.appearance.AppLanguageScreen
 import eu.kanade.presentation.more.settings.widget.AppThemeModePreferenceWidget
 import eu.kanade.presentation.more.settings.widget.AppThemePreferenceWidget
@@ -101,6 +102,11 @@ object SettingsAppearanceScreen : SearchableSettings {
                     }
                 },
                 // KMK -->
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(KMR.strings.pref_app_icon_settings),
+                    subtitle = stringResource(KMR.strings.pref_app_icon_settings_summary),
+                    onClick = { navigator.push(AppIconScreen()) },
+                ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(KMR.strings.pref_custom_color),
                     subtitle = stringResource(KMR.strings.custom_color_description),

@@ -8,7 +8,9 @@ import logcat.LogPriority
 import org.opencv.android.OpenCVLoader
 import org.opencv.android.Utils
 import org.opencv.core.Core
+import org.opencv.core.CvType
 import org.opencv.core.Mat
+import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
 import org.opencv.photo.Photo
@@ -99,26 +101,39 @@ internal object TextEraser {
             val threshold = Imgproc.threshold(strokes, found, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
             if (threshold < MIN_CONTRAST) Imgproc.threshold(strokes, found, MIN_CONTRAST, 255.0, Imgproc.THRESH_BINARY)
 
-            // Close tiny gaps in antialiased glyph strokes before expanding their mask.
-            val joined = mat()
-            val joinKernel = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(3.0, 3.0)).also { mats.add(it) }
-            Imgproc.morphologyEx(found, joined, Imgproc.MORPH_CLOSE, joinKernel)
-
-            val mask = Mat.zeros(joined.size(), joined.type()).also { mats.add(it) }
-            val textOnly = joined.submat(inside).also { mats.add(it) }
+            // Only strokes inside the text block are masked; pieces of the bubble outline that run into the
+            // block's edge are left alone, and the grown mask never reaches past the block, so nothing is
+            // smeared outside a small bubble.
+            val region = found.submat(inside).also { mats.add(it) }
+            val kept = mat()
+            region.copyTo(kept)
+            dropOutline(kept, mats)
+            val mask = Mat.zeros(found.size(), found.type()).also { mats.add(it) }
             val target = mask.submat(inside).also { mats.add(it) }
-            textOnly.copyTo(target)
+            kept.copyTo(target)
             if (Core.countNonZero(mask) == 0) return false
-            // Take in the outline and soft edges around each letter.
-            val growSide = (min(area.width(), area.height()) / 28).coerceIn(5, 11) or 1
+            // Take in the soft edges around each letter; small blocks use a gentler grow and radius.
+            val small = min(area.width(), area.height()) < SMALL_BLOCK_PX
+            val growSide = if (small) SMALL_GROW else GROW
             val grow = Imgproc.getStructuringElement(
                 Imgproc.MORPH_ELLIPSE,
                 Size(growSide.toDouble(), growSide.toDouble()),
             ).also { mats.add(it) }
             Imgproc.dilate(mask, mask, grow)
+            val limit = Mat.zeros(mask.size(), mask.type()).also { mats.add(it) }
+            val roomLeft = max(0, inside.x - LIMIT_MARGIN)
+            val roomTop = max(0, inside.y - LIMIT_MARGIN)
+            val room = org.opencv.core.Rect(
+                roomLeft,
+                roomTop,
+                min(mask.cols(), inside.x + inside.width + LIMIT_MARGIN) - roomLeft,
+                min(mask.rows(), inside.y + inside.height + LIMIT_MARGIN) - roomTop,
+            )
+            limit.submat(room).also { mats.add(it) }.setTo(Scalar(255.0))
+            Core.bitwise_and(mask, limit, mask)
 
             val restored = mat()
-            Photo.inpaint(rgb, mask, restored, INPAINT_RADIUS, Photo.INPAINT_TELEA)
+            Photo.inpaint(rgb, mask, restored, if (small) SMALL_INPAINT_RADIUS else INPAINT_RADIUS, Photo.INPAINT_TELEA)
             Imgproc.cvtColor(restored, rgba, Imgproc.COLOR_RGB2RGBA)
             Utils.matToBitmap(rgba, patch)
             patch.getPixels(pixels, 0, outer.width(), 0, 0, outer.width(), outer.height())
@@ -130,10 +145,41 @@ internal object TextEraser {
         }
     }
 
+    /**
+     * Clears the long strokes that touch the block's edge in [strokes]: they are the bubble outline,
+     * not lettering, and rebuilding them is what smeared dark patches outside small bubbles.
+     */
+    private fun dropOutline(strokes: Mat, mats: MutableList<Mat>) {
+        val labels = Mat().also { mats.add(it) }
+        val stats = Mat().also { mats.add(it) }
+        val centroids = Mat().also { mats.add(it) }
+        val count = Imgproc.connectedComponentsWithStats(strokes, labels, stats, centroids, 8, CvType.CV_32S)
+        val width = strokes.cols()
+        val height = strokes.rows()
+        val piece = Mat().also { mats.add(it) }
+        val box = IntArray(4)
+        for (label in 1 until count) {
+            stats.get(label, 0, box)
+            val (left, top, w, h) = box
+            val touchesEdge = left <= 0 || top <= 0 || left + w >= width || top + h >= height
+            val long = w >= width * OUTLINE_SPAN || h >= height * OUTLINE_SPAN
+            if (touchesEdge && long) {
+                Core.compare(labels, Scalar(label.toDouble()), piece, Core.CMP_EQ)
+                strokes.setTo(Scalar(0.0), piece)
+            }
+        }
+    }
+
     private const val FLAT_DIFFERENCE = 36
     private const val FLAT_SHARE = 0.85
-    private const val CONTEXT_PX = 16
+    private const val CONTEXT_PX = 12
     private const val MIN_CONTRAST = 24.0
-    private const val INPAINT_RADIUS = 5.0
+    private const val INPAINT_RADIUS = 4.0
+    private const val SMALL_INPAINT_RADIUS = 3.0
+    private const val GROW = 7
+    private const val SMALL_GROW = 3
+    private const val SMALL_BLOCK_PX = 56
+    private const val LIMIT_MARGIN = 2
+    private const val OUTLINE_SPAN = 0.55
 }
 // KMK <--

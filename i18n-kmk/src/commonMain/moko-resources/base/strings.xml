@@ -454,4 +454,11 @@
     <string name="gaps_search_other">Search other sources</string>
     <string name="gaps_notify">Missing chapters detected in %1$s: %2$s</string>
     <string name="pref_glass_theme">Glass theme (experimental)</string>
+    <string name="pref_app_icon_settings">App icon settings</string>
+    <string name="pref_app_icon_settings_summary">Choose the app icon and the picture used by the start-up effect</string>
+    <string name="app_icon_original">Original</string>
+    <string name="app_icon_item">Icon %1$d</string>
+    <string name="app_icon_restart_title">Restart the app?</string>
+    <string name="app_icon_restart_message">The app has to restart to change the icon.</string>
+    <string name="app_icon_restart_confirm">Restart</string>
 </resources>

@@ -12,6 +12,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextDirectionHeuristics
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -50,7 +51,7 @@ data class RenderStyle(
 object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
-    const val VERSION = 21 // Reuse clean-background patches independently of OCR and text styling
+    const val VERSION = 22 // Translated text takes the colour and weight of the original lettering
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
@@ -58,6 +59,9 @@ object PageRenderer {
     private const val TITLE_RATIO = 2.2f // KMK
     private const val BUBBLE_MARGIN = 0.08f // KMK
     private const val ARABIC_TALLEST = "أإلكىيجحعغ" // KMK
+    private const val INK_DISTANCE = 120 // KMK
+    private const val MIN_INK_SAMPLES = 8 // KMK
+    private const val MIN_INK_CONTRAST = 90.0 // KMK
 
     fun render(source: Bitmap, blocks: List<TranslatedBlock>, style: RenderStyle, targetLanguage: String = "",
         modelErase: (Bitmap, Rect, List<Rect>) -> Boolean = { _, _, _ -> false },
@@ -76,7 +80,8 @@ object PageRenderer {
         val prepared = expandOcrBoxes(out, blocks).map { block ->
             val area = block.box
             val background = sampleBackground(out, area)
-            Prepared(block, area, background, null)
+            // KMK: look of the original lettering, read before the page is erased.
+            Prepared(block, area, background, null, sampleInk(out, area, background))
         }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         // KMK -->
@@ -127,7 +132,18 @@ object PageRenderer {
         }
         for (p in written) {
             // KMK: text placed back on artwork always gets an outline to stay readable.
-            val textStyle = if (p in restored) style.copy(strokeEnabled = true) else style
+            var textStyle = if (p in restored) style.copy(strokeEnabled = true) else style
+            // KMK -->
+            // In automatic mode the translation is written in the colour and weight of the original text.
+            val ink = p.ink
+            if (ink != null && style.textColor == TextColorMode.AUTO) {
+                textStyle = textStyle.copy(
+                    textColor = TextColorMode.CUSTOM,
+                    customColor = ink.color,
+                    weight = min(style.weight, ink.weight),
+                )
+            }
+            // KMK <--
             drawFitted(
                 canvas, p.block.translated, textAreas.getValue(p), p.background, textStyle, targetLanguage, p.silhouette,
                 sizes.getValue(p),
@@ -136,7 +152,60 @@ object PageRenderer {
         return out
     }
 
-    private class Prepared(val block: TranslatedBlock, val area: Rect, val background: Int, val silhouette: Path?)
+    private class Prepared(
+        val block: TranslatedBlock,
+        val area: Rect,
+        val background: Int,
+        val silhouette: Path?,
+        // KMK -->
+        val ink: Ink? = null,
+        // KMK <--
+    )
+
+    // KMK -->
+    /** Colour and rough weight of the lettering that was on the page before it was replaced. */
+    internal class Ink(val color: Int, val weight: Int)
+
+    /**
+     * Reads the lettering colour inside [area]: the pixels that differ most from [background], taking the
+     * middle colour of the strongest half so soft edges do not wash it out. The weight follows how much
+     * of the block the strokes cover. Null when there is too little text or it barely differs from the
+     * background, so the usual black/white choice applies.
+     */
+    internal fun sampleInk(bitmap: Bitmap, area: Rect, background: Int): Ink? {
+        val step = max(1, max(area.width(), area.height()) / 64)
+        var total = 0
+        val strong = ArrayList<IntArray>() // distance, colour
+        var x = area.left.coerceAtLeast(0)
+        while (x < area.right.coerceAtMost(bitmap.width)) {
+            var y = area.top.coerceAtLeast(0)
+            while (y < area.bottom.coerceAtMost(bitmap.height)) {
+                val c = bitmap.getPixel(x, y)
+                total++
+                val distance = abs(Color.red(c) - Color.red(background)) +
+                    abs(Color.green(c) - Color.green(background)) + abs(Color.blue(c) - Color.blue(background))
+                if (distance >= INK_DISTANCE) strong.add(intArrayOf(distance, c))
+                y += step
+            }
+            x += step
+        }
+        if (total == 0 || strong.size < MIN_INK_SAMPLES) return null
+        val core = strong.sortedByDescending { it[0] }.take(max(MIN_INK_SAMPLES, strong.size / 2))
+        val reds = core.map { Color.red(it[1]) }.sorted()
+        val greens = core.map { Color.green(it[1]) }.sorted()
+        val blues = core.map { Color.blue(it[1]) }.sorted()
+        val color = Color.rgb(reds[reds.size / 2], greens[greens.size / 2], blues[blues.size / 2])
+        // The colour must stand out from the bubble or the text would vanish.
+        if (abs(luminance(color) - luminance(background)) < MIN_INK_CONTRAST) return null
+        val share = strong.size.toFloat() / total
+        val weight = when {
+            share < 0.10f -> 500
+            share < 0.18f -> 600
+            else -> 700
+        }
+        return Ink(color, weight)
+    }
+    // KMK <--
 
     /**
      * Expand each OCR box by a bounded margin to cover the glyph edges during replacement.
