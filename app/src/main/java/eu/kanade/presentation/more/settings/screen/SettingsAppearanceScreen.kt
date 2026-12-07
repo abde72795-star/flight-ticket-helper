@@ -27,6 +27,7 @@ import eu.kanade.presentation.more.settings.widget.AppThemeModePreferenceWidget
 import eu.kanade.presentation.more.settings.widget.AppThemePreferenceWidget
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableMap
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
@@ -106,6 +107,14 @@ object SettingsAppearanceScreen : SearchableSettings {
                     title = stringResource(KMR.strings.pref_app_icon_settings),
                     subtitle = stringResource(KMR.strings.pref_app_icon_settings_summary),
                     onClick = { navigator.push(AppIconScreen()) },
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = uiPreferences.navBarStyle(),
+                    entries = persistentMapOf(
+                        0 to stringResource(KMR.strings.nav_bar_style_color),
+                        1 to stringResource(KMR.strings.nav_bar_style_glass),
+                    ),
+                    title = stringResource(KMR.strings.pref_nav_bar_style),
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(KMR.strings.pref_custom_color),

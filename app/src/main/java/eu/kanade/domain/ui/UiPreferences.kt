@@ -84,6 +84,9 @@ class UiPreferences(
     /** Real backdrop-blur glass on the outer screens (bottom bar). Off = the original look. */
     fun glassTheme() = preferenceStore.getBoolean("pref_glass_theme", true)
 
+    /** Bottom bar look: 0 = colour pills (original), 1 = clear glass bar. */
+    fun navBarStyle() = preferenceStore.getInt("pref_nav_bar_style", 0)
+
     /** Chosen app icon (see AppIcons); 0 is the original one. */
     fun appIcon() = preferenceStore.getInt("pref_app_icon", 0)
 

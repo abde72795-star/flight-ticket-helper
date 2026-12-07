@@ -113,6 +113,7 @@ object HomeScreen : Screen() {
         // SY <--
         // KMK -->
         val glass by remember { Injekt.get<UiPreferences>().glassTheme().asState(scope) }
+        val navBarStyle by remember { Injekt.get<UiPreferences>().navBarStyle().asState(scope) }
         val hazeState = remember { HazeState() }
         val layoutDirection = LocalLayoutDirection.current
         // KMK <--
@@ -150,13 +151,13 @@ object HomeScreen : Screen() {
                                     exit = shrinkVertically(),
                                 ) {
                                     // Kotori-style floating bar: every tab has its own accent color
-                                    KotoriNavBar(hazeState = if (glass) hazeState else null) {
+                                    KotoriNavBar(hazeState = if (glass) hazeState else null, clearGlass = navBarStyle == 1) {
                                         TABS
                                             // SY -->
                                             .fastFilter { it.isEnabled() }
                                             // SY <--
                                             .fastForEach {
-                                                KotoriNavigationBarItem(it/* SY --> */, alwaysShowLabel/* SY <-- */)
+                                                KotoriNavigationBarItem(it/* SY --> */, alwaysShowLabel/* SY <-- */, /* KMK --> */ navBarStyle == 1 /* KMK <-- */)
                                             }
                                     }
                                 }
@@ -298,6 +299,9 @@ object HomeScreen : Screen() {
     private fun RowScope.KotoriNavigationBarItem(
         tab: eu.kanade.presentation.util.Tab,
         alwaysShowLabel: Boolean,
+        // KMK -->
+        clearGlass: Boolean,
+        // KMK <--
     ) {
         val tabNavigator = LocalTabNavigator.current
         val navigator = LocalNavigator.currentOrThrow
@@ -315,6 +319,9 @@ object HomeScreen : Screen() {
             accent = positionAccent(TABS.indexOfFirst { it::class == tab::class }),
             label = tab.options.title,
             showLabel = alwaysShowLabel,
+            // KMK -->
+            clearGlass = clearGlass,
+            // KMK <--
             icon = { NavigationIconItem(tab) },
         )
     }

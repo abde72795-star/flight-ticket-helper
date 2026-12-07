@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.HazeDefaults
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 // KMK <--
 
@@ -48,6 +49,8 @@ fun KotoriNavBar(
     // KMK -->
     /** When set, the bar blurs what is drawn behind it (real glass) instead of a flat fill. */
     hazeState: HazeState? = null,
+    /** Clear glass look: lighter tint, stronger blur, bright rim (needs [hazeState] to blur anything). */
+    clearGlass: Boolean = false,
     // KMK <--
     content: @Composable RowScope.() -> Unit,
 ) {
@@ -70,13 +73,29 @@ fun KotoriNavBar(
                     Modifier
                         .hazeEffect(
                             state = hazeState,
-                            style = HazeStyle(
-                                backgroundColor = colors.surface,
-                                tint = HazeDefaults.tint(colors.surfaceContainer),
-                                blurRadius = 24.dp,
-                            ),
+                            style = if (clearGlass) {
+                                HazeStyle(
+                                    backgroundColor = colors.surface,
+                                    tint = HazeTint(Color.White.copy(alpha = 0.07f)),
+                                    blurRadius = 32.dp,
+                                )
+                            } else {
+                                HazeStyle(
+                                    backgroundColor = colors.surface,
+                                    tint = HazeDefaults.tint(colors.surfaceContainer),
+                                    blurRadius = 24.dp,
+                                )
+                            },
                         )
-                        .border(1.dp, Color.White.copy(alpha = 0.28f), KotoriShapes.nav)
+                        .border(
+                            1.dp,
+                            if (clearGlass) {
+                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.10f)))
+                            } else {
+                                SolidColor(Color.White.copy(alpha = 0.28f))
+                            },
+                            KotoriShapes.nav,
+                        )
                 } else {
                     Modifier
                         .background(colors.surfaceContainer.copy(alpha = 0.94f))
@@ -102,20 +121,41 @@ fun RowScope.KotoriNavBarItem(
     accent: KotoriAccent,
     label: String,
     showLabel: Boolean,
+    // KMK -->
+    /** Clear glass bar: the selected tab sits in a glass bubble instead of a solid colour pill. */
+    clearGlass: Boolean = false,
+    // KMK <--
     icon: @Composable () -> Unit,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val contentColor by animateColorAsState(
-        targetValue = if (selected) accent.onAccent else muted,
+        targetValue = if (selected) { if (clearGlass) accent.light else accent.onAccent } else muted,
         animationSpec = tween(250),
         label = "navItemColor",
     )
-    val background: Brush = if (selected) accent.gradient else SolidColor(Color.Transparent)
+    val background: Brush = when {
+        !selected -> SolidColor(Color.Transparent)
+        clearGlass -> SolidColor(Color.White.copy(alpha = 0.14f))
+        else -> accent.gradient
+    }
     Column(
         modifier = Modifier
             .weight(1f)
             .clip(RoundedCornerShape(20.dp))
             .background(background)
+            // KMK -->
+            .then(
+                if (clearGlass && selected) {
+                    Modifier.border(
+                        1.dp,
+                        Brush.verticalGradient(listOf(accent.light.copy(alpha = 0.75f), Color.White.copy(alpha = 0.12f))),
+                        RoundedCornerShape(20.dp),
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            // KMK <--
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

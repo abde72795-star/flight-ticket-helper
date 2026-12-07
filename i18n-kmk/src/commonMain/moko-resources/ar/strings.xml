@@ -289,4 +289,7 @@
     <string name="source_trust_state_trusted">موثوق</string>
     <string name="source_trust_state_untrusted">غير موثوق</string>
     <string name="source_trust_exclude">استثناء من الإجراءات الجماعية</string>
+    <string name="pref_nav_bar_style">نمط الشريط السفلي</string>
+    <string name="nav_bar_style_color">أقراص ملوّنة (الافتراضي)</string>
+    <string name="nav_bar_style_glass">شريط زجاجي</string>
 </resources>

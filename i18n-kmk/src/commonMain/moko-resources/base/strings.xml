@@ -462,4 +462,7 @@
     <string name="app_icon_restart_message">The app has to restart to change the icon.</string>
     <string name="app_icon_restart_confirm">Restart</string>
     <string name="manga_reading_progress">Reading progress</string>
+    <string name="pref_nav_bar_style">Bottom bar style</string>
+    <string name="nav_bar_style_color">Colour pills (default)</string>
+    <string name="nav_bar_style_glass">Clear glass bar</string>
 </resources>
