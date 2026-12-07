@@ -46,7 +46,11 @@ class WebtoonRecyclerView @JvmOverloads constructor(
         get() = if (zoomOutDisabled) DEFAULT_RATE else MIN_RATE
 
     private val listener = GestureListener()
-    private val detector = Detector()
+    private val detector = Detector().also {
+        // KMK -->
+        it.quickLongTapRegion = { event -> event.y >= height / 2f }
+        // KMK <--
+    }
 
     var doubleTapZoom = true
 

@@ -310,12 +310,6 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
             textStyle.restoreBackgroundEnabled().set(it)
             textStyle.inpaintRevision().let { revision -> revision.set(revision.get() + 1) }
         }
-        if (enabled) {
-            PopupButton("تحديد حر: ترجم فقاعة (وضع الويبتون)") {
-                TranslationWindowState.expanded.value = false
-                TranslationWindowState.selecting.value = true
-            }
-        }
         InpaintChooser(textStyle)
         // KMK <--
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

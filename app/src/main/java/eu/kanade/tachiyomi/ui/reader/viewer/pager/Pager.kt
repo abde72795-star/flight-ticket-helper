@@ -61,7 +61,11 @@ open class Pager(
     /**
      * Gesture detector which handles motion events.
      */
-    private val gestureDetector = GestureDetectorWithLongTap(context, gestureListener)
+    private val gestureDetector = GestureDetectorWithLongTap(context, gestureListener).also {
+        // KMK -->
+        it.quickLongTapRegion = { event -> event.y >= height / 2f }
+        // KMK <--
+    }
 
     /**
      * Whether the gesture detector is currently enabled.

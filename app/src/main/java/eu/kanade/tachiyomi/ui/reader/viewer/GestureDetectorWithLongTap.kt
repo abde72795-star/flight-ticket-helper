@@ -22,6 +22,11 @@ open class GestureDetectorWithLongTap(
     private val longTapTime = ViewConfiguration.getLongPressTimeout().toLong()
     private val doubleTapTime = ViewConfiguration.getDoubleTapTimeout().toLong()
 
+    // KMK -->
+    /** Touches inside this region use the short [QUICK_LONG_TAP_MS] (the lower half, which previews the original page). */
+    var quickLongTapRegion: ((MotionEvent) -> Boolean)? = null
+    // KMK <--
+
     private var downX = 0f
     private var downY = 0f
     private var lastUp = 0L
@@ -43,7 +48,10 @@ open class GestureDetectorWithLongTap(
                 if (ev.downTime - lastUp > doubleTapTime) {
                     downX = ev.x
                     downY = ev.y
-                    handler.postDelayed(longTapFn, longTapTime)
+                    // KMK -->
+                    val quick = quickLongTapRegion?.invoke(ev) == true
+                    handler.postDelayed(longTapFn, if (quick) minOf(QUICK_LONG_TAP_MS, longTapTime) else longTapTime)
+                    // KMK <--
                 }
             }
             MotionEvent.ACTION_MOVE -> {
@@ -72,4 +80,10 @@ open class GestureDetectorWithLongTap(
         open fun onLongTapConfirmed(ev: MotionEvent) {
         }
     }
+
+    // KMK -->
+    private companion object {
+        const val QUICK_LONG_TAP_MS = 180L
+    }
+    // KMK <--
 }

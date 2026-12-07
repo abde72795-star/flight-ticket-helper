@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.Translate
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationEngine
 import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
@@ -332,21 +333,28 @@ fun ReaderAppBars(
         }
       }
 
-      val translationAlignment = when (navBarType) {
-          NavBarType.VerticalRight -> Alignment.TopEnd
-          NavBarType.VerticalLeft -> Alignment.TopEnd
-          NavBarType.Bottom -> Alignment.BottomEnd
+      // KMK -->
+      // Translate + retry sit on the screen's right edge; the free-selection shortcut takes the left edge.
+      val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+      val atTop = navBarType != NavBarType.Bottom
+      val rightAlignment = when {
+          atTop -> if (rtl) Alignment.TopStart else Alignment.TopEnd
+          else -> if (rtl) Alignment.BottomStart else Alignment.BottomEnd
       }
-      val translationPadding = when (navBarType) {
-          NavBarType.VerticalRight -> androidx.compose.foundation.layout.PaddingValues(end = 8.dp, top = 42.dp)
-          NavBarType.VerticalLeft -> androidx.compose.foundation.layout.PaddingValues(end = 8.dp, top = 42.dp)
-          NavBarType.Bottom -> androidx.compose.foundation.layout.PaddingValues(end = 10.dp, bottom = 116.dp)
+      val leftAlignment = when {
+          atTop -> if (rtl) Alignment.TopEnd else Alignment.TopStart
+          else -> if (rtl) Alignment.BottomEnd else Alignment.BottomStart
+      }
+      val edgePadding = if (atTop) {
+          androidx.compose.foundation.layout.PaddingValues(start = 8.dp, end = 8.dp, top = 42.dp)
+      } else {
+          androidx.compose.foundation.layout.PaddingValues(start = 10.dp, end = 10.dp, bottom = 116.dp)
       }
       AnimatedVisibility(
           visible = visible,
           enter = fadeIn(animationSpec = readerBarsFadeAnimationSpec),
           exit = fadeOut(animationSpec = readerBarsFadeAnimationSpec),
-          modifier = Modifier.align(translationAlignment).padding(translationPadding),
+          modifier = Modifier.align(rightAlignment).padding(edgePadding),
       ) {
           Row(
               verticalAlignment = Alignment.CenterVertically,
@@ -356,9 +364,62 @@ fun ReaderAppBars(
               TranslationRetryButton(currentPage)
           }
       }
+      AnimatedVisibility(
+          visible = visible,
+          enter = fadeIn(animationSpec = readerBarsFadeAnimationSpec),
+          exit = fadeOut(animationSpec = readerBarsFadeAnimationSpec),
+          modifier = Modifier.align(leftAlignment).padding(edgePadding),
+      ) {
+          FreeSelectButton()
+      }
+      // KMK <--
     }
 }
 
+
+// KMK -->
+/**
+ * Shortcut for "free selection": circle a bubble and only that bubble is translated. It wears the theme colour,
+ * turns gold while waiting for the circle or while a circled area is being translated, then goes back.
+ * Failures are already shown by the translation indicator, so nothing is repeated here.
+ */
+@Composable
+private fun FreeSelectButton() {
+    val preferences = remember { Injekt.get<TranslationPreferences>() }
+    val enabled by preferences.enabled().collectAsState()
+    val selecting by TranslationWindowState.selecting.collectAsState()
+    val pending by TranslationWindowState.pending.collectAsState()
+    val busy = selecting || pending.any { !it.failed }
+    val tint = when {
+        busy -> Color(0xFFFFC83D)
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Box(
+        modifier = Modifier.size(42.dp).pointerInput(enabled) {
+            detectTapGestures(
+                onTap = {
+                    if (enabled) TranslationWindowState.selecting.value = !TranslationWindowState.selecting.value
+                },
+            )
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier.size(32.dp).clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.16f))
+                .border(1.dp, tint.copy(alpha = if (busy) 0.85f else 0.35f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Outlined.Gesture,
+                contentDescription = "تحديد حر: ترجم فقاعة",
+                tint = if (enabled) tint else tint.copy(alpha = 0.4f),
+                modifier = Modifier.size(17.dp),
+            )
+        }
+    }
+}
+// KMK <--
 
 @Composable
 private fun TranslationRetryButton(currentPage: Int) {
