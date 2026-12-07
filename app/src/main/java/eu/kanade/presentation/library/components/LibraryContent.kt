@@ -101,9 +101,15 @@ fun LibraryContent(
         )
     }
     // KMK <--
-    KotoriCategoryTheme(blendedStyle, animate = false) {
+    // KMK -->
+    // Only the glow and the tabs follow the moving colour. The grid keeps the colour of the page it settled on,
+    // so the covers are not re-composed on every frame of a swipe (that was what held the library at ~30 fps).
+    val settledIndex = pagerState.settledPage.coerceIn(0, lastIndex)
+    val settledStyle = categories.getOrNull(settledIndex)?.let { categoryStyle(it, settledIndex) } ?: currentStyle
+    // KMK <--
+    run {
         Column(
-            modifier = Modifier.kotoriAccentGlow().padding(
+            modifier = Modifier.kotoriAccentGlow(blendedStyle.accent).padding(
                 top = contentPadding.calculateTopPadding(),
                 start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
                 end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
@@ -126,6 +132,8 @@ fun LibraryContent(
                     }
                     // KMK <--
                 }
+                // KMK -->
+                KotoriCategoryTheme(blendedStyle, animate = false) {
                 LibraryTabs(
                     categories = categories,
                     pagerState = pagerState,
@@ -153,8 +161,12 @@ fun LibraryContent(
                         }
                     },
                 )
+                }
+                // KMK <--
             }
 
+            // KMK -->
+            KotoriCategoryTheme(settledStyle, animate = false) {
             PullRefresh(
                 refreshing = isRefreshing,
                 enabled = selection.isEmpty(),
@@ -191,6 +203,8 @@ fun LibraryContent(
                     onClickContinueReading = onContinueReadingClicked,
                 )
             }
+            }
+            // KMK <--
 
             LaunchedEffect(pagerState.currentPage) {
                 onChangeCurrentPage(pagerState.currentPage)

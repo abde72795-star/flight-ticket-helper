@@ -106,8 +106,11 @@ fun KotoriAccentTheme(
 
 /** Soft accent glow at the top of a screen (Kotori "aurora" feel). */
 @Composable
-fun Modifier.kotoriAccentGlow(alpha: Float = 0.20f): Modifier {
-    val accent = LocalKotoriAccent.current
+fun Modifier.kotoriAccentGlow(alpha: Float = 0.20f): Modifier = kotoriAccentGlow(LocalKotoriAccent.current, alpha)
+
+// KMK -->
+/** Same glow for an accent passed in directly, so it can sit outside any accent theme. */
+fun Modifier.kotoriAccentGlow(accent: KotoriAccent, alpha: Float = 0.20f): Modifier {
     return drawBehind {
         val radius = size.width * 0.9f
         val center = Offset(size.width * 0.85f, 0f)
@@ -122,6 +125,7 @@ fun Modifier.kotoriAccentGlow(alpha: Float = 0.20f): Modifier {
         )
     }
 }
+// KMK <--
 
 /** Frosted-glass surface that adapts to light/dark Komikku themes. */
 @Composable
