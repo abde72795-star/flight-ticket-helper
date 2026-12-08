@@ -18,6 +18,7 @@ import tachiyomi.core.common.util.system.logcat
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Removes lettering drawn over artwork: only the pixels of the strokes are masked, then rebuilt from
@@ -145,7 +146,7 @@ internal object TextEraser {
         // rotate vertical/diagonal artwork as if it were a slightly tilted text line.
         while (angle > 90.0) angle -= 180.0
         while (angle < -90.0) angle += 180.0
-        return angle.takeIf { kotlin.math.abs(it) in 1.2..25.0 }?.toFloat() ?: 0f
+        return angle.takeIf { kotlin.math.abs(it) in 1.2..45.0 }?.toFloat() ?: 0f
     }
 
     /** Rebuilds the art under the text in [area]. False when it could not, so the caller fills instead. */
@@ -194,20 +195,36 @@ internal object TextEraser {
             val threshold = Imgproc.threshold(strokes, found, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
             if (threshold < MIN_CONTRAST) Imgproc.threshold(strokes, found, MIN_CONTRAST, 255.0, Imgproc.THRESH_BINARY)
 
-            // Only strokes inside the text block are masked; pieces of the bubble outline that run into the
-            // block's edge are left alone, and the grown mask never reaches past the block, so nothing is
-            // smeared outside a small bubble.
+            // Recover faint/anti-aliased stroke fragments missed by the global Otsu threshold.
+            // Adaptive threshold is applied to the top-hat/black-hat response, not raw artwork,
+            // so it is less likely to turn manga texture into a full-page mask.
+            val adaptive = mat()
+            val adaptiveSide = (min(area.width(), area.height()) / 3).coerceIn(11, 41) or 1
+            Imgproc.adaptiveThreshold(
+                strokes, adaptive, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
+                Imgproc.THRESH_BINARY, adaptiveSide, 4.0,
+            )
+            Core.bitwise_or(found, adaptive, found)
+
+            // Only strokes inside the expanded OCR block are masked. Keep the entire detected
+            // region available so incomplete OCR ink components can be joined before inpainting.
             val region = found.submat(inside).also { mats.add(it) }
             val kept = mat()
             region.copyTo(kept)
             dropOutline(kept, mats)
+            val closeKernel = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(3.0, 3.0))
+                .also { mats.add(it) }
+            Imgproc.morphologyEx(kept, kept, Imgproc.MORPH_CLOSE, closeKernel)
             val mask = Mat.zeros(found.size(), found.type()).also { mats.add(it) }
             val target = mask.submat(inside).also { mats.add(it) }
             kept.copyTo(target)
             if (Core.countNonZero(mask) == 0) return false
             // Take in the soft edges around each letter; small blocks use a gentler grow and radius.
             val small = min(area.width(), area.height()) < SMALL_BLOCK_PX
-            val growSide = if (small) SMALL_GROW else GROW
+            // Scale the halo with the glyph height: a fixed 7px halo misses large lettering,
+            // while the same halo can erase neighbouring art on tiny captions.
+            val growSide = if (small) SMALL_GROW else
+                ((min(area.width(), area.height()) * 0.10f).roundToInt().coerceIn(GROW, LARGE_GROW) or 1)
             val grow = Imgproc.getStructuringElement(
                 Imgproc.MORPH_ELLIPSE,
                 Size(growSide.toDouble(), growSide.toDouble()),
@@ -269,10 +286,11 @@ internal object TextEraser {
     private const val MIN_CONTRAST = 24.0
     private const val INPAINT_RADIUS = 4.0
     private const val SMALL_INPAINT_RADIUS = 3.0
-    private const val GROW = 7
+    private const val GROW = 5
+    private const val LARGE_GROW = 13
     private const val SMALL_GROW = 3
     private const val SMALL_BLOCK_PX = 56
-    private const val LIMIT_MARGIN = 2
+    private const val LIMIT_MARGIN = 5
     private const val OUTLINE_SPAN = 0.55
 }
 // KMK <--

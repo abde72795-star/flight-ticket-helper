@@ -15,7 +15,21 @@ class TextEraserRotationTest {
     fun `vertical and steep ambiguous angles are rejected`() {
         TextEraser.normaliseTextRotation(90.0) shouldBe 0f
         TextEraser.normaliseTextRotation(67.0) shouldBe 0f
-        TextEraser.normaliseTextRotation(-32.0) shouldBe 0f
+    }
+
+    @Test
+    fun `manhwa slanted captions through 45 degrees are retained in both directions`() {
+        (abs(TextEraser.normaliseTextRotation(9.0) - 9.0f) < 0.001f) shouldBe true
+        (abs(TextEraser.normaliseTextRotation(-18.0) + 18.0f) < 0.001f) shouldBe true
+        (abs(TextEraser.normaliseTextRotation(35.0) - 35.0f) < 0.001f) shouldBe true
+        (abs(TextEraser.normaliseTextRotation(-35.0) + 35.0f) < 0.001f) shouldBe true
+    }
+
+    @Test
+    fun `angles beyond the supported baseline range are rejected`() {
+        TextEraser.normaliseTextRotation(46.0) shouldBe 0f
+        TextEraser.normaliseTextRotation(-46.0) shouldBe 0f
+        TextEraser.normaliseTextRotation(-32.0) shouldBe -32f
     }
 
     @Test

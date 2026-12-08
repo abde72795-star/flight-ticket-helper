@@ -51,7 +51,7 @@ data class RenderStyle(
 object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
-    const val VERSION = 27 // Re-render pages after OCR-baseline-aware rendering
+    const val VERSION = 28 // Re-render pages after per-block sloped text and expanded inpaint masks
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
@@ -81,7 +81,7 @@ object PageRenderer {
             val area = block.box
             val background = sampleBackground(out, area)
             // KMK: look of the original lettering, read before the page is erased.
-            Prepared(block, area, background, null, sampleInk(out, area, background))
+            Prepared(block, area, background, null, sampleInk(out, area, background), TextEraser.estimateRotation(out, area))
         }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         // KMK -->
@@ -147,6 +147,7 @@ object PageRenderer {
             drawFitted(
                 canvas, p.block.translated, textAreas.getValue(p), p.background, textStyle, targetLanguage, p.silhouette,
                 sizes.getValue(p),
+                p.rotationDegrees,
             )
         }
         return out
@@ -159,6 +160,7 @@ object PageRenderer {
         val silhouette: Path?,
         // KMK -->
         val ink: Ink? = null,
+        val rotationDegrees: Float = 0f,
         // KMK <--
     )
 
@@ -553,6 +555,7 @@ object PageRenderer {
         targetLanguage: String,
         silhouette: Path?,
         size: Float,
+        rotationDegrees: Float = 0f,
     ) {
         val inner = Rect(area).apply { inset(PADDING_PX / 2, PADDING_PX / 2) }
         val width = max(1, inner.width())
@@ -585,6 +588,11 @@ object PageRenderer {
         val left = inner.left.toFloat()
         val top = inner.centerY() - layout.height / 2f
         canvas.save()
+        if (kotlin.math.abs(rotationDegrees) >= 1f) {
+            // Android canvas uses clockwise-positive angles; the estimator returns image-space
+            // slope, so a rising left-to-right baseline is correctly rotated counter-clockwise.
+            canvas.rotate(rotationDegrees, area.exactCenterX(), area.exactCenterY())
+        }
         if (style.constrainTextToBubble && silhouette != null) canvas.clipPath(silhouette) else canvas.clipRect(inner.left, inner.top, inner.right, inner.bottom)
         canvas.translate(left, top)
         if (style.strokeEnabled) {
