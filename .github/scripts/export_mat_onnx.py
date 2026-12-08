@@ -82,7 +82,7 @@ def main():
     # tuples to Python ints so legacy ONNX tracing does not turn reshapes into unknown
     # dimensions before the following convolutions.
     mat_source = re.sub(
-        r"(?m)^(\s*)([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*){1,3})\s*=\s*x\\.shape\s*$",
+        r"(?m)^(\s*)([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*){1,3})\s*=\s*x\.shape\s*$",
         lambda match: f"{match.group(1)}{match.group(2)} = (int(v) for v in x.shape)",
         mat_source,
     )
