@@ -24,7 +24,7 @@ class InpaintModelTest {
     fun `downloadable models use pinned hashes or a verified sidecar`() {
         InpaintModel.entries.filter { it != InpaintModel.OPENCV && it != InpaintModel.MAT }
             .forEach { it.sha256.length shouldBe 64 }
-        InpaintModel.MAT.sha256 shouldBe ""
+        InpaintModel.MAT.sha256 shouldBe "a12b068e31214459b61a0916592ac5a478742ae0154975811cdf7c4ec5104642"
         InpaintModel.MAT.url.endsWith(".onnx") shouldBe true
     }
 
