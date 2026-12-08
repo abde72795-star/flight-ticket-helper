@@ -48,6 +48,7 @@ internal object LamaEraser {
     private var session: Pair<InpaintModel, OrtSession>? = null
 
     private val downloading = Collections.synchronizedSet(mutableSetOf<InpaintModel>())
+    private val verified = Collections.synchronizedSet(mutableSetOf<InpaintModel>())
 
     private val _status = MutableStateFlow<Map<InpaintModel, String>>(emptyMap())
 
@@ -73,11 +74,15 @@ internal object LamaEraser {
         _times.update { it + (model to text) }
     }
 
-    fun isDownloaded(model: InpaintModel) =
-        model == InpaintModel.OPENCV || fileOf(model).let { file ->
-            file.isFile && file.length() > 0 &&
-                runCatching { sha256(file) == model.sha256 }.getOrDefault(false)
-        }
+    fun isDownloaded(model: InpaintModel): Boolean {
+        if (model == InpaintModel.OPENCV) return true
+        val file = fileOf(model)
+        if (!file.isFile || file.length() <= 0L) return false
+        if (model in verified) return true
+        val valid = runCatching { sha256(file) == model.sha256 }.getOrDefault(false)
+        if (valid) verified.add(model) else file.delete()
+        return valid
+    }
 
     /** Downloads the model once; [onReady] runs when it is on disk and its hash matches. */
     fun prepare(model: InpaintModel, onReady: () -> Unit) {
@@ -94,11 +99,14 @@ internal object LamaEraser {
                 report(model, "جار تنزيل النموذج...")
                 download(model, part)
                 check(part.renameTo(target)) { "تعذر حفظ النموذج" }
+                verified.add(model)
                 report(model, "")
                 onReady()
             } catch (e: Throwable) {
                 logcat(LogPriority.WARN, e) { "Inpainting model download failed" }
                 part.delete()
+                target.delete()
+                verified.remove(model)
                 report(model, "فشل التنزيل: ${e.message}")
             } finally {
                 downloading.remove(model)
@@ -106,8 +114,18 @@ internal object LamaEraser {
         }
     }
 
-    private fun sha256(file: File): String =
-        MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     private fun download(model: InpaintModel, target: File) {
         val client = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()
