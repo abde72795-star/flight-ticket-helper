@@ -148,22 +148,29 @@ def main():
     mask[:, :, 160:352, 144:368] = 1
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    # The legacy TorchScript exporter can lose the static output dimensions of
-    # reshape/view nodes even when their shape argument is a constant. MAT then
-    # fails in the next Conv because ONNX cannot infer the feature-map channels.
-    # Preserve the explicit fixed dimensions on those ONNX values.
+    # The legacy TorchScript exporter can lose dimensions after MAT's
+    # token2feature() reshape. Build a concrete TensorType from the known fixed
+    # output shape rather than inheriting an incomplete symbolic type from the
+    # transposed input (which still carries unknown dimensions).
     from torch.onnx import register_custom_op_symbolic
     from torch.onnx.symbolic_helper import parse_args
 
     @parse_args("v", "is")
     def reshape_with_static_type(g, tensor, shape):
+        shape = [int(dimension) for dimension in shape]
         shape_tensor = g.op(
             "Constant",
             value_t=torch.tensor(shape, dtype=torch.long),
         )
         result = g.op("Reshape", tensor, shape_tensor)
-        if all(int(dimension) >= 0 for dimension in shape):
-            result.setType(tensor.type().with_sizes(list(shape)))
+        if all(dimension >= 0 for dimension in shape):
+            # create_from_tensor materializes every dimension as a concrete
+            # integer; with_sizes() on the source value retained unknown sizes
+            # in the previous exporter run.
+            concrete_type = torch._C.TensorType.create_from_tensor(
+                torch.empty(tuple(shape), dtype=torch.float32, device="cpu")
+            )
+            result.setType(concrete_type)
         return result
 
     register_custom_op_symbolic("aten::reshape", reshape_with_static_type, 17)
