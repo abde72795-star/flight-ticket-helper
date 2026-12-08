@@ -19,7 +19,18 @@ def main():
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
 
-    sys.path.insert(0, str(Path(args.mat_root).resolve()))
+    mat_root = Path(args.mat_root).resolve()
+    sys.path.insert(0, str(mat_root))
+    # StyleGAN2's grouped-convolution helper asserts that groups is a Python int.
+    # During ONNX tracing PyTorch 2.2 exposes the static batch dimension as SymInt;
+    # materialize the fixed batch=1 dimensions before importing the upstream module.
+    basic_module = mat_root / "networks" / "basic_module.py"
+    source = basic_module.read_text()
+    old_shape = "        batch, in_channels, height, width = x.shape"
+    new_shape = "        batch, in_channels, height, width = (int(v) for v in x.shape)"
+    if old_shape not in source:
+        raise RuntimeError("MAT exporter compatibility patch target changed")
+    basic_module.write_text(source.replace(old_shape, new_shape, 1))
     from networks.mat import Generator
 
     torch.manual_seed(20261208)
