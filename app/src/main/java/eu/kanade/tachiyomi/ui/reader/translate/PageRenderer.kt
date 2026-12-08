@@ -53,7 +53,7 @@ data class RenderStyle(
 object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
-    const val VERSION = 24 // Stronger readable ink and heavier translated lettering; invalidate older rendered pages
+    const val VERSION = 25 // HSL ink correction preserves the source hue; invalidate older rendered pages
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
@@ -416,27 +416,63 @@ object PageRenderer {
         return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 
-    /** Preserve the ink hue while correcting washed-out colour to readable contrast. */
-    internal fun ensureReadableInk(color: Int, background: Int, minimumRatio: Double = 4.5): Int {
-        val opaque = Color.rgb(Color.red(color), Color.green(color), Color.blue(color))
-        if (contrastRatio(opaque, background) >= minimumRatio) return opaque
-        val target = if (contrastRatio(Color.BLACK, background) >= contrastRatio(Color.WHITE, background)) Color.BLACK else Color.WHITE
-        var low = 0.0
-        var high = 1.0
-        repeat(18) {
-            val amount = (low + high) / 2.0
-            val candidate = Color.rgb(
-                (Color.red(opaque) + (Color.red(target) - Color.red(opaque)) * amount).toInt().coerceIn(0, 255),
-                (Color.green(opaque) + (Color.green(target) - Color.green(opaque)) * amount).toInt().coerceIn(0, 255),
-                (Color.blue(opaque) + (Color.blue(target) - Color.blue(opaque)) * amount).toInt().coerceIn(0, 255),
-            )
-            if (contrastRatio(candidate, background) >= minimumRatio) high = amount else low = amount
+    private fun rgbToHsl(color: Int): FloatArray {
+        val red = Color.red(color) / 255f
+        val green = Color.green(color) / 255f
+        val blue = Color.blue(color) / 255f
+        val maximum = max(red, max(green, blue))
+        val minimum = min(red, min(green, blue))
+        val delta = maximum - minimum
+        val lightness = (maximum + minimum) / 2f
+        val saturation = if (delta == 0f) 0f else delta / (1f - abs(2f * lightness - 1f))
+        val hue = when {
+            delta == 0f -> 0f
+            maximum == red -> 60f * (((green - blue) / delta) % 6f)
+            maximum == green -> 60f * ((blue - red) / delta + 2f)
+            else -> 60f * ((red - green) / delta + 4f)
+        }.let { if (it < 0f) it + 360f else it }
+        return floatArrayOf(hue, saturation, lightness)
+    }
+
+    private fun hslToColor(hue: Float, saturation: Float, lightness: Float): Int {
+        val h = ((hue % 360f) + 360f) % 360f
+        val c = (1f - abs(2f * lightness - 1f)) * saturation
+        val x = c * (1f - abs((h / 60f) % 2f - 1f))
+        val m = lightness - c / 2f
+        val (red, green, blue) = when {
+            h < 60f -> Triple(c, x, 0f)
+            h < 120f -> Triple(x, c, 0f)
+            h < 180f -> Triple(0f, c, x)
+            h < 240f -> Triple(0f, x, c)
+            h < 300f -> Triple(x, 0f, c)
+            else -> Triple(c, 0f, x)
         }
         return Color.rgb(
-            (Color.red(opaque) + (Color.red(target) - Color.red(opaque)) * high).toInt().coerceIn(0, 255),
-            (Color.green(opaque) + (Color.green(target) - Color.green(opaque)) * high).toInt().coerceIn(0, 255),
-            (Color.blue(opaque) + (Color.blue(target) - Color.blue(opaque)) * high).toInt().coerceIn(0, 255),
+            ((red + m) * 255f).roundToInt().coerceIn(0, 255),
+            ((green + m) * 255f).roundToInt().coerceIn(0, 255),
+            ((blue + m) * 255f).roundToInt().coerceIn(0, 255),
         )
+    }
+
+    /** Adjust lightness in HSL so the source hue and saturation remain stable. */
+    internal fun ensureReadableInk(color: Int, background: Int, minimumRatio: Double = 4.5): Int {
+        val opaque = Color.rgb(Color.red(color), Color.green(color), Color.blue(color))
+        val requiredRatio = minimumRatio.coerceIn(1.0, 21.0)
+        if (contrastRatio(opaque, background) >= requiredRatio) return opaque
+
+        val hsl = rgbToHsl(opaque)
+        val targetLightness = if (
+            contrastRatio(Color.BLACK, background) >= contrastRatio(Color.WHITE, background)
+        ) 0f else 1f
+        var low = 0f
+        var high = 1f
+        repeat(20) {
+            val amount = (low + high) / 2f
+            val candidateLightness = hsl[2] + (targetLightness - hsl[2]) * amount
+            val candidate = hslToColor(hsl[0], hsl[1], candidateLightness)
+            if (contrastRatio(candidate, background) >= requiredRatio) high = amount else low = amount
+        }
+        return hslToColor(hsl[0], hsl[1], hsl[2] + (targetLightness - hsl[2]) * high)
     }
 
     internal fun pickTextColor(background: Int, mode: TextColorMode): Int = when (mode) {
