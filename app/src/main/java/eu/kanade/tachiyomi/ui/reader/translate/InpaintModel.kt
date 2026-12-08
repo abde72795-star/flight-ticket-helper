@@ -13,7 +13,6 @@ enum class InpaintModel(
     val sha256: String,
     val megabytes: Int,
 ) {
-    OPENCV("opencv", "OpenCV", "", "", "", 0),
     LAMA(
         "lama",
         "LaMa الكامل",
@@ -22,6 +21,7 @@ enum class InpaintModel(
         "4512adab295ee5a5e02ccd1bdf8d45dccbac88309d9cff1532ffd5de876f02a4",
         198,
     ),
+    OPENCV("opencv", "OpenCV", "", "", "", 0),
     MAT(
         "mat",
         "MAT Places512 · تجريبي شخصي",

@@ -7,12 +7,12 @@ class InpaintModelTest {
 
     @Test
     fun `all restoration engines are available in the chooser cycle`() {
-        InpaintModel.OPENCV.next(1) shouldBe InpaintModel.LAMA
-        InpaintModel.LAMA.next(1) shouldBe InpaintModel.MAT
+        InpaintModel.LAMA.next(1) shouldBe InpaintModel.OPENCV
+        InpaintModel.OPENCV.next(1) shouldBe InpaintModel.MAT
         InpaintModel.MAT.next(1) shouldBe InpaintModel.AOT_GAN
         InpaintModel.AOT_GAN.next(1) shouldBe InpaintModel.MANGA_LAMA
-        InpaintModel.MANGA_LAMA.next(1) shouldBe InpaintModel.OPENCV
-        InpaintModel.OPENCV.next(-1) shouldBe InpaintModel.MANGA_LAMA
+        InpaintModel.MANGA_LAMA.next(1) shouldBe InpaintModel.LAMA
+        InpaintModel.OPENCV.next(-1) shouldBe InpaintModel.LAMA
     }
 
     @Test
