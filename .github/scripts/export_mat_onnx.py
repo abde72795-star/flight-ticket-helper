@@ -30,7 +30,7 @@ def main():
     new_shape = "        batch, in_channels, height, width = (int(v) for v in x.shape)"
     if old_shape not in source:
         raise RuntimeError("MAT exporter compatibility patch target changed")
-    basic_module.write_text(source.replace(old_shape, new_shape, 1))
+    basic_module.write_text(source.replace(old_shape, new_shape))
     # Materialize the padded feature-map dimensions in the reference upfirdn2d path.
     # Otherwise the legacy exporter leaves a dynamic Slice before grouped convolution,
     # and ONNX cannot infer the convolution kernel shape for this fixed 512px graph.
