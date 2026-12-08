@@ -36,6 +36,11 @@ def main():
     # and ONNX cannot infer the convolution kernel shape for this fixed 512px graph.
     upfirdn = mat_root / "torch_utils" / "ops" / "upfirdn2d.py"
     upfirdn_source = upfirdn.read_text()
+    old_dims = "    batch_size, num_channels, in_height, in_width = x.shape"
+    new_dims = "    batch_size, num_channels, in_height, in_width = (int(v) for v in x.shape)"
+    if old_dims not in upfirdn_source:
+        raise RuntimeError("MAT upfirdn2d shape patch target changed")
+    upfirdn_source = upfirdn_source.replace(old_dims, new_dims, 1)
     old_slice = "x = x[:, :, max(-pady0, 0) : x.shape[2] - max(-pady1, 0), max(-padx0, 0) : x.shape[3] - max(-padx1, 0)]"
     new_slice = """crop_top = max(-pady0, 0)
     crop_left = max(-padx0, 0)
