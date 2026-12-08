@@ -114,7 +114,7 @@ internal object TextEraser {
                         yy += dy * dy
                         xy += dx * dy
                     }
-                    if (xx <= yy || xx <= 1.0) continue
+                    if (xx <= 1.0) continue
                     val discriminant = kotlin.math.sqrt((xx - yy) * (xx - yy) + 4.0 * xy * xy)
                     val major = (xx + yy + discriminant) / 2.0
                     val minor = (xx + yy - discriminant) / 2.0
@@ -137,7 +137,7 @@ internal object TextEraser {
 
     private fun matFor(mats: MutableList<Mat>) = Mat().also(mats::add)
 
-    /** Accept only small, credible text-line slopes; never rotate vertical or ambiguous blocks. */
+    /** Accept credible text-line slopes through 60 degrees; reject near-vertical or ambiguous blocks. */
     internal fun normaliseTextRotation(degrees: Double): Float {
         if (!degrees.isFinite()) return 0f
         var angle = degrees
