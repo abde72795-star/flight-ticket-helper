@@ -183,70 +183,35 @@ def main():
     @parse_args("v", "is")
     def reshape_with_static_type(g, tensor, shape):
         shape = [int(dimension) for dimension in shape]
-        # PyTorch legitimately represents reshape(..., -1) when one dimension
-        # is inferred from the input element count. Resolve that dimension here
-        # from the traced input TensorType rather than rejecting valid MAT ops.
-        if shape.count(-1) > 1 or any(dimension == 0 or dimension < -1 for dimension in shape):
+        # ONNX Reshape supports one -1 natively, so an unresolved dimension never
+        # has to be guessed: resolve it only when the input is fully static,
+        # otherwise keep -1 in the graph and mark that dimension unknown.
+        if shape.count(-1) > 1 or any(dimension < -1 for dimension in shape):
             raise RuntimeError(f"MAT ONNX reshape has an invalid target shape: {shape}")
-        if -1 in shape:
-            input_sizes = tensor.type().sizes()
-            # This Android wrapper exports a strictly fixed batch of one. A few
-            # MAT permute/contiguous paths lose all TensorType dimensions in the
-            # legacy exporter even though the reshape target retains every
-            # spatial/channel dimension. In that specific case, resolve only a
-            # leading inferred dimension as the fixed batch; ONNX Runtime session
-            # validation below still checks that the resulting graph is valid.
-            if shape == [4, -1, 6, 30] and (
-                input_sizes is None
-                or any(dimension is None or dimension <= 0 for dimension in input_sizes)
-            ):
-                # MAT Places512 attention: 512px input -> 16x16 tokens.
-                # The traced attention tensor has 4 heads and 180 channels
-                # (6 * 30); this exact reshape therefore has 256 tokens.
-                # Keep this exception deliberately narrow: never guess an
-                # arbitrary unknown dimension from a partially known graph.
-                shape[1] = 16 * 16
-            elif shape[0] == -1 and (
-                input_sizes is None
-                or any(dimension is None or dimension <= 0 for dimension in input_sizes)
-            ):
-                shape[0] = 1
-            else:
-                if input_sizes is None or any(dimension is None or dimension <= 0 for dimension in input_sizes):
-                    raise RuntimeError(
-                        f"Cannot infer MAT ONNX reshape {shape}: input dimensions are not static "
-                        f"(input={input_sizes})"
-                    )
-                input_elements = 1
-                for dimension in input_sizes:
-                    input_elements *= int(dimension)
-                known_elements = 1
-                for dimension in shape:
-                    if dimension != -1:
-                        known_elements *= dimension
-                if known_elements == 0 or input_elements % known_elements:
-                    raise RuntimeError(
-                        f"Cannot infer MAT ONNX reshape {shape}: input elements={input_elements}"
-                    )
-                shape[shape.index(-1)] = input_elements // known_elements
-        if any(dimension <= 0 for dimension in shape):
-            raise RuntimeError(f"MAT ONNX reshape is not fully static after inference: {shape}")
+        input_sizes = tensor.type().sizes()
+        if -1 in shape and input_sizes is not None and all(d is not None and d > 0 for d in input_sizes):
+            input_elements = 1
+            for dimension in input_sizes:
+                input_elements *= int(dimension)
+            known_elements = 1
+            for dimension in shape:
+                if dimension != -1:
+                    known_elements *= dimension
+            if known_elements <= 0 or input_elements % known_elements:
+                raise RuntimeError(
+                    f"Cannot infer MAT ONNX reshape {shape}: input elements={input_elements}"
+                )
+            shape[shape.index(-1)] = input_elements // known_elements
         shape_tensor = g.op(
             "Constant",
             value_t=torch.tensor(shape, dtype=torch.long),
         )
         result = g.op("Reshape", tensor, shape_tensor)
-        # Start from an unshaped TensorType. Inheriting tensor.type() or relying
-        # on create_from_tensor() did not survive the legacy exporter shape pass
-        # in the previous runs; explicitly attach the concrete output dimensions.
-        concrete_type = torch._C.TensorType.get().with_sizes(shape)
-        result.setType(concrete_type)
-        actual_sizes = result.type().sizes()
-        if actual_sizes is None or tuple(actual_sizes) != tuple(shape):
-            raise RuntimeError(
-                f"MAT ONNX reshape type assignment failed: expected={shape}, actual={actual_sizes}"
-            )
-        print(f"MAT_STATIC_RESHAPE shape={shape} input={tensor.type().sizes()} output={actual_sizes}")
+        # Attach every known dimension to the output type; an unresolved -1 is None
+        # so later convolutions still see the rank and the static channel sizes.
+        output_sizes = [None if d == -1 else d for d in shape]
+        result.setType(torch._C.TensorType.get().with_sizes(output_sizes))
+        print(f"MAT_STATIC_RESHAPE shape={shape} input={input_sizes} output={output_sizes}")
         return result
 
     register_custom_op_symbolic("aten::reshape", reshape_with_static_type, 17)

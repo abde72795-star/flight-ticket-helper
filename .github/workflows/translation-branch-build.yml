@@ -66,8 +66,6 @@ jobs:
       - verify-lama-model
       - fetch-manga-text-detector
       - verify-extra-inpaint-models
-      - export-mat-onnx
-      - publish-mat-onnx
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
