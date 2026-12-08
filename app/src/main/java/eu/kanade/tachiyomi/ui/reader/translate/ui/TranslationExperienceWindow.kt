@@ -416,6 +416,13 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
             fontSize = 10.sp,
         )
     }
+    if (shown == InpaintModel.AOT_GAN || shown == InpaintModel.MANGA_LAMA) {
+        Text(
+            "محرك تجريبي كثيف الذاكرة؛ إذا تعذر تشغيله على الجهاز يعود التطبيق إلى OpenCV تلقائياً",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 10.sp,
+        )
+    }
     if (!LamaEraser.isDownloaded(shown)) {
         PopupButton("تنزيل ${shown.label} (نحو ${shown.megabytes}MB)") { LamaEraser.prepare(shown) { redraw() } }
         Text("حتى ينزل يستعمل OpenCV", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
