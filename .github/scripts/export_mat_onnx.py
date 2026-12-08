@@ -190,23 +190,35 @@ def main():
             raise RuntimeError(f"MAT ONNX reshape has an invalid target shape: {shape}")
         if -1 in shape:
             input_sizes = tensor.type().sizes()
-            if input_sizes is None or any(dimension is None or dimension <= 0 for dimension in input_sizes):
-                raise RuntimeError(
-                    f"Cannot infer MAT ONNX reshape {shape}: input dimensions are not static "
-                    f"(input={input_sizes})"
-                )
-            input_elements = 1
-            for dimension in input_sizes:
-                input_elements *= int(dimension)
-            known_elements = 1
-            for dimension in shape:
-                if dimension != -1:
-                    known_elements *= dimension
-            if known_elements == 0 or input_elements % known_elements:
-                raise RuntimeError(
-                    f"Cannot infer MAT ONNX reshape {shape}: input elements={input_elements}"
-                )
-            shape[shape.index(-1)] = input_elements // known_elements
+            # This Android wrapper exports a strictly fixed batch of one. A few
+            # MAT permute/contiguous paths lose all TensorType dimensions in the
+            # legacy exporter even though the reshape target retains every
+            # spatial/channel dimension. In that specific case, resolve only a
+            # leading inferred dimension as the fixed batch; ONNX Runtime session
+            # validation below still checks that the resulting graph is valid.
+            if shape[0] == -1 and (
+                input_sizes is None
+                or any(dimension is None or dimension <= 0 for dimension in input_sizes)
+            ):
+                shape[0] = 1
+            else:
+                if input_sizes is None or any(dimension is None or dimension <= 0 for dimension in input_sizes):
+                    raise RuntimeError(
+                        f"Cannot infer MAT ONNX reshape {shape}: input dimensions are not static "
+                        f"(input={input_sizes})"
+                    )
+                input_elements = 1
+                for dimension in input_sizes:
+                    input_elements *= int(dimension)
+                known_elements = 1
+                for dimension in shape:
+                    if dimension != -1:
+                        known_elements *= dimension
+                if known_elements == 0 or input_elements % known_elements:
+                    raise RuntimeError(
+                        f"Cannot infer MAT ONNX reshape {shape}: input elements={input_elements}"
+                    )
+                shape[shape.index(-1)] = input_elements // known_elements
         if any(dimension <= 0 for dimension in shape):
             raise RuntimeError(f"MAT ONNX reshape is not fully static after inference: {shape}")
         shape_tensor = g.op(
