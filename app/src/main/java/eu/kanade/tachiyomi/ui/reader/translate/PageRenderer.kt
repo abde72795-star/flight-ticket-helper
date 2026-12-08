@@ -42,8 +42,6 @@ data class RenderStyle(
     val restoreBackground: Boolean = true,
     /** KMK: experimental, id of the [InpaintModel] that rebuilds that artwork. */
     val inpaint: String = InpaintModel.OPENCV.id,
-    /** KMK: the text copies the original lettering (colour, weight, outline), so heavier Arabic is allowed. */
-    val matchOriginal: Boolean = false,
 )
 
 /**
@@ -53,23 +51,17 @@ data class RenderStyle(
 object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
-    const val VERSION = 25 // HSL ink correction preserves the source hue; invalidate older rendered pages
+    const val VERSION = 26 // Re-render pages after switching to ink-core colour only
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
-    private const val MIN_MATCHED_WEIGHT = 700 // Never reproduce faint source lettering at a thin weight
     private const val MIN_READABLE_SHARE = 0.024f // KMK
     private const val TITLE_RATIO = 2.2f // KMK
     private const val BUBBLE_MARGIN = 0.08f // KMK
     private const val ARABIC_TALLEST = "أإلكىيجحعغ" // KMK
-    private const val INK_DISTANCE = 120 // KMK
-    private const val MIN_INK_SAMPLES = 8 // KMK
-    private const val MIN_INK_CONTRAST = 90.0 // KMK
-    private const val INK_GRID = 200 // KMK
-    private const val SPLIT_DISTANCE = 110 // KMK
-    private const val MIN_SPLIT_SHARE = 0.15f // KMK
-    private const val SHADOW_OFFSET = 0.012f // KMK
-    private const val OUTLINE_BASE = 0.06f // KMK
+    private const val INK_DISTANCE = 120
+    private const val MIN_INK_SAMPLES = 8
+    private const val INK_GRID = 200
 
     fun render(source: Bitmap, blocks: List<TranslatedBlock>, style: RenderStyle, targetLanguage: String = "",
         modelErase: (Bitmap, Rect, List<Rect>) -> Boolean = { _, _, _ -> false },
@@ -146,19 +138,9 @@ object PageRenderer {
             val ink = p.ink
             if (ink != null && style.textColor == TextColorMode.AUTO) {
                 textStyle = textStyle.copy(
-                    matchOriginal = true,
+                    // Reuse only the inner ink colour; font weight, outline and shadow stay independent.
                     textColor = TextColorMode.CUSTOM,
-                    customColor = ensureReadableInk(ink.color, p.background), // Preserve hue, but raise contrast when source ink is washed out
-                    weight = max(style.weight.coerceIn(700, 800), MIN_MATCHED_WEIGHT), // Keep translated lettering bold even when the source scan is faint
-                    strokeEnabled = textStyle.strokeEnabled || ink.outline != null,
-                    strokeColor = ink.outline ?: textStyle.strokeColor,
-                    strokeWidth = if (ink.outline != null) ink.outlineWidth else textStyle.strokeWidth,
-                    shadowEnabled = textStyle.shadowEnabled || ink.shadow,
-                    shadowColor = if (ink.shadow) {
-                        ((ink.outline ?: Color.BLACK) and 0xFFFFFF) or 0xA0000000.toInt()
-                    } else {
-                        textStyle.shadowColor
-                    },
+                    customColor = ensureReadableInk(ink.color, p.background),
                 )
             }
             // KMK <--
@@ -181,27 +163,13 @@ object PageRenderer {
     )
 
     // KMK -->
-    /**
-     * Look of the lettering that was on the page before it was replaced: fill colour, rough weight,
-     * outline colour and width when the letters have one, and whether they cast a shadow (3D or offset look).
-     */
-    internal class Ink(
-        val color: Int,
-        val weight: Int,
-        val outline: Int? = null,
-        val outlineWidth: Float = 0.11f,
-        val shadow: Boolean = false,
-    )
+    /** The only source property retained: a representative colour from solid glyph pixels. */
+    internal class Ink(val color: Int)
 
     private fun colourGap(a: Int, b: Int) =
         abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))
 
-    /**
-     * Reads the lettering inside [area]: the pixels that differ most from [background] are ink. When they fall
-     * into two distinct colours the one along the outer edge is the outline and the other the fill; an offset
-     * between the two means a shadow. The weight follows how much of the block the strokes cover. Null when
-     * there is too little text or it barely differs from the background, so the usual black/white choice applies.
-     */
+    /** Excludes low-contrast antialiased pixels and favours pixels deep inside glyph masks. */
     internal fun sampleInk(bitmap: Bitmap, area: Rect, background: Int): Ink? {
         val box = Rect(area)
         if (!box.intersect(0, 0, bitmap.width, bitmap.height)) return null
@@ -213,85 +181,41 @@ object PageRenderer {
         bitmap.getPixels(pixels, 0, box.width(), box.left, box.top, box.width(), box.height())
         val colors = IntArray(gw * gh)
         val gaps = IntArray(gw * gh)
-        val ink = BooleanArray(gw * gh)
-        var inkCount = 0
-        for (gy in 0 until gh) {
-            for (gx in 0 until gw) {
-                val c = pixels[gy * step * box.width() + gx * step]
-                val i = gy * gw + gx
-                colors[i] = c
-                gaps[i] = colourGap(c, background)
-                if (gaps[i] >= INK_DISTANCE) {
-                    ink[i] = true
-                    inkCount++
-                }
+        val mask = BooleanArray(gw * gh)
+        val candidates = ArrayList<Int>()
+        for (y in 0 until gh) for (x in 0 until gw) {
+            val i = y * gw + x
+            val c = pixels[y * step * box.width() + x * step]
+            colors[i] = c
+            gaps[i] = colourGap(c, background)
+            if (gaps[i] >= INK_DISTANCE) {
+                mask[i] = true
+                candidates += i
             }
         }
-        if (inkCount < MIN_INK_SAMPLES) return null
-        val weight = when {
-            inkCount.toFloat() / (gw * gh) < 0.10f -> 500
-            inkCount.toFloat() / (gw * gh) < 0.18f -> 600
-            else -> 700
-        }
-
-        // Two colours: seed with the strongest ink pixel and the ink pixel farthest from it, then refine.
-        val inkIndexes = ink.indices.filter { ink[it] }
-        var c1 = colors[inkIndexes.maxByOrNull { gaps[it] }!!]
-        var c2 = colors[inkIndexes.maxByOrNull { colourGap(colors[it], c1) }!!]
-        val group = IntArray(gw * gh)
-        repeat(4) {
-            val sums = Array(2) { LongArray(4) }
-            for (i in inkIndexes) {
-                val g = if (colourGap(colors[i], c1) <= colourGap(colors[i], c2)) 0 else 1
-                group[i] = g
-                sums[g][0] += Color.red(colors[i]).toLong()
-                sums[g][1] += Color.green(colors[i]).toLong()
-                sums[g][2] += Color.blue(colors[i]).toLong()
-                sums[g][3]++
-            }
-            fun mean(g: Int, fallback: Int) = if (sums[g][3] == 0L) fallback else Color.rgb(
-                (sums[g][0] / sums[g][3]).toInt(), (sums[g][1] / sums[g][3]).toInt(), (sums[g][2] / sums[g][3]).toInt(),
-            )
-            c1 = mean(0, c1)
-            c2 = mean(1, c2)
-        }
-        val count = IntArray(2)
-        val edges = IntArray(2)
-        val sumX = DoubleArray(2)
-        val sumY = DoubleArray(2)
-        fun isInk(x: Int, y: Int) = x in 0 until gw && y in 0 until gh && ink[y * gw + x]
-        for (i in inkIndexes) {
-            val g = group[i]
+        if (candidates.size < MIN_INK_SAMPLES) return null
+        val neighbours = IntArray(gw * gh)
+        for (i in candidates) {
             val x = i % gw
             val y = i / gw
-            count[g]++
-            sumX[g] += x
-            sumY[g] += y
-            if (!isInk(x - 1, y) || !isInk(x + 1, y) || !isInk(x, y - 1) || !isInk(x, y + 1)) edges[g]++
+            for (dy in -1..1) for (dx in -1..1) {
+                if (dx == 0 && dy == 0) continue
+                val nx = x + dx
+                val ny = y + dy
+                if (nx in 0 until gw && ny in 0 until gh && mask[ny * gw + nx]) neighbours[i]++
+            }
         }
-        val separate = colourGap(c1, c2) >= SPLIT_DISTANCE && min(count[0], count[1]) >= inkCount * MIN_SPLIT_SHARE
-        if (!separate) {
-            val core = inkIndexes.sortedByDescending { gaps[it] }.take(max(MIN_INK_SAMPLES, inkCount / 4)) // KMK: the strongest quarter, so edge blending does not wash the colour out
-            val reds = core.map { Color.red(colors[it]) }.sorted()
-            val greens = core.map { Color.green(colors[it]) }.sorted()
-            val blues = core.map { Color.blue(colors[it]) }.sorted()
-            val color = Color.rgb(reds[reds.size / 2], greens[greens.size / 2], blues[blues.size / 2])
-            // The colour must stand out from the bubble or the text would vanish.
-            if (abs(luminance(color) - luminance(background)) < MIN_INK_CONTRAST) return null
-            return Ink(color, weight)
+        val core = candidates.filter { neighbours[it] >= 6 }
+        val selected = when {
+            core.size >= MIN_INK_SAMPLES -> core
+            candidates.count { neighbours[it] >= 4 } >= MIN_INK_SAMPLES -> candidates.filter { neighbours[it] >= 4 }
+            else -> candidates.sortedByDescending { gaps[it] }.take(max(MIN_INK_SAMPLES, candidates.size / 5))
         }
-        val outlineGroup = if (edges[0].toFloat() / count[0] >= edges[1].toFloat() / count[1]) 0 else 1
-        val fillGroup = 1 - outlineGroup
-        val fill = if (fillGroup == 0) c1 else c2
-        val outline = if (outlineGroup == 0) c1 else c2
-        val outlineShare = count[outlineGroup].toFloat() / inkCount
-        // Centres of the two colours apart from each other: the second colour is a shadow, not a ring.
-        val offset = kotlin.math.hypot(
-            sumX[0] / count[0] - sumX[1] / count[1],
-            sumY[0] / count[0] - sumY[1] / count[1],
-        ) * step
-        val shadow = offset > max(box.width(), box.height()) * SHADOW_OFFSET
-        return Ink(fill, weight, outline, (OUTLINE_BASE + outlineShare * 0.2f).coerceIn(0.07f, 0.16f), shadow)
+        fun median(channel: (Int) -> Int): Int {
+            val values = selected.map { channel(colors[it]) }.sorted()
+            return values[values.size / 2]
+        }
+        return Ink(Color.rgb(median { Color.red(it) }, median { Color.green(it) }, median { Color.blue(it) }))
     }
     // KMK <--
 
@@ -484,7 +408,7 @@ object PageRenderer {
     private val typefaces = java.util.concurrent.ConcurrentHashMap<String, Typeface>()
 
     private fun baseTypeface(style: RenderStyle, text: String): Typeface {
-        val weight = effectiveFontWeight(text, style.weight, style.matchOriginal) // KMK
+        val weight = effectiveFontWeight(text, style.weight)
         val custom = style.fontPath?.let { path ->
             val cacheKey = "$path|${style.fontKey}|$weight"
             typefaces[cacheKey] ?: runCatching {
@@ -507,16 +431,15 @@ object PageRenderer {
     }
 
     /** Cap synthetic bolding for Arabic so joins and counters remain legible. */
-    internal fun effectiveFontWeight(text: String, requestedWeight: Int, heavy: Boolean = false): Int =
-        // KMK: when copying heavy lettering from the page, Arabic may go up to bold
-        if (text.any { isArabicChar(it.code) }) requestedWeight.coerceIn(400, if (heavy) 700 else 600)
+    internal fun effectiveFontWeight(text: String, requestedWeight: Int): Int =
+        if (text.any { isArabicChar(it.code) }) requestedWeight.coerceIn(400, 600)
         else requestedWeight.coerceIn(100, 900)
 
     /** Keep Arabic outlines proportional and prevent heavy joins at small sizes. */
-    internal fun effectiveStrokeWidth(text: String, textSize: Float, configuredWidth: Float, wide: Boolean = false): Float {
+    internal fun effectiveStrokeWidth(text: String, textSize: Float, configuredWidth: Float): Float {
         return if (text.any { isArabicChar(it.code) }) {
             // Keep Arabic joins and counters open: use a narrow outline, never a heavy halo.
-            max(0.55f, textSize * configuredWidth.coerceIn(0.025f, if (wide) 0.065f else 0.05f))
+            max(0.55f, textSize * configuredWidth.coerceIn(0.025f, 0.05f))
         } else {
             max(0.8f, textSize * configuredWidth.coerceIn(0.035f, 0.055f))
         }
@@ -658,7 +581,7 @@ object PageRenderer {
                 clearShadowLayer()
                 this.style = Paint.Style.STROKE
                 strokeJoin = Paint.Join.ROUND
-                strokeWidth = effectiveStrokeWidth(text, paint.textSize, style.strokeWidth, style.matchOriginal) // KMK
+                strokeWidth = effectiveStrokeWidth(text, paint.textSize, style.strokeWidth)
                 this.color = withOpacity(strokeColor, style.opacity)
             }
             buildLayout(text, stroke, layoutWidth, style, targetLanguage).draw(canvas)

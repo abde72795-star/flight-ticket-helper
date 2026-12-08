@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 import kotlin.math.abs
@@ -20,6 +23,23 @@ class PageRendererStyleTest {
         PageRenderer.effectiveStrokeWidth("مرحبا", 20f, 0.01f) shouldBe 0.55f
         // Latin caps the ratio at 0.055; the renderer's default is 0.055f.
         (abs(PageRenderer.effectiveStrokeWidth("Hello", 20f, 0.11f) - 1.1f) < 0.001f) shouldBe true
+    }
+
+    @Test
+    fun `ink sampling uses solid glyph interior and ignores contrasting outline`() {
+        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        try {
+            bitmap.eraseColor(Color.WHITE)
+            // A dark outline surrounds a blue fill. The extracted colour must come from the fill.
+            for (y in 8 until 24) for (x in 8 until 24) {
+                val border = x < 10 || x >= 22 || y < 10 || y >= 22
+                bitmap.setPixel(x, y, if (border) Color.BLACK else Color.rgb(30, 90, 210))
+            }
+
+            PageRenderer.sampleInk(bitmap, Rect(4, 4, 28, 28), Color.WHITE)?.color shouldBe Color.rgb(30, 90, 210)
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     @Test
