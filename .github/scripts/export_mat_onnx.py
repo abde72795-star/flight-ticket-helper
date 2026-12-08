@@ -37,7 +37,11 @@ def main():
     upfirdn = mat_root / "torch_utils" / "ops" / "upfirdn2d.py"
     upfirdn_source = upfirdn.read_text()
     old_slice = "x = x[:, :, max(-pady0, 0) : x.shape[2] - max(-pady1, 0), max(-padx0, 0) : x.shape[3] - max(-padx1, 0)]"
-    new_slice = "x = x[:, :, max(-pady0, 0) : int(x.shape[2]) - max(-pady1, 0), max(-padx0, 0) : int(x.shape[3]) - max(-padx1, 0)]"
+    new_slice = """crop_top = max(-pady0, 0)
+    crop_left = max(-padx0, 0)
+    crop_height = int(in_height) * upy + max(pady0, 0) + max(pady1, 0) - crop_top - max(-pady1, 0)
+    crop_width = int(in_width) * upx + max(padx0, 0) + max(padx1, 0) - crop_left - max(-padx1, 0)
+    x = torch.narrow(torch.narrow(x, 2, crop_top, crop_height), 3, crop_left, crop_width)"""
     if old_slice not in upfirdn_source:
         raise RuntimeError("MAT upfirdn2d export patch target changed")
     upfirdn.write_text(upfirdn_source.replace(old_slice, new_slice, 1))
