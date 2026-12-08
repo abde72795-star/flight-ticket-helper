@@ -26,9 +26,12 @@ class TextEraserRotationTest {
     }
 
     @Test
-    fun `angles beyond the supported baseline range are rejected`() {
-        TextEraser.normaliseTextRotation(46.0) shouldBe 0f
-        TextEraser.normaliseTextRotation(-46.0) shouldBe 0f
+    fun `steep captions remain supported while near vertical directions are rejected`() {
+        TextEraser.normaliseTextRotation(46.0) shouldBe 46f
+        TextEraser.normaliseTextRotation(-55.0) shouldBe -55f
+        TextEraser.normaliseTextRotation(60.0) shouldBe 60f
+        TextEraser.normaliseTextRotation(61.0) shouldBe 0f
+        TextEraser.normaliseTextRotation(-67.0) shouldBe 0f
         TextEraser.normaliseTextRotation(-32.0) shouldBe -32f
     }
 

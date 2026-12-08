@@ -142,11 +142,11 @@ internal object TextEraser {
         if (!degrees.isFinite()) return 0f
         var angle = degrees
         // Reduce equivalent baseline directions modulo 180 degrees only.
-        // Do not fold steep angles (e.g. 67°) into shallow ones (-23°): that would
-        // rotate vertical/diagonal artwork as if it were a slightly tilted text line.
+        // Preserve steep but readable captions through 60 degrees; reject near-vertical
+        // directions rather than folding them into shallow angles and rotating artwork.
         while (angle > 90.0) angle -= 180.0
         while (angle < -90.0) angle += 180.0
-        return angle.takeIf { kotlin.math.abs(it) in 1.2..45.0 }?.toFloat() ?: 0f
+        return angle.takeIf { kotlin.math.abs(it) in 1.2..60.0 }?.toFloat() ?: 0f
     }
 
     /** Rebuilds the art under the text in [area]. False when it could not, so the caller fills instead. */
