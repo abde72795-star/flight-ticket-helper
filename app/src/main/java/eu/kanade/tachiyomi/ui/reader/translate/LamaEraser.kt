@@ -358,9 +358,19 @@ internal object LamaEraser {
                 val out = FloatArray(plane * 3)
                 buffer.get(out)
                 // Exports differ: some answer in 0..1, others in 0..255.
-                val matOutput = model == InpaintModel.MAT || model == InpaintModel.AOT_GAN
-                val scale = if (matOutput) 127.5f else if (out.max() <= 1.5f) 255f else 1f
-                fun channel(i: Int) = ((if (matOutput) out[i] + 1f else out[i]) * scale).toInt().coerceIn(0, 255)
+                val outputMin = out.minOrNull() ?: 0f
+                val outputMax = out.maxOrNull() ?: 0f
+                val tanhOutput = model == InpaintModel.MAT || model == InpaintModel.AOT_GAN ||
+                    (outputMin >= -1.05f && outputMax <= 1.05f && outputMin < -0.02f)
+                val normalizedOutput = !tanhOutput && outputMin >= -1e-3f && outputMax <= 1.01f
+                fun channel(i: Int): Int {
+                    val value = when {
+                        tanhOutput -> (out[i] + 1f) * 127.5f
+                        normalizedOutput -> out[i] * 255f
+                        else -> out[i]
+                    }
+                    return value.toInt().coerceIn(0, 255)
+                }
                 for (i in 0 until plane) {
                     pixels[i] = -0x1000000 or (channel(i) shl 16) or (channel(plane + i) shl 8) or channel(plane * 2 + i)
                 }
