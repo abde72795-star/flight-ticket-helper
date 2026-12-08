@@ -13,10 +13,13 @@ class PageRendererStyleTest {
     }
 
     @Test
-    fun `Arabic outline is bounded while Latin keeps the configured width`() {
-        (abs(PageRenderer.effectiveStrokeWidth("مرحبا", 20f, 0.11f) - 1.4f) < 0.001f) shouldBe true
-        PageRenderer.effectiveStrokeWidth("مرحبا", 20f, 0.01f) shouldBe 0.65f
-        (abs(PageRenderer.effectiveStrokeWidth("Hello", 20f, 0.11f) - 2.2f) < 0.001f) shouldBe true
+    fun `Arabic and Latin outlines respect their per-script width limits`() {
+        // Arabic caps the configured ratio at 0.05 to keep joins and counters open.
+        (abs(PageRenderer.effectiveStrokeWidth("مرحبا", 20f, 0.11f) - 1.0f) < 0.001f) shouldBe true
+        // Very small configured widths still retain the 0.55 px minimum for legibility.
+        PageRenderer.effectiveStrokeWidth("مرحبا", 20f, 0.01f) shouldBe 0.55f
+        // Latin caps the ratio at 0.055; the renderer's default is 0.055f.
+        (abs(PageRenderer.effectiveStrokeWidth("Hello", 20f, 0.11f) - 1.1f) < 0.001f) shouldBe true
     }
 
     @Test
