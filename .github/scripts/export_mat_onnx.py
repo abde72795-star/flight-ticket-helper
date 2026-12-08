@@ -208,7 +208,11 @@ def main():
     torch.onnx.export(
         wrapper, (image, mask), str(output),
         input_names=["image", "hole_mask"], output_names=["inpainted"],
-        opset_version=18,
+        # PyTorch 2.7's Dynamo exporter emits opset 20 natively. Requesting
+        # opset 18 triggers ONNXScript's version-conversion pass, which currently
+        # cannot convert MAT's local ONNX functions. Keep the native opset and
+        # avoid that unnecessary conversion step.
+        opset_version=20,
         dynamo=True,
         fallback=False,
         optimize=False,
