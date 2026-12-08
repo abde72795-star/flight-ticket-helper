@@ -272,6 +272,10 @@ object PageTranslationService {
         noTextPages.clear()
     }
 
+    private val mangaTextDetector by lazy {
+        MangaTextDetector(application, Injekt.get<NetworkHelper>().client)
+    }
+
     private val mlKitOcr by lazy { MlKitOcrEngine() }
     private val paddleOcr by lazy {
         // Keep user confidence filtering after recognition/classification, not inside box detection.
@@ -956,6 +960,63 @@ object PageTranslationService {
         )
 
     /**
+     * The detector is a shared region finder, not an OCR replacement. Every returned crop is
+     * sent to the currently selected OCR engine, then its coordinates are mapped back to page
+     * pixels. If the model is unavailable, returns no useful regions, or any crop fails, preserve
+     * the existing full-page/strip OCR path so the detector can never hide text from OCR.
+     */
+    private suspend fun recogniseDetectedOrFull(
+        bitmap: Bitmap,
+        source: String,
+        betweenStrips: suspend () -> Unit = {},
+    ): List<TextBlock> {
+        val regions = mangaTextDetector.detect(bitmap)
+            ?: return recogniseTall(bitmap, source, betweenStrips)
+        if (regions.isEmpty()) return recogniseTall(bitmap, source, betweenStrips)
+
+        val collected = ArrayList<TextBlock>()
+        return try {
+            for (region in regions) {
+                val padX = max(10, (region.width() * DETECTOR_CROP_MARGIN).toInt())
+                val padY = max(10, (region.height() * DETECTOR_CROP_MARGIN).toInt())
+                val cropRect = Rect(
+                    (region.left - padX).coerceAtLeast(0),
+                    (region.top - padY).coerceAtLeast(0),
+                    (region.right + padX).coerceAtMost(bitmap.width),
+                    (region.bottom + padY).coerceAtMost(bitmap.height),
+                )
+                if (cropRect.width() < 12 || cropRect.height() < 12) continue
+                val crop = Bitmap.createBitmap(bitmap, cropRect.left, cropRect.top, cropRect.width(), cropRect.height())
+                try {
+                    val local = recogniseTall(crop, source)
+                    local.forEach { block ->
+                        val mapped = Rect(block.box)
+                        mapped.offset(cropRect.left, cropRect.top)
+                        collected.add(
+                            TextBlock(
+                                mapped,
+                                block.text,
+                                block.id,
+                                block.readingOrder,
+                                block.verticalSource,
+                                block.confidence,
+                            ),
+                        )
+                    }
+                } finally {
+                    crop.recycle()
+                }
+            }
+            if (collected.isEmpty()) recogniseTall(bitmap, source, betweenStrips) else collected
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logcat(LogPriority.WARN, e) { "OCR on detected manga regions failed; retrying full page" }
+            recogniseTall(bitmap, source, betweenStrips)
+        }
+    }
+
+    /**
      * Bounded OCR recovery: original image, contrast-enhanced image, then one scale-adjusted retry.
      * Confidence-guided alternate passes recover uncertain lettering without slowing normal pages.
      */
@@ -965,7 +1026,7 @@ object PageTranslationService {
         level: Int,
         betweenStrips: suspend () -> Unit,
     ): List<TextBlock> {
-        val firstRaw = recogniseTall(bitmap, source, betweenStrips)
+        val firstRaw = recogniseDetectedOrFull(bitmap, source, betweenStrips)
         val first = filterOcr(bitmap, firstRaw)
         // KMK -->
         // Fast: one pass. Medium: retry only an empty result. Accurate: also retry uncertain text,
@@ -995,7 +1056,7 @@ object PageTranslationService {
                 )
                 val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(contrast) }
                 Canvas(enhanced).drawBitmap(bitmap, 0f, 0f, paint)
-                val raw = recogniseTall(enhanced, source)
+                val raw = recogniseDetectedOrFull(enhanced, source)
                 val filtered = filterOcr(bitmap, raw)
                 val score = ocrQualityScore(filtered)
                 if (score > bestScore + 0.015f) {
@@ -1022,7 +1083,7 @@ object PageTranslationService {
                     true,
                 )
                 try {
-                    val raw = recogniseTall(scaled, source).map { block ->
+                    val raw = recogniseDetectedOrFull(scaled, source).map { block ->
                         val b = block.box
                         TextBlock(
                             Rect((b.left / factor).toInt(), (b.top / factor).toInt(),
@@ -1138,4 +1199,5 @@ object PageTranslationService {
     private const val VISION_MAX_SIDE = 1568
     private const val STRIP_HEIGHT = 1500
     private const val STRIP_OVERLAP = 200
+    private const val DETECTOR_CROP_MARGIN = 0.16f
 }
