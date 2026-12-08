@@ -7,6 +7,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.RectF
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
@@ -51,6 +53,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Entry point of the page translation pipeline:
@@ -979,8 +982,10 @@ object PageTranslationService {
         val combined = baseline.toMutableList()
         return try {
             for (region in regions) {
-                val padX = max(10, (region.width() * DETECTOR_CROP_MARGIN).toInt())
-                val padY = max(10, (region.height() * DETECTOR_CROP_MARGIN).toInt())
+                // Extra context is essential for oblique lettering: rotating a tight detector box
+                // clips the first/last glyphs, especially on 25–35 degree hanging captions.
+                val padX = max(18, (region.width() * DETECTOR_CROP_MARGIN).toInt())
+                val padY = max(18, (region.height() * DETECTOR_CROP_MARGIN).toInt())
                 val cropRect = Rect(
                     (region.left - padX).coerceAtLeast(0),
                     (region.top - padY).coerceAtLeast(0),
@@ -989,44 +994,78 @@ object PageTranslationService {
                 )
                 if (cropRect.width() < 12 || cropRect.height() < 12) continue
                 val crop = Bitmap.createBitmap(bitmap, cropRect.left, cropRect.top, cropRect.width(), cropRect.height())
+                var rotated: Bitmap? = null
                 try {
-                    val local = recogniseTall(crop, source)
-                    for (block in local) {
-                        val mapped = Rect(block.box).apply { offset(cropRect.left, cropRect.top) }
-                        val candidate = TextBlock(
-                            mapped,
-                            block.text,
-                            block.id,
-                            block.readingOrder,
-                            block.verticalSource,
-                            block.confidence,
-                        )
-                        val overlaps = combined.withIndex().filter { (_, old) ->
-                            val intersection = Rect(old.box)
-                            if (!intersection.intersect(candidate.box)) {
-                                false
-                            } else {
-                                val smaller = min(
-                                    old.box.width().toLong() * old.box.height(),
-                                    candidate.box.width().toLong() * candidate.box.height(),
-                                ).coerceAtLeast(1L)
-                                intersection.width().toLong() * intersection.height() >= smaller * 55L / 100L
-                            }
+                    // Always keep the original crop pass. A second, deskewed pass supplements it
+                    // only when the image-derived glyph baseline has a credible slope.
+                    val passes = ArrayList<Pair<List<TextBlock>, Matrix?>>()
+                    passes += recogniseTall(crop, source) to null
+                    val localRegion = Rect(
+                        (region.left - cropRect.left).coerceIn(0, crop.width()),
+                        (region.top - cropRect.top).coerceIn(0, crop.height()),
+                        (region.right - cropRect.left).coerceIn(0, crop.width()),
+                        (region.bottom - cropRect.top).coerceIn(0, crop.height()),
+                    )
+                    val angle = TextEraser.estimateRotation(crop, localRegion)
+                    if (kotlin.math.abs(angle) >= OCR_DESKEW_MIN_DEGREES) {
+                        val rotateToRead = Matrix().apply {
+                            setRotate(-angle, crop.width() / 2f, crop.height() / 2f)
                         }
-                        if (overlaps.isEmpty()) {
-                            combined.add(candidate)
-                        } else {
-                            val previousLength = overlaps.sumOf { it.value.text.count(Char::isLetterOrDigit) }
-                            val candidateLength = candidate.text.count(Char::isLetterOrDigit)
-                            // A crop may recover a complete phrase where full-page OCR found only
-                            // fragments. Replace only when the crop result contains materially more text.
-                            if (candidateLength >= previousLength + max(2, previousLength / 5)) {
-                                overlaps.asReversed().forEach { combined.removeAt(it.index) }
+                        val restoreCoordinates = Matrix()
+                        if (rotateToRead.invert(restoreCoordinates)) {
+                            rotated = Bitmap.createBitmap(crop.width(), crop.height(), Bitmap.Config.ARGB_8888)
+                            Canvas(rotated!!).drawBitmap(crop, rotateToRead, Paint(Paint.FILTER_BITMAP_FLAG))
+                            passes += recogniseTall(rotated!!, source) to restoreCoordinates
+                        }
+                    }
+                    for ((local, restoreCoordinates) in passes) {
+                        for (block in local) {
+                            val mapped = RectF(block.box)
+                            restoreCoordinates?.mapRect(mapped)
+                            val localBox = Rect(
+                                mapped.left.roundToInt().coerceIn(0, crop.width()),
+                                mapped.top.roundToInt().coerceIn(0, crop.height()),
+                                mapped.right.roundToInt().coerceIn(0, crop.width()),
+                                mapped.bottom.roundToInt().coerceIn(0, crop.height()),
+                            )
+                            if (localBox.width() < 2 || localBox.height() < 2) continue
+                            localBox.offset(cropRect.left, cropRect.top)
+                            val candidate = TextBlock(
+                                localBox,
+                                block.text,
+                                block.id,
+                                block.readingOrder,
+                                block.verticalSource,
+                                block.confidence,
+                            )
+                            val overlaps = combined.withIndex().filter { (_, old) ->
+                                val intersection = Rect(old.box)
+                                if (!intersection.intersect(candidate.box)) {
+                                    false
+                                } else {
+                                    val smaller = min(
+                                        old.box.width().toLong() * old.box.height(),
+                                        candidate.box.width().toLong() * candidate.box.height(),
+                                    ).coerceAtLeast(1L)
+                                    intersection.width().toLong() * intersection.height() >= smaller * 55L / 100L
+                                }
+                            }
+                            if (overlaps.isEmpty()) {
                                 combined.add(candidate)
+                            } else {
+                                val previousLength = overlaps.sumOf { it.value.text.count(Char::isLetterOrDigit) }
+                                val candidateLength = candidate.text.count(Char::isLetterOrDigit)
+                                // Keep the reading that recovers the most glyphs, whether it came
+                                // from the original crop or the angle-normalized crop.
+                                if (candidateLength >= previousLength + max(2, previousLength / 5)) {
+                                    overlaps.asReversed().forEach { combined.removeAt(it.index) }
+                                    combined.add(candidate)
+                                }
                             }
                         }
                     }
                 } finally {
+                    rotated?.recycle()
                     crop.recycle()
                 }
             }
@@ -1222,5 +1261,6 @@ object PageTranslationService {
     private const val VISION_MAX_SIDE = 1568
     private const val STRIP_HEIGHT = 1500
     private const val STRIP_OVERLAP = 200
-    private const val DETECTOR_CROP_MARGIN = 0.16f
+    private const val DETECTOR_CROP_MARGIN = 0.28f
+    private const val OCR_DESKEW_MIN_DEGREES = 1.5f
 }
