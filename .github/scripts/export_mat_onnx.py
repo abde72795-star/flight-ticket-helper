@@ -158,19 +158,24 @@ def main():
     @parse_args("v", "is")
     def reshape_with_static_type(g, tensor, shape):
         shape = [int(dimension) for dimension in shape]
+        if any(dimension <= 0 for dimension in shape):
+            raise RuntimeError(f"MAT ONNX reshape is not fully static: {shape}")
         shape_tensor = g.op(
             "Constant",
             value_t=torch.tensor(shape, dtype=torch.long),
         )
         result = g.op("Reshape", tensor, shape_tensor)
-        if all(dimension >= 0 for dimension in shape):
-            # create_from_tensor materializes every dimension as a concrete
-            # integer; with_sizes() on the source value retained unknown sizes
-            # in the previous exporter run.
-            concrete_type = torch._C.TensorType.create_from_tensor(
-                torch.empty(tuple(shape), dtype=torch.float32, device="cpu")
+        # Start from an unshaped TensorType. Inheriting tensor.type() or relying
+        # on create_from_tensor() did not survive the legacy exporter shape pass
+        # in the previous runs; explicitly attach the concrete output dimensions.
+        concrete_type = torch._C.TensorType.get().with_sizes(shape)
+        result.setType(concrete_type)
+        actual_sizes = result.type().sizes()
+        if actual_sizes is None or tuple(actual_sizes) != tuple(shape):
+            raise RuntimeError(
+                f"MAT ONNX reshape type assignment failed: expected={shape}, actual={actual_sizes}"
             )
-            result.setType(concrete_type)
+        print(f"MAT_STATIC_RESHAPE shape={shape} input={tensor.type().sizes()} output={actual_sizes}")
         return result
 
     register_custom_op_symbolic("aten::reshape", reshape_with_static_type, 17)
