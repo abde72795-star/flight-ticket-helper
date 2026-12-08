@@ -81,7 +81,7 @@ object PageRenderer {
             val area = block.box
             val background = sampleBackground(out, area)
             // KMK: look of the original lettering, read before the page is erased.
-            Prepared(block, area, background, null, sampleInk(out, area, background))
+            Prepared(block, area, background, null, sampleInk(out, area, background), TextEraser.estimateRotation(out, area))
         }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         // KMK -->
@@ -144,10 +144,16 @@ object PageRenderer {
                 )
             }
             // KMK <--
+            val drawArea = textAreas.getValue(p)
+            canvas.save()
+            if (kotlin.math.abs(p.rotationDegrees) >= 2f) {
+                canvas.rotate(p.rotationDegrees, drawArea.exactCenterX(), drawArea.exactCenterY())
+            }
             drawFitted(
-                canvas, p.block.translated, textAreas.getValue(p), p.background, textStyle, targetLanguage, p.silhouette,
+                canvas, p.block.translated, drawArea, p.background, textStyle, targetLanguage, p.silhouette,
                 sizes.getValue(p),
             )
+            canvas.restore()
         }
         return out
     }
@@ -159,6 +165,7 @@ object PageRenderer {
         val silhouette: Path?,
         // KMK -->
         val ink: Ink? = null,
+        val rotationDegrees: Float = 0f,
         // KMK <--
     )
 

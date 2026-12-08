@@ -38,6 +38,15 @@ class PageRendererStyleTest {
         PageRenderer.sampleInkPixels(pixels, 24, 24, white) shouldBe blue
     }
 
+
+    @Test
+    fun `text angle normalisation keeps diagonal lines and ignores vertical columns`() {
+        TextEraser.normaliseRotation(-17f, 120f, 28f) shouldBe -17f
+        TextEraser.normaliseRotation(-73f, 24f, 120f) shouldBe 17f
+        TextEraser.normaliseRotation(-90f, 24f, 120f) shouldBe 0f
+        TextEraser.normaliseRotation(Float.NaN, 120f, 28f) shouldBe 0f
+    }
+
     @Test
     fun `page uses one text size and keeps real titles large`() {
         val common = PageRenderer.commonTextSize(listOf(10f, 30f, 32f, 90f, 28f), pageWidth = 800)

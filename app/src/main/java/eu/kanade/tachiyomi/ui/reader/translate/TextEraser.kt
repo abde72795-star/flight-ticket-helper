@@ -10,6 +10,8 @@ import org.opencv.android.Utils
 import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
+import org.opencv.core.MatOfPoint
+import org.opencv.core.MatOfPoint2f
 import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
@@ -61,6 +63,69 @@ internal object TextEraser {
         return runCatching { inpaint(bitmap, area) }
             .onFailure { logcat(LogPriority.WARN, it) { "Could not restore the background under a text block" } }
             .getOrDefault(false)
+    }
+
+    /**
+     * Estimates the dominant text-line angle inside an OCR-provided box.
+     * The OCR box remains the hard spatial boundary: OpenCV may inspect only those pixels,
+     * so nearby artwork and neighbouring dialogue cannot pull the angle estimate elsewhere.
+     * Returns zero for vertical columns, weak masks, outlines, or uncertain geometry.
+     */
+    fun estimateRotation(bitmap: Bitmap, area: Rect): Float {
+        if (!available || area.width() < 12 || area.height() < 8) return 0f
+        val box = Rect(area)
+        if (!box.intersect(0, 0, bitmap.width, bitmap.height)) return 0f
+        return runCatching {
+            val crop = Bitmap.createBitmap(bitmap, box.left, box.top, box.width(), box.height())
+            val mats = ArrayList<Mat>()
+            fun mat() = Mat().also { mats.add(it) }
+            try {
+                val rgba = mat()
+                Utils.bitmapToMat(crop, rgba)
+                val gray = mat()
+                Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+                val side = (min(box.width(), box.height()) / 3).coerceIn(9, 41) or 1
+                val kernel = Imgproc.getStructuringElement(
+                    Imgproc.MORPH_ELLIPSE,
+                    Size(side.toDouble(), side.toDouble()),
+                ).also { mats.add(it) }
+                val light = mat()
+                val dark = mat()
+                Imgproc.morphologyEx(gray, light, Imgproc.MORPH_TOPHAT, kernel)
+                Imgproc.morphologyEx(gray, dark, Imgproc.MORPH_BLACKHAT, kernel)
+                val strokes = mat()
+                Core.max(light, dark, strokes)
+                val mask = mat()
+                val threshold = Imgproc.threshold(
+                    strokes, mask, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU,
+                )
+                if (threshold < MIN_CONTRAST) {
+                    Imgproc.threshold(strokes, mask, MIN_CONTRAST, 255.0, Imgproc.THRESH_BINARY)
+                }
+                dropOutline(mask, mats)
+                val points = MatOfPoint().also { mats.add(it) }
+                Core.findNonZero(mask, points)
+                val coordinates = points.toArray()
+                if (coordinates.size < MIN_ANGLE_POINTS) return@runCatching 0f
+                val points2f = MatOfPoint2f().also { mats.add(it) }
+                points2f.fromArray(*coordinates)
+                val rotated = Imgproc.minAreaRect(points2f)
+                normaliseRotation(rotated.angle, rotated.size.width.toFloat(), rotated.size.height.toFloat())
+            } finally {
+                mats.forEach { it.release() }
+                if (!crop.isRecycled) crop.recycle()
+            }
+        }.getOrDefault(0f)
+    }
+
+    /** Pure geometry normalisation, independently testable without loading native OpenCV. */
+    internal fun normaliseRotation(rawAngle: Float, width: Float, height: Float): Float {
+        if (!rawAngle.isFinite() || width <= 0f || height <= 0f) return 0f
+        var angle = rawAngle
+        if (width < height) angle += 90f
+        while (angle > 45f) angle -= 90f
+        while (angle < -45f) angle += 90f
+        return angle.takeIf { kotlin.math.abs(it) in 2f..38f } ?: 0f
     }
 
     private fun inpaint(bitmap: Bitmap, area: Rect): Boolean {
@@ -181,5 +246,6 @@ internal object TextEraser {
     private const val SMALL_BLOCK_PX = 56
     private const val LIMIT_MARGIN = 2
     private const val OUTLINE_SPAN = 0.55
+    private const val MIN_ANGLE_POINTS = 18
 }
 // KMK <--
