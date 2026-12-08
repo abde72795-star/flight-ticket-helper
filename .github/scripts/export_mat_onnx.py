@@ -158,8 +158,32 @@ def main():
     @parse_args("v", "is")
     def reshape_with_static_type(g, tensor, shape):
         shape = [int(dimension) for dimension in shape]
+        # PyTorch legitimately represents reshape(..., -1) when one dimension
+        # is inferred from the input element count. Resolve that dimension here
+        # from the traced input TensorType rather than rejecting valid MAT ops.
+        if shape.count(-1) > 1 or any(dimension == 0 or dimension < -1 for dimension in shape):
+            raise RuntimeError(f"MAT ONNX reshape has an invalid target shape: {shape}")
+        if -1 in shape:
+            input_sizes = tensor.type().sizes()
+            if input_sizes is None or any(dimension is None or dimension <= 0 for dimension in input_sizes):
+                raise RuntimeError(
+                    f"Cannot infer MAT ONNX reshape {shape}: input dimensions are not static "
+                    f"(input={input_sizes})"
+                )
+            input_elements = 1
+            for dimension in input_sizes:
+                input_elements *= int(dimension)
+            known_elements = 1
+            for dimension in shape:
+                if dimension != -1:
+                    known_elements *= dimension
+            if known_elements == 0 or input_elements % known_elements:
+                raise RuntimeError(
+                    f"Cannot infer MAT ONNX reshape {shape}: input elements={input_elements}"
+                )
+            shape[shape.index(-1)] = input_elements // known_elements
         if any(dimension <= 0 for dimension in shape):
-            raise RuntimeError(f"MAT ONNX reshape is not fully static: {shape}")
+            raise RuntimeError(f"MAT ONNX reshape is not fully static after inference: {shape}")
         shape_tensor = g.op(
             "Constant",
             value_t=torch.tensor(shape, dtype=torch.long),
