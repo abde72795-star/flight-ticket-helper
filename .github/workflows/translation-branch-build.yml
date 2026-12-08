@@ -178,15 +178,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m pip install --disable-pip-version-check safetensors
+          python -m pip install --disable-pip-version-check safetensors numpy
           python - <<'PY'
           from safetensors import safe_open
           path = "model-artifacts/mat/MAT_Places512_G_fp16.safetensors"
-          with safe_open(path, framework="pt", device="cpu") as f:
+          with safe_open(path, framework="np") as f:
               keys = list(f.keys())
               assert keys, "MAT checkpoint contains no tensors"
               print("MAT tensor count:", len(keys))
-              for key in keys[:12]:
+              for key in keys[:20]:
                   tensor = f.get_tensor(key)
                   print("TENSOR", key, tuple(tensor.shape), tensor.dtype)
               print("MAT metadata:", f.metadata())
