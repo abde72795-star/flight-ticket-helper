@@ -396,8 +396,7 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         PopupButton("‹") { shown = shown.next(-1) }
         Text(
-            // A failed model reads as OpenCV, which did its work; no message over the page.
-            if (shown in failed) InpaintModel.OPENCV.label else shown.label,
+            // Keep the selected model visible so the user can compare every restoration engine.
             color = if (shown in failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             fontSize = 14.sp,
             textAlign = TextAlign.Center,
@@ -406,6 +405,13 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
         PopupButton("›") { shown = shown.next(1) }
     }
     // Reading the status here also refreshes the download state.
+    if (shown in failed) {
+        Text(
+            "تعذر تشغيل ${shown.label}؛ استُخدم OpenCV تلقائياً لهذه الصفحة",
+            color = MaterialTheme.colorScheme.error,
+            fontSize = 10.sp,
+        )
+    }
     val message = status[shown].orEmpty()
     if (shown == InpaintModel.OPENCV) {
         Text("OpenCV يعمل محلياً ولا يحتاج تنزيل نموذج", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
