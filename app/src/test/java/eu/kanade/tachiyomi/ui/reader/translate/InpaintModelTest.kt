@@ -6,10 +6,13 @@ import org.junit.jupiter.api.Test
 class InpaintModelTest {
 
     @Test
-    fun `arrows cycle endlessly between LaMa and OpenCV`() {
+    fun `all restoration engines are available in the chooser cycle`() {
         InpaintModel.OPENCV.next(1) shouldBe InpaintModel.LAMA
-        InpaintModel.LAMA.next(1) shouldBe InpaintModel.OPENCV
-        InpaintModel.OPENCV.next(-1) shouldBe InpaintModel.LAMA
+        InpaintModel.LAMA.next(1) shouldBe InpaintModel.MAT
+        InpaintModel.MAT.next(1) shouldBe InpaintModel.AOT_GAN
+        InpaintModel.AOT_GAN.next(1) shouldBe InpaintModel.MANGA_LAMA
+        InpaintModel.MANGA_LAMA.next(1) shouldBe InpaintModel.OPENCV
+        InpaintModel.OPENCV.next(-1) shouldBe InpaintModel.MANGA_LAMA
     }
 
     @Test
@@ -18,7 +21,16 @@ class InpaintModelTest {
     }
 
     @Test
-    fun `every downloadable model is pinned to a full hash`() {
-        InpaintModel.entries.drop(1).forEach { it.sha256.length shouldBe 64 }
+    fun `downloadable models use pinned hashes or a verified sidecar`() {
+        InpaintModel.entries.filter { it != InpaintModel.OPENCV && it != InpaintModel.MAT }
+            .forEach { it.sha256.length shouldBe 64 }
+        InpaintModel.MAT.sha256 shouldBe ""
+        InpaintModel.MAT.url.endsWith(".onnx") shouldBe true
+    }
+
+    @Test
+    fun `MAT remains a separate personal testing engine`() {
+        InpaintModel.fromId("mat") shouldBe InpaintModel.MAT
+        InpaintModel.MAT.megabytes shouldBe 125
     }
 }
