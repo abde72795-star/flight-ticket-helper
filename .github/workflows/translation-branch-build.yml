@@ -62,6 +62,13 @@ jobs:
           PY
 
   validate-and-build:
+    needs:
+      - verify-lama-model
+      - fetch-mat-places512
+      - fetch-manga-text-detector
+      - verify-extra-inpaint-models
+      - export-mat-onnx
+      - publish-mat-onnx
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
