@@ -34,7 +34,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check torch==2.7.1+cpu torchvision==0.22.1+cpu --index-url https://download.pytorch.org/whl/cpu
 
       - name: Install MAT conversion and validation dependencies
-        run: python -m pip install --disable-pip-version-check timm==0.9.12 safetensors onnx==1.17.0 onnxscript==0.3.0 onnxruntime 'numpy<2' requests scipy pillow
+        run: python -m pip install --disable-pip-version-check timm==0.9.12 safetensors onnx==1.17.0 onnxscript==0.7.0 onnxruntime 'numpy<2' requests scipy pillow
 
       - name: Download and verify official MAT Places512 checkpoint
         shell: bash
