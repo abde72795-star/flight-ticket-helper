@@ -977,7 +977,7 @@ object PageTranslationService {
         if (regions.isEmpty()) return baseline
 
         val combined = baseline.toMutableList()
-        try {
+        return try {
             for (region in regions) {
                 val padX = max(10, (region.width() * DETECTOR_CROP_MARGIN).toInt())
                 val padY = max(10, (region.height() * DETECTOR_CROP_MARGIN).toInt())
