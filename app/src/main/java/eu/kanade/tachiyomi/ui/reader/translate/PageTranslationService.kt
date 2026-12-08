@@ -970,12 +970,14 @@ object PageTranslationService {
         source: String,
         betweenStrips: suspend () -> Unit = {},
     ): List<TextBlock> {
-        val regions = mangaTextDetector.detect(bitmap)
-            ?: return recogniseTall(bitmap, source, betweenStrips)
-        if (regions.isEmpty()) return recogniseTall(bitmap, source, betweenStrips)
+        // Keep the original OCR pass as the safety net. The detector supplements it; it never
+        // removes a recognition merely because a region was not detected by the model.
+        val baseline = recogniseTall(bitmap, source, betweenStrips)
+        val regions = mangaTextDetector.detect(bitmap) ?: return baseline
+        if (regions.isEmpty()) return baseline
 
-        val collected = ArrayList<TextBlock>()
-        return try {
+        val combined = baseline.toMutableList()
+        try {
             for (region in regions) {
                 val padX = max(10, (region.width() * DETECTOR_CROP_MARGIN).toInt())
                 val padY = max(10, (region.height() * DETECTOR_CROP_MARGIN).toInt())
@@ -989,30 +991,51 @@ object PageTranslationService {
                 val crop = Bitmap.createBitmap(bitmap, cropRect.left, cropRect.top, cropRect.width(), cropRect.height())
                 try {
                     val local = recogniseTall(crop, source)
-                    local.forEach { block ->
-                        val mapped = Rect(block.box)
-                        mapped.offset(cropRect.left, cropRect.top)
-                        collected.add(
-                            TextBlock(
-                                mapped,
-                                block.text,
-                                block.id,
-                                block.readingOrder,
-                                block.verticalSource,
-                                block.confidence,
-                            ),
+                    for (block in local) {
+                        val mapped = Rect(block.box).apply { offset(cropRect.left, cropRect.top) }
+                        val candidate = TextBlock(
+                            mapped,
+                            block.text,
+                            block.id,
+                            block.readingOrder,
+                            block.verticalSource,
+                            block.confidence,
                         )
+                        val overlaps = combined.withIndex().filter { (_, old) ->
+                            val intersection = Rect(old.box)
+                            if (!intersection.intersect(candidate.box)) {
+                                false
+                            } else {
+                                val smaller = min(
+                                    old.box.width().toLong() * old.box.height(),
+                                    candidate.box.width().toLong() * candidate.box.height(),
+                                ).coerceAtLeast(1L)
+                                intersection.width().toLong() * intersection.height() >= smaller * 55L / 100L
+                            }
+                        }
+                        if (overlaps.isEmpty()) {
+                            combined.add(candidate)
+                        } else {
+                            val previousLength = overlaps.sumOf { it.value.text.count(Char::isLetterOrDigit) }
+                            val candidateLength = candidate.text.count(Char::isLetterOrDigit)
+                            // A crop may recover a complete phrase where full-page OCR found only
+                            // fragments. Replace only when the crop result contains materially more text.
+                            if (candidateLength >= previousLength + max(2, previousLength / 5)) {
+                                overlaps.asReversed().forEach { combined.removeAt(it.index) }
+                                combined.add(candidate)
+                            }
+                        }
                     }
                 } finally {
                     crop.recycle()
                 }
             }
-            if (collected.isEmpty()) recogniseTall(bitmap, source, betweenStrips) else collected
+            combined
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            logcat(LogPriority.WARN, e) { "OCR on detected manga regions failed; retrying full page" }
-            recogniseTall(bitmap, source, betweenStrips)
+            logcat(LogPriority.WARN, e) { "OCR on detected manga regions failed; keeping full-page OCR" }
+            baseline
         }
     }
 

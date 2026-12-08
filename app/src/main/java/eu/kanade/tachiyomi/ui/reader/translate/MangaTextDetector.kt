@@ -37,6 +37,7 @@ internal class MangaTextDetector(
     private val environment by lazy { OrtEnvironment.getEnvironment() }
     private val mutex = Mutex()
     @Volatile private var session: OrtSession? = null
+    @Volatile private var modelVerified = false
 
     suspend fun detect(bitmap: Bitmap): List<Rect>? = mutex.withLock {
         try {
@@ -71,8 +72,11 @@ internal class MangaTextDetector(
 
     private fun ensureModel() {
         if (modelFile.isFile && modelFile.length() > MIN_MODEL_BYTES) {
-            val actual = sha256(modelFile)
-            check(actual == MODEL_SHA256) { "Manga Text Detector model checksum mismatch" }
+            if (!modelVerified) {
+                val actual = sha256(modelFile)
+                check(actual == MODEL_SHA256) { "Manga Text Detector model checksum mismatch" }
+                modelVerified = true
+            }
             return
         }
         modelFile.parentFile?.mkdirs()
@@ -97,6 +101,7 @@ internal class MangaTextDetector(
         val actual = digest.digest().joinToString("") { "%02x".format(it) }
         check(actual == MODEL_SHA256) { "Manga Text Detector checksum mismatch: \${actual.take(12)}" }
         check(partial.renameTo(modelFile)) { "Could not save Manga Text Detector model" }
+        modelVerified = true
     }
 
     private fun openSession(): OrtSession =
