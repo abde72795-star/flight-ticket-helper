@@ -55,6 +55,98 @@ internal object TextEraser {
         return total > 0 && close >= total * FLAT_SHARE
     }
 
+    /**
+     * Estimates the baseline angle from OCR-bounded glyph components. It never scans outside
+     * the OCR region, rejects edge contours (usually balloon borders), specks, vertical layouts,
+     * and multi-row regions without one dominant baseline. Zero means no safe rotation was found.
+     */
+    fun estimateRotation(bitmap: Bitmap, area: Rect): Float {
+        if (!available || area.width() < 24 || area.height() < 8 || area.width() < area.height() * 1.25f) return 0f
+        val clipped = Rect(area)
+        if (!clipped.intersect(0, 0, bitmap.width, bitmap.height)) return 0f
+        return runCatching {
+            val patch = Bitmap.createBitmap(bitmap, clipped.left, clipped.top, clipped.width(), clipped.height())
+            val mats = ArrayList<Mat>()
+            try {
+                val rgba = matFor(mats)
+                Utils.bitmapToMat(patch, rgba)
+                val gray = matFor(mats)
+                Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+                val candidates = ArrayList<Pair<Float, Float>>()
+                for (thresholdType in intArrayOf(
+                    Imgproc.THRESH_BINARY_INV or Imgproc.THRESH_OTSU,
+                    Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU,
+                )) {
+                    val binary = matFor(mats)
+                    Imgproc.threshold(gray, binary, 0.0, 255.0, thresholdType)
+                    val labels = matFor(mats)
+                    val stats = matFor(mats)
+                    val centroids = matFor(mats)
+                    val count = Imgproc.connectedComponentsWithStats(binary, labels, stats, centroids, 8, CvType.CV_32S)
+                    val centers = ArrayList<Pair<Double, Double>>()
+                    val maxComponentArea = clipped.width() * clipped.height() * 0.12
+                    val values = IntArray(5)
+                    for (label in 1 until count) {
+                        stats.get(label, 0, values)
+                        val left = values[Imgproc.CC_STAT_LEFT]
+                        val top = values[Imgproc.CC_STAT_TOP]
+                        val width = values[Imgproc.CC_STAT_WIDTH]
+                        val height = values[Imgproc.CC_STAT_HEIGHT]
+                        val pixels = values[Imgproc.CC_STAT_AREA]
+                        if (left <= 0 || top <= 0 || left + width >= clipped.width() - 1 ||
+                            top + height >= clipped.height() - 1 || pixels < 2 || pixels > maxComponentArea ||
+                            width > clipped.width() * 0.40f || height > clipped.height() * 0.65f
+                        ) continue
+                        centers += (left + width / 2.0) to (top + height / 2.0)
+                        if (centers.size >= 160) break
+                    }
+                    if (centers.size < 4) continue
+                    val meanX = centers.sumOf { it.first } / centers.size
+                    val meanY = centers.sumOf { it.second } / centers.size
+                    var xx = 0.0
+                    var yy = 0.0
+                    var xy = 0.0
+                    for ((x, y) in centers) {
+                        val dx = x - meanX
+                        val dy = y - meanY
+                        xx += dx * dx
+                        yy += dy * dy
+                        xy += dx * dy
+                    }
+                    if (xx <= yy || xx <= 1.0) continue
+                    val discriminant = kotlin.math.sqrt((xx - yy) * (xx - yy) + 4.0 * xy * xy)
+                    val major = (xx + yy + discriminant) / 2.0
+                    val minor = (xx + yy - discriminant) / 2.0
+                    val coherence = 1.0 - minor / major.coerceAtLeast(1.0)
+                    val span = (centers.maxOf { it.first } - centers.minOf { it.first }) / clipped.width()
+                    if (coherence < 0.72 || span < 0.20) continue
+                    val degrees = Math.toDegrees(0.5 * kotlin.math.atan2(2.0 * xy, xx - yy))
+                    val accepted = normaliseTextRotation(degrees)
+                    if (kotlin.math.abs(accepted) >= 1.2f) {
+                        candidates += accepted to (coherence.toFloat() * span.toFloat())
+                    }
+                }
+                candidates.maxByOrNull { it.second }?.first ?: 0f
+            } finally {
+                mats.forEach { it.release() }
+                if (!patch.isRecycled) patch.recycle()
+            }
+        }.onFailure { logcat(LogPriority.DEBUG, it) { "Could not estimate OCR text baseline angle" } }.getOrDefault(0f)
+    }
+
+    private fun matFor(mats: MutableList<Mat>) = Mat().also(mats::add)
+
+    /** Accept only small, credible text-line slopes; never rotate vertical or ambiguous blocks. */
+    internal fun normaliseTextRotation(degrees: Double): Float {
+        if (!degrees.isFinite()) return 0f
+        var angle = degrees
+        while (angle > 90.0) angle -= 180.0
+        while (angle < -90.0) angle += 180.0
+        if (angle > 45.0) angle -= 90.0
+        if (angle < -45.0) angle += 90.0
+        return angle.takeIf { kotlin.math.abs(it) in 1.2..25.0 }?.toFloat() ?: 0f
+    }
+
     /** Rebuilds the art under the text in [area]. False when it could not, so the caller fills instead. */
     fun erase(bitmap: Bitmap, area: Rect): Boolean {
         if (area.width() < 4 || area.height() < 4 || !available) return false

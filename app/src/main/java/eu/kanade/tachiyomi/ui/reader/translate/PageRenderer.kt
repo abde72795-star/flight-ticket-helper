@@ -51,7 +51,7 @@ data class RenderStyle(
 object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
-    const val VERSION = 26 // Re-render pages after switching to ink-core colour only
+    const val VERSION = 27 // Re-render pages after OCR-baseline-aware rendering
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
