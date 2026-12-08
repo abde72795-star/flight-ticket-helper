@@ -271,7 +271,7 @@ internal object LamaEraser {
             val red = (p shr 16 and 0xFF) / 255f
             val green = (p shr 8 and 0xFF) / 255f
             val blue = (p and 0xFF) / 255f
-            if (model == InpaintModel.MAT) {
+            if (model == InpaintModel.MAT || model == InpaintModel.AOT_GAN) {
                 image[i] = red * 2f - 1f
                 image[plane + i] = green * 2f - 1f
                 image[plane * 2 + i] = blue * 2f - 1f
@@ -301,7 +301,7 @@ internal object LamaEraser {
                 val out = FloatArray(plane * 3)
                 buffer.get(out)
                 // Exports differ: some answer in 0..1, others in 0..255.
-                val matOutput = model == InpaintModel.MAT
+                val matOutput = model == InpaintModel.MAT || model == InpaintModel.AOT_GAN
                 val scale = if (matOutput) 127.5f else if (out.max() <= 1.5f) 255f else 1f
                 fun channel(i: Int) = ((if (matOutput) out[i] + 1f else out[i]) * scale).toInt().coerceIn(0, 255)
                 for (i in 0 until plane) {

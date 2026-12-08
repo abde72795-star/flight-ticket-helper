@@ -22,6 +22,14 @@ enum class InpaintModel(
         "4512adab295ee5a5e02ccd1bdf8d45dccbac88309d9cff1532ffd5de876f02a4",
         198,
     ),
+    MAT(
+        "mat",
+        "MAT Places512 · تجريبي شخصي",
+        "mat-places512.onnx",
+        "https://github.com/abde72795-star/flight-ticket-helper/releases/download/shinbo-inpaint-models/mat-places512.onnx",
+        "",
+        125,
+    ),
     AOT_GAN(
         "aot_gan",
         "AOT-GAN",
@@ -37,14 +45,6 @@ enum class InpaintModel(
         "https://huggingface.co/ogkalu/lama-manga-onnx-dynamic/resolve/9d94974be5c63076323ec7f3a22f487f5f859934/lama-manga-dynamic.onnx",
         "de31ffa5ba26916b8ea35319f6c12151ff9654d4261bccf0583a69bb095315f9",
         197,
-    ),
-    MAT(
-        "mat",
-        "MAT Places512 · تجريبي شخصي",
-        "mat-places512.onnx",
-        "https://github.com/abde72795-star/flight-ticket-helper/releases/download/shinbo-inpaint-models/mat-places512.onnx",
-        "",
-        125,
     ),
     ;
 
