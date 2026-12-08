@@ -29,7 +29,7 @@ data class RenderStyle(
     val strokeEnabled: Boolean = true,
     /** null: opposite of the text colour. */
     val strokeColor: Int? = null,
-    val strokeWidth: Float = 0.11f,
+    val strokeWidth: Float = 0.055f,
     val shadowEnabled: Boolean = false,
     val shadowColor: Int = 0xA0000000.toInt(),
     val shadowRadius: Float = 0.08f,
