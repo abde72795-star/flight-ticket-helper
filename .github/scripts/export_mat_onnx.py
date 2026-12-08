@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Export the official MAT Places512 checkpoint to a fixed-shape Android ONNX graph.
+
+The exported graph accepts RGB in [-1, 1] and a hole mask (1 = erase).
+The wrapper converts the mask to MAT's convention (1 = known pixel).
+"""
+from pathlib import Path
+import argparse
+import sys
+
+import numpy as np
+import onnx
+import torch
+from safetensors.torch import load_file
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mat-root", required=True)
+    parser.add_argument("--checkpoint", required=True)
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args()
+
+    sys.path.insert(0, str(Path(args.mat_root).resolve()))
+    from networks.mat import Generator
+
+    torch.manual_seed(20261208)
+    torch.set_num_threads(4)
+    generator = Generator(z_dim=512, c_dim=0, w_dim=512, img_resolution=512, img_channels=3)
+    state = load_file(args.checkpoint, device="cpu")
+    for prefix in ("G_ema.", "module.", "module.G_ema."):
+        if state and all(key.startswith(prefix) for key in state):
+            state = {key[len(prefix):]: value for key, value in state.items()}
+    missing, unexpected = generator.load_state_dict(state, strict=False)
+    if missing or unexpected:
+        raise RuntimeError(
+            f"MAT checkpoint mismatch: missing={len(missing)} unexpected={len(unexpected)}; "
+            f"missing sample={missing[:8]}, unexpected sample={unexpected[:8]}"
+        )
+    generator.eval().requires_grad_(False)
+
+    class AndroidMat(torch.nn.Module):
+        def __init__(self, model):
+            super().__init__()
+            self.model = model
+        def forward(self, image, hole_mask):
+            known_mask = 1.0 - hole_mask
+            latent = torch.zeros((1, 512), dtype=image.dtype, device=image.device)
+            return self.model(image, known_mask, latent, None, truncation_psi=0.5, noise_mode="const")
+
+    wrapper = AndroidMat(generator).eval()
+    image = torch.zeros((1, 3, 512, 512), dtype=torch.float32)
+    mask = torch.zeros((1, 1, 512, 512), dtype=torch.float32)
+    mask[:, :, 160:352, 144:368] = 1
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    torch.onnx.export(
+        wrapper, (image, mask), str(output),
+        input_names=["image", "hole_mask"], output_names=["inpainted"],
+        opset_version=17, do_constant_folding=True,
+        dynamic_axes=None, export_params=True,
+    )
+    graph = onnx.load(str(output), load_external_data=True)
+    onnx.checker.check_model(graph)
+    print("MAT ONNX exported:", output.stat().st_size, "bytes")
+    print("Inputs:", [(x.name, [d.dim_value for d in x.type.tensor_type.shape.dim]) for x in graph.graph.input])
+    print("Outputs:", [(x.name, [d.dim_value for d in x.type.tensor_type.shape.dim]) for x in graph.graph.output])
+
+    import onnxruntime as ort
+    session = ort.InferenceSession(str(output), providers=["CPUExecutionProvider"])
+    result = session.run(None, {"image": image.numpy(), "hole_mask": mask.numpy()})[0]
+    assert result.shape == (1, 3, 512, 512), result.shape
+    assert np.isfinite(result).all(), "MAT returned NaN/Inf"
+    print("MAT CPU inference passed; output range:", float(result.min()), float(result.max()))
+
+if __name__ == "__main__":
+    main()
