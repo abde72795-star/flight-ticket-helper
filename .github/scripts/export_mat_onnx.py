@@ -31,6 +31,16 @@ def main():
     if old_shape not in source:
         raise RuntimeError("MAT exporter compatibility patch target changed")
     basic_module.write_text(source.replace(old_shape, new_shape, 1))
+    # Materialize the padded feature-map dimensions in the reference upfirdn2d path.
+    # Otherwise the legacy exporter leaves a dynamic Slice before grouped convolution,
+    # and ONNX cannot infer the convolution kernel shape for this fixed 512px graph.
+    upfirdn = mat_root / "torch_utils" / "ops" / "upfirdn2d.py"
+    upfirdn_source = upfirdn.read_text()
+    old_slice = "x = x[:, :, max(-pady0, 0) : x.shape[2] - max(-pady1, 0), max(-padx0, 0) : x.shape[3] - max(-padx1, 0)]"
+    new_slice = "x = x[:, :, max(-pady0, 0) : int(x.shape[2]) - max(-pady1, 0), max(-padx0, 0) : int(x.shape[3]) - max(-padx1, 0)]"
+    if old_slice not in upfirdn_source:
+        raise RuntimeError("MAT upfirdn2d export patch target changed")
+    upfirdn.write_text(upfirdn_source.replace(old_slice, new_slice, 1))
     from networks.mat import Generator
 
     torch.manual_seed(20261208)
