@@ -200,17 +200,23 @@ def main():
     mask[:, :, 160:352, 144:368] = 1
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    # torch.export-based exporter: every shape is known from the traced program,
-    # so no reshape/view symbolic overrides are needed. The app downloads a single
-    # file, hence external_data=False.
+    # Use the torch.export/Dynamo ONNX path. The legacy TorchScript exporter
+    # loses the static MAT feature-map dimensions after token2feature() reshape,
+    # causing downstream convolution kernels to become unknown. Dynamo captures
+    # the fixed 512x512 program with shape constraints instead of relying on the
+    # legacy tracer's incomplete TensorType propagation.
     torch.onnx.export(
         wrapper, (image, mask), str(output),
         input_names=["image", "hole_mask"], output_names=["inpainted"],
-        # Use the legacy TorchScript exporter for this graph. The dynamo/ONNXScript
-        # path attempts an internal opset version-conversion pass over local
-        # functions and fails before an ONNX ModelProto is emitted. The fixed
-        # input shapes and compatibility patches above are prepared for this path.
-        opset_version=18, dynamo=False, external_data=False,
+        opset_version=18,
+        dynamo=True,
+        fallback=False,
+        optimize=False,
+        external_data=False,
+        verify=False,
+        report=True,
+        dump_exported_program=True,
+        artifacts_dir=str(output.parent / "mat-export-diagnostics"),
     )
     graph = onnx.load(str(output), load_external_data=True)
     onnx.checker.check_model(graph)
