@@ -546,6 +546,22 @@ object PageRenderer {
 
     // KMK <--
 
+    /** Whether a line of text remains inside its target box after matching the source slope. */
+    internal fun rotatedBoundsFit(
+        boxWidth: Float,
+        boxHeight: Float,
+        textWidth: Float,
+        textHeight: Float,
+        rotationDegrees: Float,
+    ): Boolean {
+        val radians = kotlin.math.abs(rotationDegrees) * kotlin.math.PI / 180.0
+        val cosine = kotlin.math.cos(radians)
+        val sine = kotlin.math.sin(radians)
+        val projectedWidth = textWidth * cosine + textHeight * sine
+        val projectedHeight = textWidth * sine + textHeight * cosine
+        return projectedWidth <= boxWidth + 0.5f && projectedHeight <= boxHeight + 0.5f
+    }
+
     private fun drawFitted(
         canvas: Canvas,
         text: String,
@@ -581,7 +597,16 @@ object PageRenderer {
         var layout = buildLayout(text, paint, layoutWidth, style, targetLanguage)
         // KMK: also shrink while a single word is wider than the bubble.
         val longestWord = text.split(Regex("\\s+")).maxByOrNull { paint.measureText(it) }.orEmpty()
-        while ((layout.height > height || paint.measureText(longestWord) > width) && paint.textSize > MIN_TEXT_PX) {
+        fun rotatedLayoutFits(): Boolean {
+            if (kotlin.math.abs(rotationDegrees) < 1f) return true
+            val contentWidth = (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) } ?: 0f
+            return rotatedBoundsFit(width.toFloat(), height.toFloat(), contentWidth, layout.height.toFloat(), rotationDegrees)
+        }
+        // A slanted line needs a little more projected room than its unrotated line layout.
+        // Shrink only as much as needed so matching the original angle does not clip glyphs.
+        while ((layout.height > height || paint.measureText(longestWord) > width || !rotatedLayoutFits()) &&
+            paint.textSize > MIN_TEXT_PX
+        ) {
             paint.textSize = max(MIN_TEXT_PX, paint.textSize - 1f)
             layout = buildLayout(text, paint, layoutWidth, style, targetLanguage)
         }
