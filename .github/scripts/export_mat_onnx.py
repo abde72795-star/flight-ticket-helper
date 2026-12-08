@@ -102,6 +102,23 @@ def main():
     if "B, C, H, W = (int(v) for v in x.shape)" not in mat_source:
         raise RuntimeError("MAT feature2token dimensions were not frozen")
 
+    # feature2token() receives a fixed 512px feature map. The upstream
+    # x.view(B, C, -1) asks the legacy exporter to infer the flattened spatial
+    # dimension after a permute/contiguous boundary; at that point TensorType
+    # can be unshaped (sizes=None), even though H and W were frozen above.
+    # Spell out H*W from the statically materialized dimensions instead.
+    old_feature2token = """def feature2token(x):
+    B, C, H, W = x.shape
+    x = x.view(B, C, -1).transpose(1, 2)
+    return x"""
+    new_feature2token = """def feature2token(x):
+    B, C, H, W = (int(v) for v in x.shape)
+    x = x.reshape(B, C, H * W).transpose(1, 2)
+    return x"""
+    if old_feature2token not in mat_source:
+        raise RuntimeError("MAT feature2token static-flatten patch target changed")
+    mat_source = mat_source.replace(old_feature2token, new_feature2token, 1)
+
     old_attention = """        if self.input_resolution == x_size:
             attn_windows, mask_windows = self.attn(x_windows, mask_windows, mask=self.attn_mask)  # nW*B, window_size*window_size, C
         else:
