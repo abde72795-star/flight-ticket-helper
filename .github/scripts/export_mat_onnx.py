@@ -102,6 +102,28 @@ def main():
     if "B, C, H, W = (int(v) for v in x.shape)" not in mat_source:
         raise RuntimeError("MAT feature2token dimensions were not frozen")
 
+    # token2feature's upstream x_size tuple remains symbolic in the legacy
+    # TorchScript ONNX graph, so the following convolution sees a kernel with
+    # unknown shape. This model is the fixed square Places512 variant: derive
+    # the side from the statically traced token count N and materialize it as
+    # a Python integer before reshape. The same function is used for feature
+    # tensors and attention masks, all of which have square spatial grids.
+    old_token2feature = """def token2feature(x, x_size):
+    B, N, C = x.shape
+    h, w = x_size
+    x = x.permute(0, 2, 1).reshape(B, C, h, w)
+    return x"""
+    new_token2feature = """def token2feature(x, x_size):
+    B, N, C = (int(v) for v in x.shape)
+    side = int(N ** 0.5)
+    if side * side != N:
+        raise RuntimeError(f"MAT Places512 token grid is not square: N={N}")
+    x = x.permute(0, 2, 1).reshape(B, C, side, side)
+    return x"""
+    if old_token2feature not in mat_source:
+        raise RuntimeError("MAT token2feature static-grid patch target changed")
+    mat_source = mat_source.replace(old_token2feature, new_token2feature, 1)
+
     # feature2token() receives a fixed 512px feature map. The upstream
     # x.view(B, C, -1) asks the legacy exporter to infer the flattened spatial
     # dimension after a permute/contiguous boundary; at that point TensorType
