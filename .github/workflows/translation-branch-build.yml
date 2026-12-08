@@ -25,6 +25,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   # Give every pushed revision its own group: GitHub otherwise replaces older pending runs.
@@ -168,43 +169,70 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - name: Checkout MAT exporter
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download the already validated MAT ONNX from isolated experiment
+        id: mat-artifact
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: mat-places512-onnx-2548ce6ec48e890a7e91088e9197cee94b639651
           repository: abde72795-star/flight-ticket-helper
-          ref: feat/glass-theme
-          path: shinbo
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.10'
-      - name: Install CPU-only PyTorch for MAT export
-        run: python -m pip install --disable-pip-version-check torch==2.7.1+cpu torchvision==0.22.1+cpu --index-url https://download.pytorch.org/whl/cpu
-      - name: Install MAT export dependencies
-        run: python -m pip install --disable-pip-version-check timm==0.9.12 safetensors onnx==1.17.0 onnxscript==0.3.0 onnxruntime 'numpy<2' requests scipy pillow
-      - name: Download and verify MAT Places512 weights
+          run-id: 48159809194
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/mat-model
+
+      - name: Fall back to the published MAT model if the experiment artifact expired
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 \
-            "https://huggingface.co/Acly/MAT/resolve/main/MAT_Places512_G_fp16.safetensors" \
-            --output "$RUNNER_TEMP/MAT_Places512_G_fp16.safetensors"
-          echo "309dd6ce6e04034dc4b6b15c7bd2a4844d158e03eb2a139e0eca6b366e40c0de  $RUNNER_TEMP/MAT_Places512_G_fp16.safetensors" | sha256sum --check -
-      - name: Export MAT to Android ONNX and validate runtime session
+          mkdir -p "$RUNNER_TEMP/mat-model"
+          if [ ! -s "$RUNNER_TEMP/mat-model/mat-places512.onnx" ]; then
+            echo "Experiment artifact unavailable; using the previously published validated MAT asset."
+            curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 \
+              "https://github.com/abde72795-star/flight-ticket-helper/releases/download/shinbo-inpaint-models/mat-places512.onnx" \
+              --output "$RUNNER_TEMP/mat-model/mat-places512.onnx"
+            curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 \
+              "https://github.com/abde72795-star/flight-ticket-helper/releases/download/shinbo-inpaint-models/mat-places512.onnx.sha256" \
+              --output "$RUNNER_TEMP/mat-model/mat-places512.onnx.sha256"
+          fi
+
+      - name: Verify MAT checksum, ONNX graph and CPU inference
+        shell: bash
         run: |
-          git clone --depth 1 https://github.com/fenglinglwb/MAT.git "$RUNNER_TEMP/MAT"
-          python shinbo/.github/scripts/export_mat_onnx.py \
-            --mat-root "$RUNNER_TEMP/MAT" \
-            --checkpoint "$RUNNER_TEMP/MAT_Places512_G_fp16.safetensors" \
-            --output "$RUNNER_TEMP/mat-places512.onnx"
-          sha256sum "$RUNNER_TEMP/mat-places512.onnx" | awk '{print $1}' > "$RUNNER_TEMP/mat-places512.onnx.sha256"
-      - name: Upload converted MAT ONNX
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          set -euo pipefail
+          cd "$RUNNER_TEMP/mat-model"
+          echo "a12b068e31214459b61a0916592ac5a478742ae0154975811cdf7c4ec5104642  mat-places512.onnx" | sha256sum --check -
+          python -m pip install --disable-pip-version-check onnx==1.17.0 onnxruntime 'numpy<2'
+          python - <<'PY'
+          import onnx, onnxruntime as ort, numpy as np
+          path = "mat-places512.onnx"
+          onnx.checker.check_model(path)
+          options = ort.SessionOptions()
+          options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+          options.enable_mem_pattern = False
+          session = ort.InferenceSession(path, sess_options=options, providers=["CPUExecutionProvider"])
+          inputs = {x.name: x.shape for x in session.get_inputs()}
+          outputs = {x.name: x.shape for x in session.get_outputs()}
+          print("MAT inputs:", inputs)
+          print("MAT outputs:", outputs)
+          assert inputs == {"image": [1, 3, 512, 512], "hole_mask": [1, 1, 512, 512]}
+          assert outputs == {"inpainted": [1, 3, 512, 512]}
+          image = np.zeros((1, 3, 512, 512), dtype=np.float32)
+          mask = np.zeros((1, 1, 512, 512), dtype=np.float32)
+          mask[:, :, 200:300, 200:300] = 1.0
+          result = session.run(["inpainted"], {"image": image, "hole_mask": mask})[0]
+          assert result.shape == (1, 3, 512, 512), result.shape
+          assert np.isfinite(result).all(), "MAT inference produced NaN/Inf"
+          print("MAT ONNX checker, CPU session creation and inference passed.")
+          PY
+          sha256sum mat-places512.onnx | awk '{print $1}' > mat-places512.onnx.sha256
+
+      - name: Upload validated MAT ONNX for release publishing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Shinbo-MAT-Places512-ONNX
           path: |
-            ${{ runner.temp }}/mat-places512.onnx
-            ${{ runner.temp }}/mat-places512.onnx.sha256
+            ${{ runner.temp }}/mat-model/mat-places512.onnx
+            ${{ runner.temp }}/mat-model/mat-places512.onnx.sha256
           if-no-files-found: error
           retention-days: 14
 
