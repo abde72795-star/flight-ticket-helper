@@ -64,7 +64,7 @@ jobs:
   validate-and-build:
     needs:
       - verify-lama-model
-      - fetch-manga-text-detector
+      - verify-manga-text-detector
       - verify-extra-inpaint-models
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -262,7 +262,7 @@ jobs:
               print(path, "ONNX graph and CPU session creation passed; full inference is left to Android NNAPI/device testing")
           PY
 
-  fetch-manga-text-detector:
+  verify-manga-text-detector:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -296,10 +296,3 @@ jobs:
               print("OUTPUT", x.name, [d.dim_value or d.dim_param for d in x.type.tensor_type.shape.dim])
           PY
 
-      - name: Upload Manga Text Detector model
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Manga-Text-Detector-ONNX-${{ github.sha }}
-          path: model-artifacts/manga-text-detector/
-          if-no-files-found: error
-          retention-days: 14
