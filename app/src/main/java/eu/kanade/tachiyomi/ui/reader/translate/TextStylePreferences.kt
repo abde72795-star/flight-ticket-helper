@@ -51,7 +51,7 @@ class TextStylePreferences(
     fun strokeCustomColor() = preferenceStore.getBoolean("pref_tstyle_stroke_custom", false)
 
     /** Stroke width as a fraction of the text size. */
-    fun strokeWidth() = preferenceStore.getFloat("pref_tstyle_stroke_width", 0.11f)
+    fun strokeWidth() = preferenceStore.getFloat("pref_tstyle_stroke_width", 0.055f)
 
     fun shadowEnabled() = preferenceStore.getBoolean("pref_tstyle_shadow", false)
 

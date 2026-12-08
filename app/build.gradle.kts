@@ -75,7 +75,7 @@ android {
     defaultConfig {
         applicationId = "app.komikku"
 
-        versionCode = 84
+        versionCode = 85
         versionName = "1.14.2"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")

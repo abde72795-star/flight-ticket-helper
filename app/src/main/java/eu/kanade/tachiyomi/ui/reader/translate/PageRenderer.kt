@@ -53,11 +53,11 @@ data class RenderStyle(
 object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
-    const val VERSION = 23 // Translated text copies the colour, weight, outline and shadow of the original lettering
+    const val VERSION = 24 // Stronger readable ink and heavier translated lettering; invalidate older rendered pages
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
-    private const val MIN_MATCHED_WEIGHT = 600 // KMK
+    private const val MIN_MATCHED_WEIGHT = 700 // Never reproduce faint source lettering at a thin weight
     private const val MIN_READABLE_SHARE = 0.024f // KMK
     private const val TITLE_RATIO = 2.2f // KMK
     private const val BUBBLE_MARGIN = 0.08f // KMK
@@ -148,8 +148,8 @@ object PageRenderer {
                 textStyle = textStyle.copy(
                     matchOriginal = true,
                     textColor = TextColorMode.CUSTOM,
-                    customColor = ink.color,
-                    weight = max(min(style.weight, ink.weight), MIN_MATCHED_WEIGHT), // KMK: never lighter than semi-bold, thin copies looked faded
+                    customColor = ensureReadableInk(ink.color, p.background), // Preserve hue, but raise contrast when source ink is washed out
+                    weight = max(style.weight.coerceIn(700, 800), MIN_MATCHED_WEIGHT), // Keep translated lettering bold even when the source scan is faint
                     strokeEnabled = textStyle.strokeEnabled || ink.outline != null,
                     strokeColor = ink.outline ?: textStyle.strokeColor,
                     strokeWidth = if (ink.outline != null) ink.outlineWidth else textStyle.strokeWidth,
@@ -400,6 +400,45 @@ object PageRenderer {
     private fun luminance(color: Int): Double =
         0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)
 
+    private fun linearChannel(value: Int): Double {
+        val channel = value / 255.0
+        return if (channel <= 0.04045) channel / 12.92 else Math.pow((channel + 0.055) / 1.055, 2.4)
+    }
+
+    private fun relativeLuminance(color: Int): Double =
+        0.2126 * linearChannel(Color.red(color)) +
+            0.7152 * linearChannel(Color.green(color)) +
+            0.0722 * linearChannel(Color.blue(color))
+
+    private fun contrastRatio(foreground: Int, background: Int): Double {
+        val a = relativeLuminance(foreground)
+        val b = relativeLuminance(background)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    /** Preserve the ink hue while correcting washed-out colour to readable contrast. */
+    internal fun ensureReadableInk(color: Int, background: Int, minimumRatio: Double = 4.5): Int {
+        val opaque = Color.rgb(Color.red(color), Color.green(color), Color.blue(color))
+        if (contrastRatio(opaque, background) >= minimumRatio) return opaque
+        val target = if (contrastRatio(Color.BLACK, background) >= contrastRatio(Color.WHITE, background)) Color.BLACK else Color.WHITE
+        var low = 0.0
+        var high = 1.0
+        repeat(18) {
+            val amount = (low + high) / 2.0
+            val candidate = Color.rgb(
+                (Color.red(opaque) + (Color.red(target) - Color.red(opaque)) * amount).toInt().coerceIn(0, 255),
+                (Color.green(opaque) + (Color.green(target) - Color.green(opaque)) * amount).toInt().coerceIn(0, 255),
+                (Color.blue(opaque) + (Color.blue(target) - Color.blue(opaque)) * amount).toInt().coerceIn(0, 255),
+            )
+            if (contrastRatio(candidate, background) >= minimumRatio) high = amount else low = amount
+        }
+        return Color.rgb(
+            (Color.red(opaque) + (Color.red(target) - Color.red(opaque)) * high).toInt().coerceIn(0, 255),
+            (Color.green(opaque) + (Color.green(target) - Color.green(opaque)) * high).toInt().coerceIn(0, 255),
+            (Color.blue(opaque) + (Color.blue(target) - Color.blue(opaque)) * high).toInt().coerceIn(0, 255),
+        )
+    }
+
     internal fun pickTextColor(background: Int, mode: TextColorMode): Int = when (mode) {
         TextColorMode.BLACK -> Color.BLACK
         TextColorMode.WHITE -> Color.WHITE
@@ -440,10 +479,10 @@ object PageRenderer {
     /** Keep Arabic outlines proportional and prevent heavy joins at small sizes. */
     internal fun effectiveStrokeWidth(text: String, textSize: Float, configuredWidth: Float, wide: Boolean = false): Float {
         return if (text.any { isArabicChar(it.code) }) {
-            // KMK: a wider outline is allowed when copying the page's own outlined lettering
-            max(0.65f, textSize * configuredWidth.coerceIn(0.025f, if (wide) 0.12f else 0.07f))
+            // Keep Arabic joins and counters open: use a narrow outline, never a heavy halo.
+            max(0.55f, textSize * configuredWidth.coerceIn(0.025f, if (wide) 0.065f else 0.05f))
         } else {
-            max(1f, textSize * configuredWidth)
+            max(0.8f, textSize * configuredWidth.coerceIn(0.035f, 0.055f))
         }
     }
 
