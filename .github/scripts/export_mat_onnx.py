@@ -108,21 +108,23 @@ def main():
     # the side from the statically traced token count N and materialize it as
     # a Python integer before reshape. The same function is used for feature
     # tensors and attention masks, all of which have square spatial grids.
-    old_token2feature = """def token2feature(x, x_size):
-    B, N, C = x.shape
-    h, w = x_size
-    x = x.permute(0, 2, 1).reshape(B, C, h, w)
-    return x"""
-    new_token2feature = """def token2feature(x, x_size):
-    B, N, C = (int(v) for v in x.shape)
-    side = int(N ** 0.5)
-    if side * side != N:
-        raise RuntimeError(f"MAT Places512 token grid is not square: N={N}")
-    x = x.permute(0, 2, 1).reshape(B, C, side, side)
-    return x"""
-    if old_token2feature not in mat_source:
-        raise RuntimeError("MAT token2feature static-grid patch target changed")
-    mat_source = mat_source.replace(old_token2feature, new_token2feature, 1)
+    import re
+    token_start = mat_source.find("def token2feature(")
+    if token_start < 0:
+        raise RuntimeError("MAT token2feature() function was not found")
+    token_end = mat_source.find("\\ndef ", token_start + 1)
+    if token_end < 0:
+        token_end = len(mat_source)
+    token_body = mat_source[token_start:token_end]
+    token_body, replacements = re.subn(
+        r"(?m)^([ \\t]*)x\\s*=\\s*x\\.permute\\(0,\\s*2,\\s*1\\)\\.reshape\\(B,\\s*C,\\s*h,\\s*w\\)\\s*$",
+        r"\\1side = int(N ** 0.5)\\n\\1if side * side != N:\\n\\1    raise RuntimeError(f\\"MAT Places512 token grid is not square: N={N}\\")\\n\\1x = x.permute(0, 2, 1).reshape(B, C, side, side)",
+        token_body,
+        count=1,
+    )
+    if replacements != 1:
+        raise RuntimeError("MAT token2feature reshape expression was not found exactly once")
+    mat_source = mat_source[:token_start] + token_body + mat_source[token_end:]
 
     # feature2token() receives a fixed 512px feature map. The upstream
     # x.view(B, C, -1) asks the legacy exporter to infer the flattened spatial
