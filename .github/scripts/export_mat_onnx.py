@@ -148,6 +148,27 @@ def main():
     mask[:, :, 160:352, 144:368] = 1
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
+    # The legacy TorchScript exporter can lose the static output dimensions of
+    # reshape/view nodes even when their shape argument is a constant. MAT then
+    # fails in the next Conv because ONNX cannot infer the feature-map channels.
+    # Preserve the explicit fixed dimensions on those ONNX values.
+    from torch.onnx import register_custom_op_symbolic
+    from torch.onnx.symbolic_helper import parse_args
+
+    @parse_args("v", "is")
+    def reshape_with_static_type(g, tensor, shape):
+        shape_tensor = g.op(
+            "Constant",
+            value_t=torch.tensor(shape, dtype=torch.long),
+        )
+        result = g.op("Reshape", tensor, shape_tensor)
+        if all(int(dimension) >= 0 for dimension in shape):
+            result.setType(tensor.type().with_sizes(list(shape)))
+        return result
+
+    register_custom_op_symbolic("aten::reshape", reshape_with_static_type, 17)
+    register_custom_op_symbolic("aten::view", reshape_with_static_type, 17)
+
     torch.onnx.export(
         wrapper, (image, mask), str(output),
         input_names=["image", "hole_mask"], output_names=["inpainted"],
