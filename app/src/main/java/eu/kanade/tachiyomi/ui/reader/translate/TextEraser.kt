@@ -150,14 +150,14 @@ internal object TextEraser {
     }
 
     /** Rebuilds the art under the text in [area]. False when it could not, so the caller fills instead. */
-    fun erase(bitmap: Bitmap, area: Rect): Boolean {
+    fun erase(bitmap: Bitmap, area: Rect, ocrLines: List<Rect> = listOf(area)): Boolean {
         if (area.width() < 4 || area.height() < 4 || !available) return false
-        return runCatching { inpaint(bitmap, area) }
+        return runCatching { inpaint(bitmap, area, ocrLines) }
             .onFailure { logcat(LogPriority.WARN, it) { "Could not restore the background under a text block" } }
             .getOrDefault(false)
     }
 
-    private fun inpaint(bitmap: Bitmap, area: Rect): Boolean {
+    private fun inpaint(bitmap: Bitmap, area: Rect, ocrLines: List<Rect>): Boolean {
         val outer = Rect(area).apply { inset(-CONTEXT_PX, -CONTEXT_PX) }
         if (!outer.intersect(0, 0, bitmap.width, bitmap.height)) return false
         val inside = org.opencv.core.Rect(
@@ -218,6 +218,19 @@ internal object TextEraser {
             val mask = Mat.zeros(found.size(), found.type()).also { mats.add(it) }
             val target = mask.submat(inside).also { mats.add(it) }
             kept.copyTo(target)
+            // Use every OCR line as a geometric guard, not only the union rectangle supplied by
+            // the renderer. This keeps fragmented/short line detections from leaving stray glyphs
+            // while preventing the adaptive threshold from expanding into unrelated artwork.
+            val lineGuard = Mat.zeros(mask.size(), mask.type()).also { mats.add(it) }
+            val guardRects = (ocrLines.ifEmpty { listOf(area) } + area).mapNotNull { line ->
+                val left = (line.left - outer.left - LINE_GUARD_MARGIN).coerceIn(0, mask.cols())
+                val top = (line.top - outer.top - LINE_GUARD_MARGIN).coerceIn(0, mask.rows())
+                val right = (line.right - outer.left + LINE_GUARD_MARGIN).coerceIn(0, mask.cols())
+                val bottom = (line.bottom - outer.top + LINE_GUARD_MARGIN).coerceIn(0, mask.rows())
+                if (right <= left || bottom <= top) null else org.opencv.core.Rect(left, top, right-left, bottom-top)
+            }
+            guardRects.forEach { lineGuard.submat(it).also { sub -> mats.add(sub) }.setTo(Scalar(255.0)) }
+            Core.bitwise_and(mask, lineGuard, mask)
             if (Core.countNonZero(mask) == 0) return false
             // Take in the soft edges around each letter; small blocks use a gentler grow and radius.
             val small = min(area.width(), area.height()) < SMALL_BLOCK_PX
@@ -280,6 +293,7 @@ internal object TextEraser {
         }
     }
 
+    private const val LINE_GUARD_MARGIN = 5
     private const val FLAT_DIFFERENCE = 36
     private const val FLAT_SHARE = 0.85
     private const val CONTEXT_PX = 12

@@ -74,7 +74,10 @@ internal object LamaEraser {
     }
 
     fun isDownloaded(model: InpaintModel) =
-        model == InpaintModel.OPENCV || fileOf(model).let { it.isFile && it.length() > 0 }
+        model == InpaintModel.OPENCV || fileOf(model).let { file ->
+            file.isFile && file.length() > 0 &&
+                runCatching { sha256(file) == model.sha256 }.getOrDefault(false)
+        }
 
     /** Downloads the model once; [onReady] runs when it is on disk and its hash matches. */
     fun prepare(model: InpaintModel, onReady: () -> Unit) {
@@ -102,6 +105,9 @@ internal object LamaEraser {
             }
         }
     }
+
+    private fun sha256(file: File): String =
+        MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
 
     private fun download(model: InpaintModel, target: File) {
         val client = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()

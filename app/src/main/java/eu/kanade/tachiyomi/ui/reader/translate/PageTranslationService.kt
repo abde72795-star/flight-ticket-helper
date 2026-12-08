@@ -752,7 +752,7 @@ object PageTranslationService {
                             cleanBackground.erase("$imageHash-opencv", page, area) { missing ->
                                 runBlocking { renderGate.yieldTo(priority) }
                                 val started = System.nanoTime()
-                                TextEraser.erase(page, missing).also {
+                                TextEraser.erase(page, missing, texts).also {
                                     if (it) {
                                         openCvNanos += System.nanoTime() - started
                                         openCvRestored++

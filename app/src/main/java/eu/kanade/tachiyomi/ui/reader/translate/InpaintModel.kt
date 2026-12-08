@@ -22,6 +22,22 @@ enum class InpaintModel(
         "4512adab295ee5a5e02ccd1bdf8d45dccbac88309d9cff1532ffd5de876f02a4",
         198,
     ),
+    AOT_GAN(
+        "aot_gan",
+        "AOT-GAN",
+        "aot-gan.onnx",
+        "https://huggingface.co/qualcomm/AOT-GAN/resolve/33414c3d1d4b5fbafef7f45024be77dbc82885f2/AOT-GAN.onnx",
+        "f9215765a621ef5eecbd4626fef064980694436a63669a9852bbd9658b7915eb",
+        59,
+    ),
+    MANGA_LAMA(
+        "manga_lama",
+        "Manga-LaMa",
+        "lama-manga-dynamic.onnx",
+        "https://huggingface.co/ogkalu/lama-manga-onnx-dynamic/resolve/9d94974be5c63076323ec7f3a22f487f5f859934/lama-manga-dynamic.onnx",
+        "de31ffa5ba26916b8ea35319f6c12151ff9654d4261bccf0583a69bb095315f9",
+        197,
+    ),
     ;
 
     /** The next choice in the endless cycle; negative [step] goes back. */
