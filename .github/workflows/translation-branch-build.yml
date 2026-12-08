@@ -28,8 +28,8 @@ permissions:
 
 concurrency:
   # Give every pushed revision its own group: GitHub otherwise replaces older pending runs.
-  group: translation-branch-build-${{ github.run_id }}
-  cancel-in-progress: false
+  group: translation-branch-build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify-lama-model:
