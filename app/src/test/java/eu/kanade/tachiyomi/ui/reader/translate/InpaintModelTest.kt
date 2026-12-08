@@ -31,6 +31,6 @@ class InpaintModelTest {
     @Test
     fun `MAT remains a separate personal testing engine`() {
         InpaintModel.fromId("mat") shouldBe InpaintModel.MAT
-        InpaintModel.MAT.megabytes shouldBe 125
+        InpaintModel.MAT.megabytes shouldBe 250
     }
 }

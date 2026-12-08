@@ -412,7 +412,7 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     }
     if (shown == InpaintModel.MAT) {
         Text(
-            "MAT Places512 · للاختبار الشخصي غير التجاري فقط (CC BY-NC 4.0)",
+            "MAT Places512 · نحو 250MB · للاختبار الشخصي غير التجاري فقط (CC BY-NC 4.0)",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 10.sp,
         )

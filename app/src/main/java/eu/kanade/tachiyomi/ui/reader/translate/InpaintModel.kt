@@ -28,7 +28,7 @@ enum class InpaintModel(
         "mat-places512.onnx",
         "https://github.com/abde72795-star/flight-ticket-helper/releases/download/shinbo-inpaint-models/mat-places512.onnx",
         "",
-        125,
+        250,
     ),
     AOT_GAN(
         "aot_gan",
