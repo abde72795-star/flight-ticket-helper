@@ -271,10 +271,16 @@ internal object LamaEraser {
             val red = (p shr 16 and 0xFF) / 255f
             val green = (p shr 8 and 0xFF) / 255f
             val blue = (p and 0xFF) / 255f
-            if (model == InpaintModel.MAT || model == InpaintModel.AOT_GAN) {
+            if (model == InpaintModel.MAT) {
                 image[i] = red * 2f - 1f
                 image[plane + i] = green * 2f - 1f
                 image[plane * 2 + i] = blue * 2f - 1f
+            } else if (model == InpaintModel.AOT_GAN) {
+                // Official AOT-GAN inference uses image*(1-mask)+mask, with holes set to +1.
+                val hole = mask[i] > 0f
+                image[i] = if (hole) 1f else red * 2f - 1f
+                image[plane + i] = if (hole) 1f else green * 2f - 1f
+                image[plane * 2 + i] = if (hole) 1f else blue * 2f - 1f
             } else if (mask[i] == 0f) {
                 image[i] = red
                 image[plane + i] = green
