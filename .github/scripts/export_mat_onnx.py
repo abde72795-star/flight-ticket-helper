@@ -31,10 +31,15 @@ def main():
         if state and all(key.startswith(prefix) for key in state):
             state = {key[len(prefix):]: value for key, value in state.items()}
     missing, unexpected = generator.load_state_dict(state, strict=False)
-    if missing or unexpected:
+    # The public FP16 mirror intentionally omits StyleGAN noise buffers/strengths.
+    # The upstream architecture initializes every omitted noise_strength to zero, so
+    # these buffers are inert with noise_mode="const" and are safe to retain as defaults.
+    allowed_missing = [key for key in missing if key.endswith(".noise_strength") or key.endswith(".noise_const")]
+    unexpected_state = [key for key in unexpected]
+    if len(allowed_missing) != len(missing) or unexpected_state:
         raise RuntimeError(
             f"MAT checkpoint mismatch: missing={len(missing)} unexpected={len(unexpected)}; "
-            f"missing sample={missing[:8]}, unexpected sample={unexpected[:8]}"
+            f"missing sample={missing[:8]}, unexpected sample={unexpected_state[:8]}"
         )
     generator.eval().requires_grad_(False)
 
