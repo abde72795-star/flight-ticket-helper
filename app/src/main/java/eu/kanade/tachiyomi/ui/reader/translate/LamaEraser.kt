@@ -261,13 +261,41 @@ internal object LamaEraser {
             inpaint(model, open(model), bitmap, area, texts)
             _failed.update { it - model }
             true
-        } catch (e: Throwable) {
-            // Includes running out of memory: the page is then restored the old way.
-            logcat(LogPriority.WARN, e) { "The model could not restore a text block" }
-            session?.takeIf { it.first == model }?.second?.close()
-            if (session?.first == model) session = null
-            _failed.update { it + model }
-            false
+        } catch (acceleratedError: Throwable) {
+            // Some ONNX operators create a session on NNAPI but fail only at inference time.
+            // Retry those on CPU once; genuine memory-allocation failures go straight to OpenCV
+            // instead of risking a second, even larger allocation.
+            val message = acceleratedError.message.orEmpty()
+            val memoryFailure = acceleratedError is OutOfMemoryError ||
+                message.contains("allocate", ignoreCase = true) ||
+                message.contains("out of memory", ignoreCase = true)
+            val cpuRecovered = if (memoryFailure) {
+                false
+            } else {
+                runCatching {
+                    session?.takeIf { it.first == model }?.second?.close()
+                    session = null
+                    val cpu = OrtSession.SessionOptions().use { options ->
+                        options.setIntraOpNumThreads(4)
+                        options.setInterOpNumThreads(1)
+                        OrtEnvironment.getEnvironment().createSession(fileOf(model).absolutePath, options)
+                    }
+                    session = model to cpu
+                    inpaint(model, cpu, bitmap, area, texts)
+                }.onFailure {
+                    logcat(LogPriority.WARN, it) { "CPU fallback could not restore the text block" }
+                }.getOrDefault(false)
+            }
+            if (cpuRecovered) {
+                _failed.update { it - model }
+                true
+            } else {
+                logcat(LogPriority.WARN, acceleratedError) { "The model could not restore a text block; OpenCV will take over" }
+                session?.takeIf { it.first == model }?.second?.close()
+                if (session?.first == model) session = null
+                _failed.update { it + model }
+                false
+            }
         }
     }
 
