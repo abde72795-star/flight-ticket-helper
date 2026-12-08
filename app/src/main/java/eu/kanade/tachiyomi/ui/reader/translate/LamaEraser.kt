@@ -215,22 +215,12 @@ internal object LamaEraser {
             open.close()
             session = null
         }
-        val modelPath = fileOf(model).absolutePath
-        // Prefer NNAPI on supported phones; retain a CPU fallback for unsupported graph operators.
-        val accelerated = runCatching {
-            OrtSession.SessionOptions().use { options ->
-                options.setIntraOpNumThreads(4)
-                options.setInterOpNumThreads(1)
-                options.addNnapi()
-                OrtEnvironment.getEnvironment().createSession(modelPath, options)
-            }
-        }.onFailure {
-            logcat(LogPriority.INFO, it) { "NNAPI LaMa session unavailable; using CPU execution" }
-        }.getOrNull()
-        val created = accelerated ?: OrtSession.SessionOptions().use { options ->
+        // CPU only: NNAPI crashed its system driver (DEAD_OBJECT) and failed on GATHER
+        // with a negative index on an SM-G996N running Android 15.
+        val created = OrtSession.SessionOptions().use { options ->
             options.setIntraOpNumThreads(4)
             options.setInterOpNumThreads(1)
-            OrtEnvironment.getEnvironment().createSession(modelPath, options)
+            OrtEnvironment.getEnvironment().createSession(fileOf(model).absolutePath, options)
         }
         return created.also { session = model to it }
     }
@@ -261,42 +251,12 @@ internal object LamaEraser {
             inpaint(model, open(model), bitmap, area, texts)
             _failed.update { it - model }
             true
-        } catch (acceleratedError: Throwable) {
-            // Some ONNX operators create a session on NNAPI but fail only at inference time.
-            // Retry those on CPU once; genuine memory-allocation failures go straight to OpenCV
-            // instead of risking a second, even larger allocation.
-            val message = acceleratedError.message.orEmpty()
-            val memoryFailure = acceleratedError is OutOfMemoryError ||
-                message.contains("allocate", ignoreCase = true) ||
-                message.contains("out of memory", ignoreCase = true)
-            val cpuRecovered = if (memoryFailure) {
-                false
-            } else {
-                runCatching {
-                    session?.takeIf { it.first == model }?.second?.close()
-                    session = null
-                    val cpu = OrtSession.SessionOptions().use { options ->
-                        options.setIntraOpNumThreads(4)
-                        options.setInterOpNumThreads(1)
-                        OrtEnvironment.getEnvironment().createSession(fileOf(model).absolutePath, options)
-                    }
-                    session = model to cpu
-                    inpaint(model, cpu, bitmap, area, texts)
-                    true
-                }.onFailure {
-                    logcat(LogPriority.WARN, it) { "CPU fallback could not restore the text block" }
-                }.getOrDefault(false)
-            }
-            if (cpuRecovered) {
-                _failed.update { it - model }
-                true
-            } else {
-                logcat(LogPriority.WARN, acceleratedError) { "The model could not restore a text block; OpenCV will take over" }
-                session?.takeIf { it.first == model }?.second?.close()
-                if (session?.first == model) session = null
-                _failed.update { it + model }
-                false
-            }
+        } catch (error: Throwable) {
+            logcat(LogPriority.WARN, error) { "The model could not restore a text block; OpenCV will take over" }
+            session?.takeIf { it.first == model }?.second?.close()
+            if (session?.first == model) session = null
+            _failed.update { it + model }
+            false
         }
     }
 
