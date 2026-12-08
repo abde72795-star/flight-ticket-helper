@@ -38,6 +38,14 @@ enum class InpaintModel(
         "de31ffa5ba26916b8ea35319f6c12151ff9654d4261bccf0583a69bb095315f9",
         197,
     ),
+    MAT(
+        "mat",
+        "MAT Places512 · تجريبي شخصي",
+        "mat-places512.onnx",
+        "https://github.com/abde72795-star/flight-ticket-helper/releases/download/shinbo-inpaint-models/mat-places512.onnx",
+        "",
+        125,
+    ),
     ;
 
     /** The next choice in the endless cycle; negative [step] goes back. */

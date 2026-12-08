@@ -74,13 +74,21 @@ internal object LamaEraser {
         _times.update { it + (model to text) }
     }
 
+    private fun expectedSha256(model: InpaintModel): String {
+        if (model.sha256.isNotBlank()) return model.sha256
+        val sidecar = File(fileOf(model).parentFile, fileOf(model).name + ".sha256")
+        return sidecar.takeIf { it.isFile }?.readText()?.trim()?.substringBefore(' ')
+            ?.takeIf { it.matches(Regex("[a-fA-F0-9]{64}")) }.orEmpty()
+    }
+
     fun isDownloaded(model: InpaintModel): Boolean {
         if (model == InpaintModel.OPENCV) return true
         val file = fileOf(model)
         if (!file.isFile || file.length() <= 0L) return false
         if (model in verified) return true
-        val valid = runCatching { sha256(file) == model.sha256 }.getOrDefault(false)
-        if (valid) verified.add(model) else file.delete()
+        val expected = expectedSha256(model)
+        val valid = expected.isNotBlank() && runCatching { sha256(file) == expected }.getOrDefault(false)
+        if (valid) verified.add(model) else if (expected.isNotBlank()) file.delete()
         return valid
     }
 
@@ -97,8 +105,12 @@ internal object LamaEraser {
             try {
                 target.parentFile?.mkdirs()
                 report(model, "جار تنزيل النموذج...")
-                download(model, part)
+                val expected = if (model.sha256.isNotBlank()) model.sha256 else downloadExpectedHash(model, target)
+                download(model, part, expected)
                 check(part.renameTo(target)) { "تعذر حفظ النموذج" }
+                if (model.sha256.isBlank()) {
+                    File(target.parentFile, target.name + ".sha256").writeText(expected)
+                }
                 verified.add(model)
                 report(model, "")
                 onReady()
@@ -127,7 +139,18 @@ internal object LamaEraser {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun download(model: InpaintModel, target: File) {
+    private fun downloadExpectedHash(model: InpaintModel, target: File): String {
+        val client = OkHttpClient.Builder().readTimeout(30, TimeUnit.SECONDS).build()
+        val sidecarUrl = model.url + ".sha256"
+        val value = client.newCall(Request.Builder().url(sidecarUrl).build()).execute().use { response ->
+            check(response.isSuccessful) { "تعذر جلب بصمة MAT: HTTP ${response.code}" }
+            checkNotNull(response.body).string().trim().substringBefore(' ')
+        }
+        check(value.matches(Regex("[a-fA-F0-9]{64}"))) { "بصمة MAT غير صالحة" }
+        return value.lowercase(Locale.ROOT)
+    }
+
+    private fun download(model: InpaintModel, target: File, expectedHash: String) {
         val client = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()
         val digest = MessageDigest.getInstance("SHA-256")
         client.newCall(Request.Builder().url(model.url).build()).execute().use { response ->
@@ -154,7 +177,7 @@ internal object LamaEraser {
             }
         }
         val hash = digest.digest().joinToString("") { "%02x".format(it) }
-        check(hash == model.sha256) { "بصمة الملف مختلفة: ${hash.take(12)}" }
+        check(hash == expectedHash) { "بصمة الملف مختلفة: ${hash.take(12)}" }
     }
 
     /** Frees the model memory when OpenCV is chosen again. */
@@ -214,7 +237,7 @@ internal object LamaEraser {
     fun erase(model: InpaintModel, bitmap: Bitmap, area: Rect, texts: List<Rect>): Boolean {
         if (model == InpaintModel.OPENCV || area.width() < 4 || area.height() < 4 || !isDownloaded(model)) return false
         return try {
-            inpaint(open(model), bitmap, area, texts)
+            inpaint(model, open(model), bitmap, area, texts)
             _failed.update { it - model }
             true
         } catch (e: Throwable) {
@@ -225,7 +248,7 @@ internal object LamaEraser {
         }
     }
 
-    private fun inpaint(session: OrtSession, bitmap: Bitmap, area: Rect, texts: List<Rect>) {
+    private fun inpaint(model: InpaintModel, session: OrtSession, bitmap: Bitmap, area: Rect, texts: List<Rect>) {
         val c = cropFor(area.left, area.top, area.right, area.bottom, bitmap.width, bitmap.height)
         val crop = Rect(c[0], c[1], c[2], c[3])
         val small = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
@@ -244,11 +267,19 @@ internal object LamaEraser {
             for (y in top until bottom) mask.fill(1f, y * SIZE + left, y * SIZE + right.coerceAtLeast(left))
         }
         for (i in 0 until plane) {
-            if (mask[i] > 0f) continue
             val p = pixels[i]
-            image[i] = (p shr 16 and 0xFF) / 255f
-            image[plane + i] = (p shr 8 and 0xFF) / 255f
-            image[plane * 2 + i] = (p and 0xFF) / 255f
+            val red = (p shr 16 and 0xFF) / 255f
+            val green = (p shr 8 and 0xFF) / 255f
+            val blue = (p and 0xFF) / 255f
+            if (model == InpaintModel.MAT) {
+                image[i] = red * 2f - 1f
+                image[plane + i] = green * 2f - 1f
+                image[plane * 2 + i] = blue * 2f - 1f
+            } else if (mask[i] == 0f) {
+                image[i] = red
+                image[plane + i] = green
+                image[plane * 2 + i] = blue
+            }
         }
 
         val environment = OrtEnvironment.getEnvironment()
@@ -270,8 +301,9 @@ internal object LamaEraser {
                 val out = FloatArray(plane * 3)
                 buffer.get(out)
                 // Exports differ: some answer in 0..1, others in 0..255.
-                val scale = if (out.max() <= 1.5f) 255f else 1f
-                fun channel(i: Int) = (out[i] * scale).toInt().coerceIn(0, 255)
+                val matOutput = model == InpaintModel.MAT
+                val scale = if (matOutput) 127.5f else if (out.max() <= 1.5f) 255f else 1f
+                fun channel(i: Int) = ((if (matOutput) out[i] + 1f else out[i]) * scale).toInt().coerceIn(0, 255)
                 for (i in 0 until plane) {
                     pixels[i] = -0x1000000 or (channel(i) shl 16) or (channel(plane + i) shl 8) or channel(plane * 2 + i)
                 }
