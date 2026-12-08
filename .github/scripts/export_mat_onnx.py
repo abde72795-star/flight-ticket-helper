@@ -51,6 +51,21 @@ def main():
     if old_slice not in upfirdn_source:
         raise RuntimeError("MAT upfirdn2d export patch target changed")
     upfirdn.write_text(upfirdn_source.replace(old_slice, new_slice, 1))
+    # The MAT checkpoint and Android graph are fixed to 512x512. Always use the
+    # precomputed Swin attention masks for that resolution; tracing the dynamic-size
+    # calculate_mask() branch emits tensor index_put/scatter operations that legacy
+    # ONNX export cannot shape-infer.
+    mat_network = mat_root / "networks" / "mat.py"
+    mat_source = mat_network.read_text()
+    old_attention = """        if self.input_resolution == x_size:
+            attn_windows, mask_windows = self.attn(x_windows, mask_windows, mask=self.attn_mask)  # nW*B, window_size*window_size, C
+        else:
+            attn_windows, mask_windows = self.attn(x_windows, mask_windows, mask=self.calculate_mask(x_size).to(x.device))  # nW*B, window_size*window_size, C"""
+    new_attention = """        # Fixed 512x512 ONNX export: use the registered precomputed attention mask.
+        attn_windows, mask_windows = self.attn(x_windows, mask_windows, mask=self.attn_mask)"""
+    if old_attention not in mat_source:
+        raise RuntimeError("MAT fixed-resolution attention-mask patch target changed")
+    mat_network.write_text(mat_source.replace(old_attention, new_attention, 1))
     from networks.mat import Generator
 
     torch.manual_seed(20261208)
