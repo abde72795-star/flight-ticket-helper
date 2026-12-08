@@ -180,6 +180,14 @@ internal object LamaEraser {
         check(hash == expectedHash) { "بصمة الملف مختلفة: ${hash.take(12)}" }
     }
 
+    /** Clears a failed-model latch when the user deliberately selects that engine again. */
+    @Synchronized
+    fun retry(model: InpaintModel) {
+        _failed.update { it - model }
+        session?.takeIf { it.first == model }?.second?.close()
+        if (session?.first == model) session = null
+    }
+
     /** Frees the model memory when OpenCV is chosen again. */
     fun release() {
         scope.launch {
@@ -235,7 +243,9 @@ internal object LamaEraser {
      */
     @Synchronized
     fun erase(model: InpaintModel, bitmap: Bitmap, area: Rect, texts: List<Rect>): Boolean {
-        if (model == InpaintModel.OPENCV || area.width() < 4 || area.height() < 4 || !isDownloaded(model)) return false
+        if (model == InpaintModel.OPENCV || model in _failed.value ||
+            area.width() < 4 || area.height() < 4 || !isDownloaded(model)
+        ) return false
         return try {
             inpaint(model, open(model), bitmap, area, texts)
             _failed.update { it - model }
@@ -243,6 +253,8 @@ internal object LamaEraser {
         } catch (e: Throwable) {
             // Includes running out of memory: the page is then restored the old way.
             logcat(LogPriority.WARN, e) { "The model could not restore a text block" }
+            session?.takeIf { it.first == model }?.second?.close()
+            if (session?.first == model) session = null
             _failed.update { it + model }
             false
         }

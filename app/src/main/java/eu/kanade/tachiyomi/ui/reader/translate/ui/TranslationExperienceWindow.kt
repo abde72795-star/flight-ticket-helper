@@ -381,6 +381,7 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     fun apply(model: InpaintModel) {
         if (preference.get() == model.id) return
         preference.set(model.id)
+        LamaEraser.retry(model)
         if (model == InpaintModel.OPENCV) LamaEraser.release()
     }
     LaunchedEffect(shown) {
@@ -438,6 +439,7 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
         )
     }
     PopupButton("أعد القياس") {
+        LamaEraser.retry(shown)
         PageTranslationService.clearRestorations()
         redraw()
     }
