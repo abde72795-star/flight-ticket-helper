@@ -82,15 +82,44 @@ def main():
     # tuples to Python ints so legacy ONNX tracing does not turn reshapes into unknown
     # dimensions before the following convolutions.
     mat_source = re.sub(
-        r"(?m)^(\\s*)([A-Za-z_]\\w*(?:\\s*,\\s*[A-Za-z_]\\w*){1,3})\\s*=\\s*x\\.shape\\s*$",
+        r"(?m)^(\s*)([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*){1,3})\s*=\s*x\\.shape\s*$",
         lambda match: f"{match.group(1)}{match.group(2)} = (int(v) for v in x.shape)",
         mat_source,
     )
     mat_source = re.sub(
-        r"(?m)^(\\s*)([A-Za-z_]\\w*(?:\\s*,\\s*[A-Za-z_]\\w*){1,3})\\s*=\\s*x_size\\s*$",
+        r"(?m)^(\s*)([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*){1,3})\s*=\s*x_size\s*$",
         lambda match: f"{match.group(1)}{match.group(2)} = tuple(int(v) for v in x_size)",
         mat_source,
     )
+    # The fixed 512x512 export must retain concrete B/N/C/H/W values through
+    # token-to-feature reshapes. The upstream tuple unpacking leaves symbolic
+    # dimensions in the legacy exporter, which then cannot infer Conv2d kernels.
+    old_token2feature = """def token2feature(x, x_size):
+    B, N, C = x.shape
+    h, w = x_size
+    x = x.permute(0, 2, 1).reshape(B, C, h, w)
+    return x"""
+    new_token2feature = """def token2feature(x, x_size):
+    B, N, C = (int(v) for v in x.shape)
+    h, w = (int(v) for v in x_size)
+    x = x.permute(0, 2, 1).reshape(B, C, h, w)
+    return x"""
+    if old_token2feature not in mat_source:
+        raise RuntimeError("MAT token2feature static-shape patch target changed")
+    mat_source = mat_source.replace(old_token2feature, new_token2feature, 1)
+
+    old_feature2token = """def feature2token(x):
+    B, C, H, W = x.shape
+    x = x.view(B, C, -1).transpose(1, 2)
+    return x"""
+    new_feature2token = """def feature2token(x):
+    B, C, H, W = (int(v) for v in x.shape)
+    x = x.reshape(B, C, H * W).transpose(1, 2)
+    return x"""
+    if old_feature2token not in mat_source:
+        raise RuntimeError("MAT feature2token static-shape patch target changed")
+    mat_source = mat_source.replace(old_feature2token, new_feature2token, 1)
+
     old_attention = """        if self.input_resolution == x_size:
             attn_windows, mask_windows = self.attn(x_windows, mask_windows, mask=self.attn_mask)  # nW*B, window_size*window_size, C
         else:
