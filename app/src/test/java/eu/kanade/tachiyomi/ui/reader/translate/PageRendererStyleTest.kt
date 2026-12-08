@@ -1,8 +1,5 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
-import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.Rect
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 import kotlin.math.abs
@@ -27,19 +24,18 @@ class PageRendererStyleTest {
 
     @Test
     fun `ink sampling uses solid glyph interior and ignores contrasting outline`() {
-        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
-        try {
-            bitmap.eraseColor(Color.WHITE)
-            // A dark outline surrounds a blue fill. The extracted colour must come from the fill.
-            for (y in 8 until 24) for (x in 8 until 24) {
-                val border = x < 10 || x >= 22 || y < 10 || y >= 22
-                bitmap.setPixel(x, y, if (border) Color.BLACK else Color.rgb(30, 90, 210))
-            }
-
-            PageRenderer.sampleInk(bitmap, Rect(4, 4, 28, 28), Color.WHITE)?.color shouldBe Color.rgb(30, 90, 210)
-        } finally {
-            bitmap.recycle()
+        // Pure ARGB pixel buffer: no Android Bitmap calls in a host-JVM unit test.
+        val white = 0xFFFFFFFF.toInt()
+        val black = 0xFF000000.toInt()
+        val blue = 0xFF1E5AD2.toInt()
+        val pixels = IntArray(24 * 24) { white }
+        // A dark outline surrounds a blue fill. The extracted colour must come from the fill.
+        for (y in 4 until 20) for (x in 4 until 20) {
+            val border = x < 6 || x >= 18 || y < 6 || y >= 18
+            pixels[y * 24 + x] = if (border) black else blue
         }
+
+        PageRenderer.sampleInkPixels(pixels, 24, 24, white) shouldBe blue
     }
 
     @Test

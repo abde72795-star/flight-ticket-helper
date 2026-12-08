@@ -166,26 +166,38 @@ object PageRenderer {
     /** The only source property retained: a representative colour from solid glyph pixels. */
     internal class Ink(val color: Int)
 
-    private fun colourGap(a: Int, b: Int) =
-        abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))
+    private fun channelRed(color: Int) = (color ushr 16) and 0xFF
+    private fun channelGreen(color: Int) = (color ushr 8) and 0xFF
+    private fun channelBlue(color: Int) = color and 0xFF
 
-    /** Excludes low-contrast antialiased pixels and favours pixels deep inside glyph masks. */
+    private fun colourGap(a: Int, b: Int) =
+        abs(channelRed(a) - channelRed(b)) +
+            abs(channelGreen(a) - channelGreen(b)) +
+            abs(channelBlue(a) - channelBlue(b))
+
+    /** Android Bitmap adapter; the sampling algorithm below is pure JVM code and directly testable. */
     internal fun sampleInk(bitmap: Bitmap, area: Rect, background: Int): Ink? {
         val box = Rect(area)
         if (!box.intersect(0, 0, bitmap.width, bitmap.height)) return null
-        val step = max(1, max(box.width(), box.height()) / INK_GRID)
-        val gw = box.width() / step
-        val gh = box.height() / step
-        if (gw < 4 || gh < 4) return null
         val pixels = IntArray(box.width() * box.height())
         bitmap.getPixels(pixels, 0, box.width(), box.left, box.top, box.width(), box.height())
+        return sampleInkPixels(pixels, box.width(), box.height(), background)?.let(::Ink)
+    }
+
+    /** Selects representative solid glyph colour from a row-major ARGB pixel buffer. */
+    internal fun sampleInkPixels(pixels: IntArray, width: Int, height: Int, background: Int): Int? {
+        if (width < 4 || height < 4 || pixels.size < width * height) return null
+        val step = max(1, max(width, height) / INK_GRID)
+        val gw = width / step
+        val gh = height / step
+        if (gw < 4 || gh < 4) return null
         val colors = IntArray(gw * gh)
         val gaps = IntArray(gw * gh)
         val mask = BooleanArray(gw * gh)
         val candidates = ArrayList<Int>()
         for (y in 0 until gh) for (x in 0 until gw) {
             val i = y * gw + x
-            val c = pixels[y * step * box.width() + x * step]
+            val c = pixels[y * step * width + x * step]
             colors[i] = c
             gaps[i] = colourGap(c, background)
             if (gaps[i] >= INK_DISTANCE) {
@@ -215,7 +227,8 @@ object PageRenderer {
             val values = selected.map { channel(colors[it]) }.sorted()
             return values[values.size / 2]
         }
-        return Ink(Color.rgb(median { Color.red(it) }, median { Color.green(it) }, median { Color.blue(it) }))
+        return (0xFF shl 24) or (median(::channelRed) shl 16) or
+            (median(::channelGreen) shl 8) or median(::channelBlue)
     }
     // KMK <--
 
