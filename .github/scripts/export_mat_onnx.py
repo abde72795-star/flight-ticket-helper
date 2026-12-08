@@ -30,7 +30,27 @@ def main():
     new_shape = "        batch, in_channels, height, width = (int(v) for v in x.shape)"
     if old_shape not in source:
         raise RuntimeError("MAT exporter compatibility patch target changed")
-    basic_module.write_text(source.replace(old_shape, new_shape))
+    source = source.replace(old_shape, new_shape)
+    old_batch_conv = """        weight = weight.view(batch * self.out_channels, in_channels, self.kernel_size, self.kernel_size)
+        x = x.view(1, batch * in_channels, height, width)
+        x = conv2d_resample.conv2d_resample(x=x, w=weight, f=self.resample_filter, up=self.up, down=self.down,
+                                            padding=self.padding, groups=batch)
+        out = x.view(batch, self.out_channels, *x.shape[2:])"""
+    new_batch_conv = """        weight = weight.view(batch * self.out_channels, in_channels, self.kernel_size, self.kernel_size)
+        if batch == 1:
+            # Android and this ONNX graph use batch=1. Avoid the redundant grouped-conv
+            # reshape so the legacy exporter keeps static channel/kernel dimensions.
+            out = conv2d_resample.conv2d_resample(x=x, w=weight, f=self.resample_filter, up=self.up, down=self.down,
+                                                  padding=self.padding, groups=1)
+        else:
+            x = x.view(1, batch * in_channels, height, width)
+            x = conv2d_resample.conv2d_resample(x=x, w=weight, f=self.resample_filter, up=self.up, down=self.down,
+                                                padding=self.padding, groups=batch)
+            out = x.view(batch, self.out_channels, *x.shape[2:])"""
+    if old_batch_conv not in source:
+        raise RuntimeError("MAT batch-one convolution patch target changed")
+    source = source.replace(old_batch_conv, new_batch_conv, 1)
+    basic_module.write_text(source)
     # Materialize the padded feature-map dimensions in the reference upfirdn2d path.
     # Otherwise the legacy exporter leaves a dynamic Slice before grouped convolution,
     # and ONNX cannot infer the convolution kernel shape for this fixed 512px graph.
