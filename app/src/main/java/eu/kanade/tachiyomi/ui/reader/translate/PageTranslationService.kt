@@ -473,7 +473,7 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blocksKey = TranslatedPageCache.sha256("$imageHash|${ocr.id}|$source|$target|$signature|series=$seriesId|ocr-layout-v15-tight-columns-unified-text-region-consensus-v3-title-memory-v1")
+        val blocksKey = TranslatedPageCache.sha256("$imageHash|${ocr.id}|$source|$target|$signature|series=$seriesId|ocr-layout-v16-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1")
         // A manual retry should also retry OCR for pages previously classified as having no text.
         if (forceRetranslate) noTextPages.remove(blocksKey)
         // Pages without detected text are normal reader content, not translation failures.

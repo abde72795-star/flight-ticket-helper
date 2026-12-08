@@ -51,7 +51,7 @@ data class RenderStyle(
 object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
-    const val VERSION = 28 // Re-render pages after per-block sloped text and expanded inpaint masks
+    const val VERSION = 29 // Invalidate pages after OCR deskew and five-engine restoration support
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
