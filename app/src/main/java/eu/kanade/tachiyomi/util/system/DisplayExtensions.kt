@@ -89,8 +89,17 @@ fun Context.isNavigationBarNeedsScrim(): Boolean {
 fun Activity.requestHighRefreshRate() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
     try {
-        val best = display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: return
-        window.attributes = window.attributes.also { it.preferredRefreshRate = best }
+        val currentDisplay = display ?: return
+        val current = currentDisplay.mode
+        // Same resolution only, so the screen never changes size; pick the fastest mode and ask for it by id too,
+        // because Samsung's adaptive mode ignores a bare refresh-rate hint.
+        val best = currentDisplay.supportedModes
+            .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+            .maxByOrNull { it.refreshRate } ?: return
+        window.attributes = window.attributes.also {
+            it.preferredDisplayModeId = best.modeId
+            it.preferredRefreshRate = best.refreshRate
+        }
     } catch (_: Exception) {
         // keep the system default
     }

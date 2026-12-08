@@ -145,7 +145,7 @@ class TextStylePreferences(
             alignment = TextAlign.fromId(alignment().get()),
             opacity = opacity().get(),
             constrainTextToBubble = constrainTextToBubble().get(),
-            restoreBackground = restoreBackgroundEnabled().get(),
+            restoreBackground = true, // KMK: background restoration is always on
             inpaint = InpaintModel.fromId(inpaintModel().get())
                 .takeIf { it == InpaintModel.OPENCV || LamaEraser.isDownloaded(it) }?.id ?: InpaintModel.OPENCV.id, // KMK
         )

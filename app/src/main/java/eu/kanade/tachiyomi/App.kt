@@ -160,6 +160,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             LogcatLogger.loggers += AndroidLogcatLogger(minLogPriority)
         }
 
+        // KMK -->
+        // Page translation is on at every fresh start of the app.
+        Injekt.get<eu.kanade.tachiyomi.ui.reader.translate.TranslationPreferences>().enabled().set(true)
+        // KMK <--
         setupNotificationChannels()
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)

@@ -142,11 +142,10 @@ fun TranslationExperienceWindow() {
                     )
                     .border(
                         1.5.dp,
-                        if (isPlanetTheme || popupStyle == "planet" || popupStyle == "neon") {
-                            MaterialTheme.colorScheme.primary.copy(alpha = popupBorderOpacity.coerceIn(0f, 1f))
-                        } else {
-                            Color(popupBorderColor).copy(alpha = popupBorderOpacity.coerceIn(0f, 1f))
-                        },
+                        // KMK -->
+                        // The RGB sliders must always change the frame, in every style.
+                        Color(popupBorderColor).copy(alpha = popupBorderOpacity.coerceIn(0f, 1f)),
+                        // KMK <--
                         RoundedCornerShape(popupRadius.coerceIn(8f, 40f).dp),
                     )
                     .padding(14.dp),
@@ -197,6 +196,26 @@ fun TranslationExperienceWindow() {
     }
 }
 
+// KMK -->
+@Composable
+private fun translationEngineOptions(): Map<String, String> {
+    return mapOf(
+        TranslationEngine.AI.id to stringResource(KMR.strings.translate_engine_ai),
+        TranslationEngine.ONLINE.id to "Google Translate",
+        TranslationEngine.MYMEMORY.id to "MyMemory",
+        TranslationEngine.YANDEX.id to "Yandex Translate",
+        TranslationEngine.REVERSO.id to "Reverso",
+        TranslationEngine.MICROSOFT.id to "Microsoft Translator",
+        TranslationEngine.DEEPL_WEB.id to "DeepL Web",
+        TranslationEngine.CAIYUN.id to "Caiyun Web · للنص الصيني",
+        TranslationEngine.GOOGLE_WEB.id to "Google Web · موقع Google",
+        TranslationEngine.YANDEX_WEB.id to "Yandex Web · موقع Yandex",
+        TranslationEngine.BING_WEB.id to "Bing Web · موقع Microsoft",
+        TranslationEngine.DEEPL_SITE_WEB.id to "DeepL Web · موقع DeepL",
+    )
+}
+// KMK <--
+
 @Composable
 private fun PopupHeader(title: String, back: Boolean, onAction: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -235,14 +254,27 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
                 PopupChooser("إلى", lang(target), TranslationLanguages.display) { prefs.targetLanguage().set(it) }
             }
         }
+        // KMK -->
+        val engineOptions = translationEngineOptions()
+        val translationEngine by prefs.engine().collectAsState()
+        PopupChooser("محرك الترجمة", engineOptions[translationEngine].orEmpty(), engineOptions.toList()) {
+            prefs.engine().set(it)
+            prefs.requestRetranslate()
+        }
+        if (translationEngine == TranslationEngine.CAIYUN.id) {
+            Text(
+                "Caiyun Web مخصص للنص الصيني فقط. عند اختيار مصدر آخر أو فشل الترجمة/ظهور نص غير مترجم، ينتقل التطبيق تلقائيًا إلى Google.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp,
+            )
+        }
+        // KMK <--
         val ocrItems = listOf(
             OcrEngineMode.PADDLE.id to "PP-OCRv6 · محلي",
             OcrEngineMode.PADDLE_MANGA_V6.id to "PP-OCRv6 Manga · محلي",
             OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
             OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
             OcrEngineMode.MLKIT.id to stringResource(KMR.strings.translate_ocr_mlkit),
-            OcrEngineMode.PADDLE_CLOUD.id to "PaddleOCR Cloud · سحابي",
-            OcrEngineMode.PADDLE_VL_CLOUD.id to "PaddleOCR-VL-1.6 · سحابي",
             OcrEngineMode.GLM_OCR_CLOUD.id to "GLM-OCR · Z.AI سحابي",
         )
         val selectedOcrIndex = ocrItems.indexOfFirst { it.first == ocr }.coerceAtLeast(0)
@@ -295,26 +327,43 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
             prefs.scoutLevel().set(it.toInt())
         }
         // KMK <--
-        PopupTile(Icons.Outlined.ColorLens, "إعدادات النافذة المنبثقة", "الألوان والشفافية وحجم النافذة", onAppearance)
-        PopupTile(Icons.Outlined.Tune, "قوة الترجمة", "المحرك والسرعة وكمية النصوص المرسلة", onPower)
-        PopupTile(Icons.Outlined.AutoAwesome, "نماذج الترجمة وواجهات API", "المزوّد والنموذج ومفتاح API", onApi)
-        PopupTile(Icons.Outlined.AutoAwesome, "إعدادات PaddleOCR Cloud", "إدخال وحفظ توكن Paddle الرسمي", onCloud)
-        PopupTile(Icons.Outlined.AutoAwesome, "إعدادات GLM-OCR Cloud", "إدخال وحفظ مفتاح Z.AI المشفّر", onGlmCloud)
-        PopupTile(Icons.Outlined.FontDownload, "إعدادات الخط", "نوع الخط وتخصيصه", onFont)
+        // KMK -->
+        val circleTiles by prefs.popupCircleTiles().collectAsState()
+        val tiles = listOf(
+            TileSpec(Icons.Outlined.ColorLens, "إعدادات النافذة المنبثقة", "الألوان والشفافية وحجم النافذة", onAppearance),
+            TileSpec(Icons.Outlined.Tune, "قوة الترجمة", "السرعة وكمية النصوص المرسلة", onPower),
+            TileSpec(Icons.Outlined.AutoAwesome, "نماذج الترجمة وواجهات API", "المزوّد والنموذج ومفتاح API", onApi),
+            TileSpec(Icons.Outlined.AutoAwesome, "إعدادات GLM-OCR Cloud", "إدخال وحفظ مفتاح Z.AI المشفّر", onGlmCloud),
+            TileSpec(Icons.Outlined.FontDownload, "إعدادات الخط", "نوع الخط وتخصيصه", onFont),
+        )
+        androidx.compose.animation.Crossfade(targetState = circleTiles, label = "popupTiles") { circles ->
+            if (circles) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    tiles.chunked(3).forEach { rowTiles ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rowTiles.forEach { PopupCircleTile(it, Modifier.weight(1f)) }
+                            repeat(3 - rowTiles.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    tiles.forEach { PopupTile(it.icon, it.title, it.detail, it.onClick) }
+                }
+            }
+        }
+        // KMK <--
         // KMK -->
         val textStyle = remember { Injekt.get<TextStylePreferences>() }
         val autoOutline by textStyle.autoOutline().collectAsState()
-        val restoreEnabled by textStyle.restoreBackgroundEnabled().collectAsState()
         PopupSwitch("حدود معاكسة للون الخط", autoOutline) { textStyle.autoOutline().set(it) }
-        PopupSwitch("تشغيل ترميم الخلفية", restoreEnabled) {
-            textStyle.restoreBackgroundEnabled().set(it)
-            textStyle.inpaintRevision().let { revision -> revision.set(revision.get() + 1) }
-        }
         InpaintChooser(textStyle)
         // KMK <--
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(if (enabled) "الترجمة مفعّلة" else "الترجمة متوقفة", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+            // KMK -->
             Switch(checked = enabled, onCheckedChange = { prefs.enabled().set(it) })
+            Text(if (enabled) "الترجمة مفعّلة" else "الترجمة متوقفة", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+            // KMK <--
         }
     }
 }
@@ -398,7 +447,10 @@ private fun PopupAppearance() {
                 PopupControl("شفافية الخلفية", (bgAlpha * 100).roundToInt().toString() + "%") {
                     PlanetSlider(bgAlpha.coerceIn(0f, 1f), { prefs.popupBackgroundOpacity().set(it) }, modifier = Modifier.height((44f * controlScale.coerceIn(0.75f, 1.35f)).dp))
                 }
-                PopupControl("لون الخلفية", "RGB") { PopupColorChannels(bg) { prefs.popupBackgroundColor().set(it) } }
+                PopupControl("لون الخلفية", "RGB") { PopupColorChannels(bg) {
+                    prefs.popupBackgroundColor().set(it)
+                    if (popupStyle == "planet" || popupStyle == "neon") prefs.popupStyle().set("quiet")
+                } }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 PopupControl("شفافية الإطار", (borderAlpha * 100).roundToInt().toString() + "%") {
@@ -407,13 +459,26 @@ private fun PopupAppearance() {
                 PopupControl("لون الإطار", "RGB") { PopupColorChannels(border) { prefs.popupBorderColor().set(it) } }
             }
             Text("ألوان خلفية جاهزة", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                listOf(0xFF171020.toInt(), 0xFF241331.toInt(), 0xFF090711.toInt(), 0xFF30203D.toInt()).forEach { color ->
-                    Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(9.dp))
-                        .background(Color(color)).border(1.dp, PopupAccent.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
-                        .clickable { prefs.popupBackgroundColor().set(color) })
+            // KMK -->
+            // Picking a ready colour means the user wants that colour: the themed styles ignore it, so switch to a plain one.
+            val presets = listOf(
+                0xFF171020.toInt(), 0xFF241331.toInt(), 0xFF090711.toInt(), 0xFF30203D.toInt(),
+                0xFFB8891A.toInt(), 0xFF3D2E08.toInt(), 0xFF0B1B33.toInt(), 0xFF0B2A21.toInt(),
+                0xFF3A0D18.toInt(), 0xFF06303A.toInt(), 0xFF1E1F24.toInt(), 0xFF40202F.toInt(),
+            )
+            presets.chunked(4).forEach { rowColors ->
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    rowColors.forEach { color ->
+                        Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(9.dp))
+                            .background(Color(color)).border(1.dp, PopupAccent.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
+                            .clickable {
+                                prefs.popupBackgroundColor().set(color)
+                                if (popupStyle == "planet" || popupStyle == "neon") prefs.popupStyle().set("quiet")
+                            })
+                    }
                 }
             }
+            // KMK <--
         }
         PopupSection("الحجم والنمط") {
             Text("استدارة الحواف: " + cornerRadius.roundToInt().toString() + "dp", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
@@ -422,6 +487,10 @@ private fun PopupAppearance() {
             PlanetSlider(popupWidth.coerceIn(0.72f, 0.99f), { prefs.popupWidthScale().set(it) }, valueRange = 0.72f..0.99f)
             Text("حجم عناصر التحكم: " + (controlScale * 100).roundToInt().toString() + "%", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             PlanetSlider(controlScale.coerceIn(0.75f, 1.35f), { prefs.popupControlScale().set(it) }, valueRange = 0.75f..1.35f)
+            // KMK -->
+            val circleTiles by prefs.popupCircleTiles().collectAsState()
+            PopupSwitch("أزرار دائرية في الصفحة الرئيسية", circleTiles) { prefs.popupCircleTiles().set(it) }
+            // KMK <--
             PopupChooser("نمط المظهر", popupStyle, listOf("glass" to "زجاجي شفاف", "neon" to "نيون", "quiet" to "زجاجي هادئ", "planet" to "كوكبي · يتبع الثيم")) { prefs.popupStyle().set(it) }
         }
         Text("تُحفظ التغييرات وتظهر معاينتها مباشرة.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
@@ -448,20 +517,6 @@ private fun PopupPower() {
     fun languageName(code: String) = if (code == TranslationLanguages.AUTO) autoLanguage else TranslationLanguages.displayNameOf(code)
     val languageOptions = listOf(TranslationLanguages.AUTO to "تلقائي حسب كثافة الصفحة") +
         TranslationLanguages.display.filter { it.first != sourceLanguage }
-    val engines = mapOf(
-        TranslationEngine.AI.id to stringResource(KMR.strings.translate_engine_ai),
-        TranslationEngine.ONLINE.id to "Google Translate",
-        TranslationEngine.MYMEMORY.id to "MyMemory",
-        TranslationEngine.YANDEX.id to "Yandex Translate",
-        TranslationEngine.REVERSO.id to "Reverso",
-        TranslationEngine.MICROSOFT.id to "Microsoft Translator",
-        TranslationEngine.DEEPL_WEB.id to "DeepL Web",
-        TranslationEngine.CAIYUN.id to "Caiyun Web · للنص الصيني",
-        TranslationEngine.GOOGLE_WEB.id to "Google Web · موقع Google",
-        TranslationEngine.YANDEX_WEB.id to "Yandex Web · موقع Yandex",
-        TranslationEngine.BING_WEB.id to "Bing Web · موقع Microsoft",
-        TranslationEngine.DEEPL_SITE_WEB.id to "DeepL Web · موقع DeepL",
-    )
     val styles = mapOf(
         StyleTemplate.PROFESSIONAL.id to stringResource(KMR.strings.page_translation_style_professional),
         StyleTemplate.NATURAL.id to stringResource(KMR.strings.page_translation_style_natural),
@@ -473,18 +528,7 @@ private fun PopupPower() {
     )
     val speedNames = listOf("سريع · قراءة واحدة", "متوسط · يعيد عند الفراغ", "دقيق · تدقيق أكثر") // KMK
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PopupSection("محرك الترجمة والأداء") {
-            PopupChooser("محرك الترجمة", engines[engine].orEmpty(), engines.toList()) {
-                prefs.engine().set(it)
-                prefs.requestRetranslate()
-            }
-            if (engine == TranslationEngine.CAIYUN.id) {
-                Text(
-                    "Caiyun Web مخصص للنص الصيني فقط. عند اختيار مصدر آخر أو فشل الترجمة/ظهور نص غير مترجم، ينتقل التطبيق تلقائيًا إلى Google.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 10.sp,
-                )
-            }
+        PopupSection("الأداء وحجم المجموعات") {
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 PopupControl("حجم مجموعة النصوص", batch.toString()) {
                     val batchIndex = when {
@@ -673,6 +717,38 @@ private fun PopupSection(title: String, content: @Composable () -> Unit) {
         if (expanded) content()
     }
 }
+
+// KMK -->
+private class TileSpec(
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val title: String,
+    val detail: String,
+    val onClick: () -> Unit,
+)
+
+/** The same tile as [PopupTile], shrunk to a circle with its name under it. */
+@Composable
+private fun PopupCircleTile(tile: TileSpec, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(
+            Modifier.size(58.dp).clip(CircleShape)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.065f))
+                .border(1.dp, PopupAccent.copy(alpha = 0.38f), CircleShape)
+                .clickable(onClick = tile.onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(tile.icon, tile.title, tint = PopupAccent, modifier = Modifier.size(26.dp))
+        }
+        Text(
+            tile.title,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = 10.sp,
+            maxLines = 2,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
+}
+// KMK <--
 
 @Composable
 private fun PopupTile(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, onClick: () -> Unit) {

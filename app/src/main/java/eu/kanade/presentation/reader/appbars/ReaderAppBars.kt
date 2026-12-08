@@ -306,7 +306,7 @@ fun ReaderAppBars(
                 ReaderBottomBar(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(backgroundColor)
+                        // KMK: no solid band behind the tools, the bar draws its own glass
                         .padding(horizontal = MaterialTheme.padding.small)
                         .windowInsetsPadding(WindowInsets.navigationBars),
                     readingMode = readingMode,
@@ -395,10 +395,18 @@ private fun FreeSelectButton() {
         else -> MaterialTheme.colorScheme.primary
     }
     Box(
-        modifier = Modifier.size(42.dp).pointerInput(enabled) {
+        modifier = Modifier.size(42.dp).pointerInput(enabled, busy) {
             detectTapGestures(
                 onTap = {
-                    if (enabled) TranslationWindowState.selecting.value = !TranslationWindowState.selecting.value
+                    if (enabled) {
+                        if (busy) {
+                            // A second tap stops free selection (and drops its pending marks) until it is tapped again.
+                            TranslationWindowState.selecting.value = false
+                            TranslationWindowState.pending.value = emptyList()
+                        } else {
+                            TranslationWindowState.selecting.value = true
+                        }
+                    }
                 },
             )
         },
@@ -503,8 +511,6 @@ private fun TranslationFloatingButton() {
         OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
         OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
         OcrEngineMode.MLKIT.id to "Google ML Kit · محلي",
-        OcrEngineMode.PADDLE_CLOUD.id to "PaddleOCR Cloud · سحابي",
-        OcrEngineMode.PADDLE_VL_CLOUD.id to "PaddleOCR-VL-1.6 · سحابي",
         OcrEngineMode.GLM_OCR_CLOUD.id to "GLM-OCR · Z.AI سحابي",
     )
     val working = translationEnabled && status is PageTranslationService.Status.Working && !retrying

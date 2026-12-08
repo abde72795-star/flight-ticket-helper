@@ -1,9 +1,14 @@
 package eu.kanade.presentation.reader.appbars
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import eu.kanade.presentation.theme.kotori.KotoriShapes
+import eu.kanade.presentation.theme.kotori.kotoriGlass
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -68,14 +73,20 @@ fun ExhUtils(
         modifier
             .fillMaxWidth()
             // KMK -->
-            .background(backgroundColor)
-            // Background stays edge-to-edge, only the content is inset
+            // No solid strip any more: the toggle is a glass circle and the panel is a glass card.
             .windowInsetsPadding(windowInsets),
         // KMK <--
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         AnimatedVisibility(visible = isVisible) {
-            Column {
+            // KMK -->
+            Column(
+                Modifier
+                    .fillMaxWidth(0.94f)
+                    .kotoriGlass(KotoriShapes.nav, elevated = true),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // KMK <--
                 Row(
                     Modifier
                         .fillMaxWidth(0.9f)
@@ -232,22 +243,23 @@ fun ExhUtils(
             }
         }
 
-        IconButton(
-            onClick = { onSetExhUtilsVisibility(!isVisible) },
-            modifier = Modifier.fillMaxWidth(),
+        // KMK -->
+        Box(
+            Modifier
+                .padding(top = 4.dp)
+                .size(40.dp)
+                .kotoriGlass(CircleShape, elevated = true)
+                .clip(CircleShape)
+                .clickable { onSetExhUtilsVisibility(!isVisible) },
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = if (isVisible) {
-                    Icons.Outlined.KeyboardArrowUp
-                } else {
-                    Icons.Outlined.KeyboardArrowDown
-                },
+                imageVector = if (isVisible) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
                 contentDescription = null,
-                // KMK -->
                 tint = MaterialTheme.colorScheme.primary,
-                // KMK <--
             )
         }
+        // KMK <--
     }
 }
 

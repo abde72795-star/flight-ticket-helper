@@ -57,6 +57,7 @@ object PageRenderer {
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
+    private const val MIN_MATCHED_WEIGHT = 600 // KMK
     private const val MIN_READABLE_SHARE = 0.024f // KMK
     private const val TITLE_RATIO = 2.2f // KMK
     private const val BUBBLE_MARGIN = 0.08f // KMK
@@ -148,7 +149,7 @@ object PageRenderer {
                     matchOriginal = true,
                     textColor = TextColorMode.CUSTOM,
                     customColor = ink.color,
-                    weight = min(style.weight, ink.weight),
+                    weight = max(min(style.weight, ink.weight), MIN_MATCHED_WEIGHT), // KMK: never lighter than semi-bold, thin copies looked faded
                     strokeEnabled = textStyle.strokeEnabled || ink.outline != null,
                     strokeColor = ink.outline ?: textStyle.strokeColor,
                     strokeWidth = if (ink.outline != null) ink.outlineWidth else textStyle.strokeWidth,
@@ -270,7 +271,7 @@ object PageRenderer {
         }
         val separate = colourGap(c1, c2) >= SPLIT_DISTANCE && min(count[0], count[1]) >= inkCount * MIN_SPLIT_SHARE
         if (!separate) {
-            val core = inkIndexes.sortedByDescending { gaps[it] }.take(max(MIN_INK_SAMPLES, inkCount / 2))
+            val core = inkIndexes.sortedByDescending { gaps[it] }.take(max(MIN_INK_SAMPLES, inkCount / 4)) // KMK: the strongest quarter, so edge blending does not wash the colour out
             val reds = core.map { Color.red(colors[it]) }.sorted()
             val greens = core.map { Color.green(colors[it]) }.sorted()
             val blues = core.map { Color.blue(colors[it]) }.sorted()
@@ -549,6 +550,11 @@ object PageRenderer {
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = baseTypeface(style, text)
             this.color = withOpacity(color, style.opacity)
+            // KMK -->
+            isLinearText = true
+            isSubpixelText = true
+            isDither = true
+            // KMK <--
         }
         paint.textSize = size // KMK: chosen for the whole page, shrunk below only if it cannot fit
         if (style.shadowEnabled) {

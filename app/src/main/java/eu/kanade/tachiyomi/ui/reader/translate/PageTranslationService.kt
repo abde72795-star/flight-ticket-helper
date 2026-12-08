@@ -1109,10 +1109,21 @@ object PageTranslationService {
 
     private fun encode(bitmap: Bitmap): ByteArray {
         val out = ByteArrayOutputStream(bitmap.byteCount / 8)
-        // KMK: JPEG encodes far faster than lossy WebP on long pages, and has no 16383 px limit.
-        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)) throw PageTranslationException("Could not encode the translated page")
+        // KMK -->
+        // Lossless for normal pages: JPEG's colour subsampling blurred coloured lettering and made it look faded.
+        // Very large pages keep high-quality JPEG, which is far faster and has no size limit.
+        val lossless = bitmap.width.toLong() * bitmap.height <= LOSSLESS_MAX_PIXELS
+        val ok = if (lossless) {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        } else {
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 98, out)
+        }
+        // KMK <--
+        if (!ok) throw PageTranslationException("Could not encode the translated page")
         return out.toByteArray()
     }
+
+    private const val LOSSLESS_MAX_PIXELS = 12_000_000L // KMK
 
     private const val OCR_LEVEL_FAST = 0 // KMK
     private const val OCR_LEVEL_ACCURATE = 2 // KMK

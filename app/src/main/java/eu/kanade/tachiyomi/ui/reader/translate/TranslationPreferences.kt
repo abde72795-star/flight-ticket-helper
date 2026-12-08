@@ -106,6 +106,10 @@ class TranslationPreferences(
     fun popupWidthScale() = preferenceStore.getFloat("pref_page_translation_popup_width", 0.94f)
     fun popupCornerRadius() = preferenceStore.getFloat("pref_page_translation_popup_corner_radius", 25f)
     fun popupControlScale() = preferenceStore.getFloat("pref_page_translation_popup_control_scale", 1f)
+    // KMK -->
+    /** Home-page tiles of the popup shown as circles instead of wide rectangles. */
+    fun popupCircleTiles() = preferenceStore.getBoolean("pref_page_translation_popup_circle_tiles", false)
+    // KMK <--
     fun popupStyle() = preferenceStore.getString("pref_page_translation_popup_style", "glass")
 
     fun popupEnabled() = preferenceStore.getBoolean("pref_page_translation_popup", true)
@@ -207,7 +211,10 @@ enum class OcrEngineMode(val id: String) {
 
     companion object {
         // Legacy saved "auto" values migrate safely to a manual local engine.
-        fun fromId(id: String) = entries.firstOrNull { it.id == id } ?: PADDLE
+        // KMK -->
+        // Only the GLM-OCR cloud engine is kept; saved Paddle cloud choices fall back to the local engine.
+        fun fromId(id: String) = entries.firstOrNull { it.id == id && it != PADDLE_CLOUD && it != PADDLE_VL_CLOUD } ?: PADDLE
+        // KMK <--
     }
 }
 

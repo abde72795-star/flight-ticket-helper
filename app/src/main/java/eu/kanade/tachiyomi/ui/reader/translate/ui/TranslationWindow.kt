@@ -167,8 +167,6 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                 OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
                 OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
                 OcrEngineMode.MLKIT.id to "Google ML Kit · محلي",
-                OcrEngineMode.PADDLE_CLOUD.id to "PaddleOCR Cloud · سحابي",
-                OcrEngineMode.PADDLE_VL_CLOUD.id to "PaddleOCR-VL-1.6 · سحابي",
                 OcrEngineMode.GLM_OCR_CLOUD.id to "GLM-OCR · Z.AI سحابي",
             )
             Chooser(
