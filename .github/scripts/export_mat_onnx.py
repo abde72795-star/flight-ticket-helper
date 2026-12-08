@@ -196,7 +196,17 @@ def main():
             # spatial/channel dimension. In that specific case, resolve only a
             # leading inferred dimension as the fixed batch; ONNX Runtime session
             # validation below still checks that the resulting graph is valid.
-            if shape[0] == -1 and (
+            if shape == [4, -1, 6, 30] and (
+                input_sizes is None
+                or any(dimension is None or dimension <= 0 for dimension in input_sizes)
+            ):
+                # MAT Places512 attention: 512px input -> 16x16 tokens.
+                # The traced attention tensor has 4 heads and 180 channels
+                # (6 * 30); this exact reshape therefore has 256 tokens.
+                # Keep this exception deliberately narrow: never guess an
+                # arbitrary unknown dimension from a partially known graph.
+                shape[1] = 16 * 16
+            elif shape[0] == -1 and (
                 input_sizes is None
                 or any(dimension is None or dimension <= 0 for dimension in input_sizes)
             ):
