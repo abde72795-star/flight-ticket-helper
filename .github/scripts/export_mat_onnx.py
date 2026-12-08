@@ -173,55 +173,13 @@ def main():
     mask[:, :, 160:352, 144:368] = 1
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    # The legacy TorchScript exporter can lose dimensions after MAT's
-    # token2feature() reshape. Build a concrete TensorType from the known fixed
-    # output shape rather than inheriting an incomplete symbolic type from the
-    # transposed input (which still carries unknown dimensions).
-    from torch.onnx import register_custom_op_symbolic
-    from torch.onnx.symbolic_helper import parse_args
-
-    @parse_args("v", "is")
-    def reshape_with_static_type(g, tensor, shape):
-        shape = [int(dimension) for dimension in shape]
-        # ONNX Reshape supports one -1 natively, so an unresolved dimension never
-        # has to be guessed: resolve it only when the input is fully static,
-        # otherwise keep -1 in the graph and mark that dimension unknown.
-        if shape.count(-1) > 1 or any(dimension < -1 for dimension in shape):
-            raise RuntimeError(f"MAT ONNX reshape has an invalid target shape: {shape}")
-        input_sizes = tensor.type().sizes()
-        if -1 in shape and input_sizes is not None and all(d is not None and d > 0 for d in input_sizes):
-            input_elements = 1
-            for dimension in input_sizes:
-                input_elements *= int(dimension)
-            known_elements = 1
-            for dimension in shape:
-                if dimension != -1:
-                    known_elements *= dimension
-            if known_elements <= 0 or input_elements % known_elements:
-                raise RuntimeError(
-                    f"Cannot infer MAT ONNX reshape {shape}: input elements={input_elements}"
-                )
-            shape[shape.index(-1)] = input_elements // known_elements
-        shape_tensor = g.op(
-            "Constant",
-            value_t=torch.tensor(shape, dtype=torch.long),
-        )
-        result = g.op("Reshape", tensor, shape_tensor)
-        # Attach every known dimension to the output type; an unresolved -1 is None
-        # so later convolutions still see the rank and the static channel sizes.
-        output_sizes = [None if d == -1 else d for d in shape]
-        result.setType(torch._C.TensorType.get().with_sizes(output_sizes))
-        print(f"MAT_STATIC_RESHAPE shape={shape} input={input_sizes} output={output_sizes}")
-        return result
-
-    register_custom_op_symbolic("aten::reshape", reshape_with_static_type, 17)
-    register_custom_op_symbolic("aten::view", reshape_with_static_type, 17)
-
+    # torch.export-based exporter: every shape is known from the traced program,
+    # so no reshape/view symbolic overrides are needed. The app downloads a single
+    # file, hence external_data=False.
     torch.onnx.export(
         wrapper, (image, mask), str(output),
         input_names=["image", "hole_mask"], output_names=["inpainted"],
-        opset_version=17, do_constant_folding=True,
-        dynamic_axes=None, export_params=True,
+        opset_version=18, dynamo=True, external_data=False,
     )
     graph = onnx.load(str(output), load_external_data=True)
     onnx.checker.check_model(graph)
@@ -237,8 +195,10 @@ def main():
     assert len(session.get_inputs()) == 2, [(x.name, x.shape) for x in session.get_inputs()]
     assert len(session.get_outputs()) == 1, [(x.name, x.shape) for x in session.get_outputs()]
     print("MAT ONNX session created; inputs:", [(x.name, x.shape) for x in session.get_inputs()])
-    print("MAT ONNX output:", [(x.name, x.shape) for x in session.get_outputs()])
-    print("Full inference is reserved for Android device testing because MAT is memory-intensive.")
+    result = session.run(None, {"image": image.numpy(), "hole_mask": mask.numpy()})[0]
+    assert result.shape == (1, 3, 512, 512), result.shape
+    assert (result == result).all(), "MAT output contains NaN"
+    print("MAT ONNX inference passed: min", result.min(), "max", result.max())
 
 if __name__ == "__main__":
     main()

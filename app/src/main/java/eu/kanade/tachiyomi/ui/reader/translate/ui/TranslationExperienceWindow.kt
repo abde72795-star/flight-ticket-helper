@@ -397,6 +397,7 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
         PopupButton("‹") { shown = shown.next(-1) }
         Text(
             // Keep the selected model visible so the user can compare every restoration engine.
+            text = shown.label,
             color = if (shown in failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             fontSize = 14.sp,
             textAlign = TextAlign.Center,

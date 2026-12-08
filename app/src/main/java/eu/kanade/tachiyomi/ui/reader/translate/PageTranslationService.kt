@@ -1009,20 +1009,20 @@ object PageTranslationService {
                     val passes = ArrayList<Pair<List<TextBlock>, Matrix?>>()
                     passes += recogniseTall(crop, source) to null
                     val localRegion = Rect(
-                        (region.left - cropRect.left).coerceIn(0, crop.width()),
-                        (region.top - cropRect.top).coerceIn(0, crop.height()),
-                        (region.right - cropRect.left).coerceIn(0, crop.width()),
-                        (region.bottom - cropRect.top).coerceIn(0, crop.height()),
+                        (region.left - cropRect.left).coerceIn(0, crop.width),
+                        (region.top - cropRect.top).coerceIn(0, crop.height),
+                        (region.right - cropRect.left).coerceIn(0, crop.width),
+                        (region.bottom - cropRect.top).coerceIn(0, crop.height),
                     )
                     val cropAngle = TextEraser.estimateRotation(crop, localRegion)
                     val angle = cropAngle.takeIf { kotlin.math.abs(it) >= OCR_DESKEW_MIN_DEGREES } ?: pageAngle
                     if (kotlin.math.abs(angle) >= OCR_DESKEW_MIN_DEGREES) {
                         val rotateToRead = Matrix().apply {
-                            setRotate(-angle, crop.width() / 2f, crop.height() / 2f)
+                            setRotate(-angle, crop.width / 2f, crop.height / 2f)
                         }
                         val restoreCoordinates = Matrix()
                         if (rotateToRead.invert(restoreCoordinates)) {
-                            rotated = Bitmap.createBitmap(crop.width(), crop.height(), Bitmap.Config.ARGB_8888)
+                            rotated = Bitmap.createBitmap(crop.width, crop.height, Bitmap.Config.ARGB_8888)
                             Canvas(rotated!!).drawBitmap(crop, rotateToRead, Paint(Paint.FILTER_BITMAP_FLAG))
                             passes += recogniseTall(rotated!!, source) to restoreCoordinates
                         }
@@ -1032,10 +1032,10 @@ object PageTranslationService {
                             val mapped = RectF(block.box)
                             restoreCoordinates?.mapRect(mapped)
                             val localBox = Rect(
-                                mapped.left.roundToInt().coerceIn(0, crop.width()),
-                                mapped.top.roundToInt().coerceIn(0, crop.height()),
-                                mapped.right.roundToInt().coerceIn(0, crop.width()),
-                                mapped.bottom.roundToInt().coerceIn(0, crop.height()),
+                                mapped.left.roundToInt().coerceIn(0, crop.width),
+                                mapped.top.roundToInt().coerceIn(0, crop.height),
+                                mapped.right.roundToInt().coerceIn(0, crop.width),
+                                mapped.bottom.roundToInt().coerceIn(0, crop.height),
                             )
                             if (localBox.width() < 2 || localBox.height() < 2) continue
                             localBox.offset(cropRect.left, cropRect.top)

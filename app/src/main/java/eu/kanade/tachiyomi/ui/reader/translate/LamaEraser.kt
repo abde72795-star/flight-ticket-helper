@@ -282,6 +282,7 @@ internal object LamaEraser {
                     }
                     session = model to cpu
                     inpaint(model, cpu, bitmap, area, texts)
+                    true
                 }.onFailure {
                     logcat(LogPriority.WARN, it) { "CPU fallback could not restore the text block" }
                 }.getOrDefault(false)
