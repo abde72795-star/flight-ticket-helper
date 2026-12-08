@@ -179,7 +179,11 @@ def main():
     torch.onnx.export(
         wrapper, (image, mask), str(output),
         input_names=["image", "hole_mask"], output_names=["inpainted"],
-        dynamo=True, external_data=False,
+        # Use the legacy TorchScript exporter for this graph. The dynamo/ONNXScript
+        # path attempts an internal opset version-conversion pass over local
+        # functions and fails before an ONNX ModelProto is emitted. The fixed
+        # input shapes and compatibility patches above are prepared for this path.
+        opset_version=18, dynamo=False, external_data=False,
     )
     graph = onnx.load(str(output), load_external_data=True)
     onnx.checker.check_model(graph)
