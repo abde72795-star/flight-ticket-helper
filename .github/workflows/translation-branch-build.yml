@@ -159,3 +159,43 @@ jobs:
           path: app/build/outputs/apk/preview/*.apk
           if-no-files-found: error
           retention-days: 7
+  fetch-mat-places512:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download official MAT Places512 FP16 weights from Hugging Face
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p model-artifacts/mat
+          curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 \
+            "https://huggingface.co/Acly/MAT/resolve/main/MAT_Places512_G_fp16.safetensors" \
+            --output model-artifacts/mat/MAT_Places512_G_fp16.safetensors
+          echo "309dd6ce6e04034dc4b6b15c7bd2a4844d158e03eb2a139e0eca6b366e40c0de  model-artifacts/mat/MAT_Places512_G_fp16.safetensors" | sha256sum --check -
+          ls -lh model-artifacts/mat/MAT_Places512_G_fp16.safetensors
+
+      - name: Inspect Safetensors header and tensor inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check safetensors
+          python - <<'PY'
+          from safetensors import safe_open
+          path = "model-artifacts/mat/MAT_Places512_G_fp16.safetensors"
+          with safe_open(path, framework="pt", device="cpu") as f:
+              keys = list(f.keys())
+              assert keys, "MAT checkpoint contains no tensors"
+              print("MAT tensor count:", len(keys))
+              for key in keys[:12]:
+                  tensor = f.get_tensor(key)
+                  print("TENSOR", key, tuple(tensor.shape), tensor.dtype)
+              print("MAT metadata:", f.metadata())
+          PY
+
+      - name: Upload verified MAT Places512 checkpoint
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: MAT-Places512-FP16-${{ github.sha }}
+          path: model-artifacts/mat/MAT_Places512_G_fp16.safetensors
+          if-no-files-found: error
+          retention-days: 14
