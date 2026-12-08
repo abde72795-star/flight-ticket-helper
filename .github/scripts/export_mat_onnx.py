@@ -77,6 +77,20 @@ def main():
     # ONNX export cannot shape-infer.
     mat_network = mat_root / "networks" / "mat.py"
     mat_source = mat_network.read_text()
+    import re
+    # MAT's fixed 512px graph uses static feature maps at every stage. Convert shape
+    # tuples to Python ints so legacy ONNX tracing does not turn reshapes into unknown
+    # dimensions before the following convolutions.
+    mat_source = re.sub(
+        r"(?m)^(\\s*)([A-Za-z_]\\w*(?:\\s*,\\s*[A-Za-z_]\\w*){1,3})\\s*=\\s*x\\.shape\\s*$",
+        lambda match: f"{match.group(1)}{match.group(2)} = (int(v) for v in x.shape)",
+        mat_source,
+    )
+    mat_source = re.sub(
+        r"(?m)^(\\s*)([A-Za-z_]\\w*(?:\\s*,\\s*[A-Za-z_]\\w*){1,3})\\s*=\\s*x_size\\s*$",
+        lambda match: f"{match.group(1)}{match.group(2)} = tuple(int(v) for v in x_size)",
+        mat_source,
+    )
     old_attention = """        if self.input_resolution == x_size:
             attn_windows, mask_windows = self.attn(x_windows, mask_windows, mask=self.attn_mask)  # nW*B, window_size*window_size, C
         else:
