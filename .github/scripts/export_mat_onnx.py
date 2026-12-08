@@ -46,7 +46,8 @@ def main():
     crop_left = max(-padx0, 0)
     crop_height = int(in_height) * upy + max(pady0, 0) + max(pady1, 0) - crop_top - max(-pady1, 0)
     crop_width = int(in_width) * upx + max(padx0, 0) + max(padx1, 0) - crop_left - max(-padx1, 0)
-    x = torch.narrow(torch.narrow(x, 2, crop_top, crop_height), 3, crop_left, crop_width)"""
+    x = torch.narrow(torch.narrow(x, 2, crop_top, crop_height), 3, crop_left, crop_width)
+    x = x.reshape(batch_size, num_channels, crop_height, crop_width)"""
     if old_slice not in upfirdn_source:
         raise RuntimeError("MAT upfirdn2d export patch target changed")
     upfirdn.write_text(upfirdn_source.replace(old_slice, new_slice, 1))
