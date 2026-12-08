@@ -982,10 +982,18 @@ object PageTranslationService {
         val combined = baseline.toMutableList()
         return try {
             for (region in regions) {
-                // Extra context is essential for oblique lettering: rotating a tight detector box
-                // clips the first/last glyphs, especially on 25–35 degree hanging captions.
-                val padX = max(18, (region.width() * DETECTOR_CROP_MARGIN).toInt())
-                val padY = max(18, (region.height() * DETECTOR_CROP_MARGIN).toInt())
+                // Estimate the baseline on the source page first, then calculate the exact
+                // extra bounds needed to rotate the complete oblique text region without clipping.
+                val pageAngle = TextEraser.estimateRotation(bitmap, region)
+                val radians = kotlin.math.abs(pageAngle) * kotlin.math.PI / 180.0
+                val cosine = kotlin.math.cos(radians)
+                val sine = kotlin.math.sin(radians)
+                val rotatedWidth = region.width() * cosine + region.height() * sine
+                val rotatedHeight = region.height() * cosine + region.width() * sine
+                val rotationPadX = ((rotatedWidth - region.width()) / 2.0).coerceAtLeast(0.0).roundToInt() + 16
+                val rotationPadY = ((rotatedHeight - region.height()) / 2.0).coerceAtLeast(0.0).roundToInt() + 16
+                val padX = max(max(18, (region.width() * DETECTOR_CROP_MARGIN).toInt()), rotationPadX)
+                val padY = max(max(18, (region.height() * DETECTOR_CROP_MARGIN).toInt()), rotationPadY)
                 val cropRect = Rect(
                     (region.left - padX).coerceAtLeast(0),
                     (region.top - padY).coerceAtLeast(0),
@@ -1006,7 +1014,8 @@ object PageTranslationService {
                         (region.right - cropRect.left).coerceIn(0, crop.width()),
                         (region.bottom - cropRect.top).coerceIn(0, crop.height()),
                     )
-                    val angle = TextEraser.estimateRotation(crop, localRegion)
+                    val cropAngle = TextEraser.estimateRotation(crop, localRegion)
+                    val angle = cropAngle.takeIf { kotlin.math.abs(it) >= OCR_DESKEW_MIN_DEGREES } ?: pageAngle
                     if (kotlin.math.abs(angle) >= OCR_DESKEW_MIN_DEGREES) {
                         val rotateToRead = Matrix().apply {
                             setRotate(-angle, crop.width() / 2f, crop.height() / 2f)
