@@ -107,17 +107,25 @@ def main():
     # dimension after a permute/contiguous boundary; at that point TensorType
     # can be unshaped (sizes=None), even though H and W were frozen above.
     # Spell out H*W from the statically materialized dimensions instead.
-    old_feature2token = """def feature2token(x):
-    B, C, H, W = x.shape
-    x = x.view(B, C, -1).transpose(1, 2)
-    return x"""
-    new_feature2token = """def feature2token(x):
-    B, C, H, W = (int(v) for v in x.shape)
-    x = x.reshape(B, C, H * W).transpose(1, 2)
-    return x"""
-    if old_feature2token not in mat_source:
-        raise RuntimeError("MAT feature2token static-flatten patch target changed")
-    mat_source = mat_source.replace(old_feature2token, new_feature2token, 1)
+    # The shape-freezing regex above already rewrites B,C,H,W = x.shape.
+    # Patch the flatten operation independently of upstream whitespace/comments.
+    import re
+    feature_start = mat_source.find("def feature2token(")
+    if feature_start < 0:
+        raise RuntimeError("MAT feature2token() function was not found")
+    next_function = mat_source.find("\ndef ", feature_start + 1)
+    if next_function < 0:
+        next_function = len(mat_source)
+    feature_body = mat_source[feature_start:next_function]
+    feature_body, replacements = re.subn(
+        r"\.view\(\s*B\s*,\s*C\s*,\s*-1\s*\)",
+        ".reshape(B, C, H * W)",
+        feature_body,
+        count=1,
+    )
+    if replacements != 1:
+        raise RuntimeError("MAT feature2token flatten expression was not found exactly once")
+    mat_source = mat_source[:feature_start] + feature_body + mat_source[next_function:]
 
     old_attention = """        if self.input_resolution == x_size:
             attn_windows, mask_windows = self.attn(x_windows, mask_windows, mask=self.attn_mask)  # nW*B, window_size*window_size, C
