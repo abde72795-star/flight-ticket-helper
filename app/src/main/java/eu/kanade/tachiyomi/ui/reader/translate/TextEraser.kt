@@ -222,7 +222,7 @@ internal object TextEraser {
             // the renderer. This keeps fragmented/short line detections from leaving stray glyphs
             // while preventing the adaptive threshold from expanding into unrelated artwork.
             val lineGuard = Mat.zeros(mask.size(), mask.type()).also { mats.add(it) }
-            val guardRects = (ocrLines.ifEmpty { listOf(area) } + area).mapNotNull { line ->
+            val guardRects = ocrLines.ifEmpty { listOf(area) }.mapNotNull { line ->
                 val left = (line.left - outer.left - LINE_GUARD_MARGIN).coerceIn(0, mask.cols())
                 val top = (line.top - outer.top - LINE_GUARD_MARGIN).coerceIn(0, mask.rows())
                 val right = (line.right - outer.left + LINE_GUARD_MARGIN).coerceIn(0, mask.cols())

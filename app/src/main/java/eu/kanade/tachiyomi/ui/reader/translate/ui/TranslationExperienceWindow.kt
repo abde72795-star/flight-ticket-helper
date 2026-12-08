@@ -409,6 +409,13 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     if (shown == InpaintModel.OPENCV) {
         Text("OpenCV يعمل محلياً ولا يحتاج تنزيل نموذج", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
     }
+    if (shown == InpaintModel.MAT) {
+        Text(
+            "MAT Places512 · للاختبار الشخصي غير التجاري فقط (CC BY-NC 4.0)",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 10.sp,
+        )
+    }
     if (!LamaEraser.isDownloaded(shown)) {
         PopupButton("تنزيل ${shown.label} (نحو ${shown.megabytes}MB)") { LamaEraser.prepare(shown) { redraw() } }
         Text("حتى ينزل يستعمل OpenCV", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
