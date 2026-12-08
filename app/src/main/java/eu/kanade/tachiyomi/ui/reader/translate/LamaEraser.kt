@@ -87,8 +87,21 @@ internal object LamaEraser {
         if (!file.isFile || file.length() <= 0L) return false
         if (model in verified) return true
         val expected = expectedSha256(model)
-        val valid = expected.isNotBlank() && runCatching { sha256(file) == expected }.getOrDefault(false)
-        if (valid) verified.add(model) else if (expected.isNotBlank()) file.delete()
+        if (expected.isBlank()) return false
+        val marker = File(file.parentFile, file.name + ".sha256")
+        val saved = runCatching { marker.readText().trim().split(Regex("\\s+")) }.getOrNull()
+        if (saved != null && saved.firstOrNull() == expected && saved.getOrNull(1) == file.length().toString()) {
+            verified.add(model)
+            return true
+        }
+        val valid = runCatching { sha256(file) == expected }.getOrDefault(false)
+        if (valid) {
+            marker.writeText("$expected ${file.length()}")
+            verified.add(model)
+        } else {
+            file.delete()
+            marker.delete()
+        }
         return valid
     }
 
@@ -108,9 +121,7 @@ internal object LamaEraser {
                 val expected = if (model.sha256.isNotBlank()) model.sha256 else downloadExpectedHash(model, target)
                 download(model, part, expected)
                 check(part.renameTo(target)) { "تعذر حفظ النموذج" }
-                if (model.sha256.isBlank()) {
-                    File(target.parentFile, target.name + ".sha256").writeText(expected)
-                }
+                File(target.parentFile, target.name + ".sha256").writeText("$expected ${target.length()}")
                 verified.add(model)
                 report(model, "")
                 onReady()
