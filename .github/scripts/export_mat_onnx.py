@@ -112,16 +112,19 @@ def main():
     token_start = mat_source.find("def token2feature(")
     if token_start < 0:
         raise RuntimeError("MAT token2feature() function was not found")
-    token_end = mat_source.find("\\ndef ", token_start + 1)
+    token_end = mat_source.find("\ndef ", token_start + 1)
     if token_end < 0:
         token_end = len(mat_source)
     token_body = mat_source[token_start:token_end]
-    token_body, replacements = re.subn(
-        r"(?m)^([ \\t]*)x\\s*=\\s*x\\.permute\\(0,\\s*2,\\s*1\\)\\.reshape\\(B,\\s*C,\\s*h,\\s*w\\)\\s*$",
-        r"\\1side = int(N ** 0.5)\\n\\1if side * side != N:\\n\\1    raise RuntimeError(f\\"MAT Places512 token grid is not square: N={N}\\")\\n\\1x = x.permute(0, 2, 1).reshape(B, C, side, side)",
-        token_body,
-        count=1,
+    # Match the exact reshape statement while keeping the source indentation.
+    token_pattern = r'(?m)^([ \t]*)x\s*=\s*x\.permute\(0,\s*2,\s*1\)\.reshape\(B,\s*C,\s*h,\s*w\)\s*$'
+    token_replacement = (
+        r'\1side = int(N ** 0.5)' + "\n" +
+        r'\1if side * side != N:' + "\n" +
+        r'\1    raise RuntimeError("MAT Places512 token grid is not square")' + "\n" +
+        r'\1x = x.permute(0, 2, 1).reshape(B, C, side, side)'
     )
+    token_body, replacements = re.subn(token_pattern, token_replacement, token_body, count=1)
     if replacements != 1:
         raise RuntimeError("MAT token2feature reshape expression was not found exactly once")
     mat_source = mat_source[:token_start] + token_body + mat_source[token_end:]
