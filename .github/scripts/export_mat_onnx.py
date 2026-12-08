@@ -179,7 +179,7 @@ def main():
     torch.onnx.export(
         wrapper, (image, mask), str(output),
         input_names=["image", "hole_mask"], output_names=["inpainted"],
-        opset_version=18, dynamo=True, external_data=False,
+        dynamo=True, external_data=False,
     )
     graph = onnx.load(str(output), load_external_data=True)
     onnx.checker.check_model(graph)
