@@ -378,11 +378,18 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     val times by LamaEraser.times.collectAsState()
     val failed by LamaEraser.failed.collectAsState()
     var shown by remember { mutableStateOf(InpaintModel.fromId(saved)) }
+    fun redraw() = textStyle.inpaintRevision().let { it.set(it.get() + 1) }
     fun apply(model: InpaintModel) {
-        if (preference.get() == model.id) return
-        preference.set(model.id)
-        LamaEraser.retry(model)
-        if (model == InpaintModel.OPENCV) LamaEraser.release()
+        if (preference.get() != model.id) {
+            preference.set(model.id)
+            LamaEraser.retry(model)
+            if (model == InpaintModel.OPENCV) LamaEraser.release()
+        }
+        // MAT is fetched directly by Shinpo on selection; the user never needs to install
+        // the separate GitHub model artifact. Its pinned SHA-256 is checked before use.
+        if (model == InpaintModel.MAT && !LamaEraser.isDownloaded(model)) {
+            LamaEraser.prepare(model) { redraw() }
+        }
     }
     LaunchedEffect(shown) {
         delay(1500)
@@ -390,7 +397,6 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     }
     // Closing the popup keeps the last choice shown.
     DisposableEffect(Unit) { onDispose { apply(shown) } }
-    fun redraw() = textStyle.inpaintRevision().let { it.set(it.get() + 1) }
 
     Text("محرك ترميم الخلفية", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
