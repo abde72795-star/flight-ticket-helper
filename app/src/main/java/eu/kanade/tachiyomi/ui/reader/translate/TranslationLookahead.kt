@@ -69,7 +69,7 @@ class TranslationLookahead(
             val target = load(chapter, index, inNext) ?: continue
             // Chapter pages 1-2 use PP-OCRv6 Tiny Quick. From page 3 onward, use
             // the user's selected local OCR engine with the accurate two-pass recovery level.
-            val quick = !inNext && index < QUICK_PAGES
+            val quick = index < QUICK_PAGES
             val level = if (quick) QUICK_LEVEL else ACCURATE_LEVEL
             when (read(target, level, final = !quick || cloud, quick = quick) {
                 PageOrder.rank(chapter.chapter.id, index)
