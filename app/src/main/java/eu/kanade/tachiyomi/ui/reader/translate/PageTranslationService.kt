@@ -1010,6 +1010,9 @@ object PageTranslationService {
         // Keep the original OCR pass as the safety net. The detector supplements it; it never
         // removes a recognition merely because a region was not detected by the model.
         val baseline = recogniseTall(bitmap, source, engine, betweenStrips)
+        // Do not repeat OCR over dozens of crops when the primary pass already read a dense,
+        // high-confidence page. This was the dominant avoidable cost on long 800x13k webtoons.
+        if (!shouldRunSupplementalMangaOcr(baseline)) return baseline
         val regions = mangaTextDetector.detect(bitmap) ?: return baseline
         if (regions.isEmpty()) return baseline
 
