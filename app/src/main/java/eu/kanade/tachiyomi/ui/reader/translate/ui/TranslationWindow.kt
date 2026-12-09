@@ -45,6 +45,7 @@ import androidx.compose.ui.window.DialogProperties
 import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
+import eu.kanade.tachiyomi.ui.reader.translate.OcrScheduleMode
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
 import eu.kanade.tachiyomi.ui.reader.translate.StyleTemplate
 import eu.kanade.tachiyomi.ui.reader.translate.TextStylePreferences
@@ -88,6 +89,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
     val target by prefs.targetLanguage().collectAsState()
     val engine by prefs.engine().collectAsState()
     val ocrEngine by prefs.ocrEngine().collectAsState()
+    val ocrScheduleMode by prefs.ocrScheduleMode().collectAsState()
     val popupBackgroundColor by prefs.popupBackgroundColor().collectAsState()
     val popupBackgroundOpacity by prefs.popupBackgroundOpacity().collectAsState()
     val popupBorderColor by prefs.popupBorderColor().collectAsState()
@@ -175,6 +177,26 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                     ?: ocrNames.first().second,
                 options = ocrNames,
                 onPick = { prefs.ocrEngine().set(it) },
+            )
+
+            val scheduleNames = listOf(
+                OcrScheduleMode.SEQUENTIAL.id to "النظام المتتابع · أول صفحتين سريع ثم دقيق",
+                OcrScheduleMode.HYBRID_LOOKAHEAD.id to "النظام الهجين · الصفحة الحالية دقيقة + ترجمة استباقية سريعة",
+            )
+            Chooser(
+                label = "نمط تشغيل OCR والترجمة",
+                current = scheduleNames.firstOrNull { it.first == ocrScheduleMode }?.second
+                    ?: scheduleNames.first().second,
+                options = scheduleNames,
+                onPick = { prefs.ocrScheduleMode().set(it) },
+            )
+            Text(
+                if (ocrScheduleMode == OcrScheduleMode.HYBRID_LOOKAHEAD.id)
+                    "الصفحة الحالية تُقرأ بالمحرك الدقيق. الصفحات القادمة تُفحص سريعاً في الخلفية، وأي صفحة لا يظهر فيها نص تُعاد قراءتها بالدقيق."
+                else
+                    "أول صفحتين من كل فصل تستخدمان القراءة السريعة، وبقية الصفحات تستخدم محرك OCR الدقيق.",
+                color = Color.LightGray,
+                fontSize = 12.sp,
             )
 
             Text("Popup appearance", color = Color.White, fontSize = 15.sp)
