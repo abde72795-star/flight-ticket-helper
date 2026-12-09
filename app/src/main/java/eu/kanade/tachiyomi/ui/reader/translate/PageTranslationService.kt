@@ -444,7 +444,11 @@ object PageTranslationService {
         priority: () -> Int,
         scan: Scan? = null,
     ): ByteArray? {
-        val quickPage = scan?.quick == true || (scan == null && PageOrder.isQuickPage())
+        val quickPage = scan?.quick == true || (
+            scan == null &&
+                OcrScheduleMode.fromId(preferences.ocrScheduleMode().get()) == OcrScheduleMode.SEQUENTIAL &&
+                PageOrder.isQuickPage()
+            )
         val scanOcr = if (quickPage) paddleTinyQuickOcr else ocr
         // First-two-page quick OCR may need an accurate-engine fallback; include both identities
         // so changing the user's selected accurate engine invalidates only those fallback results.
