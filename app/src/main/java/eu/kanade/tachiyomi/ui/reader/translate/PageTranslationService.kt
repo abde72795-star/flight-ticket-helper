@@ -354,7 +354,7 @@ object PageTranslationService {
     private val pageLocks = ConcurrentHashMap<String, Mutex>()
 
     /** How a page ahead is read: [level] overrides the chosen strength, [final] remembers an empty page. */
-    class Scan(val level: Int, val final: Boolean, val onRecognised: (Boolean) -> Unit)
+    class Scan(val level: Int, val final: Boolean, val quick: Boolean = false, val onRecognised: (Boolean) -> Unit)
 
     val isCloudOcrSelected: Boolean get() = isCloudOcr()
 
@@ -444,6 +444,7 @@ object PageTranslationService {
         priority: () -> Int,
         scan: Scan? = null,
     ): ByteArray? {
+        val scanOcr = if (scan?.quick == true) paddleTinyQuickOcr else ocr
         val source = preferences.sourceLanguage().get()
         // KMK: an automatic dictionary follows the chosen source language, or Spanish accents are never read.
         val ocrLanguage = preferences.ocrRecognitionLanguage().get().let { if (it == TranslationLanguages.AUTO) source else it }
@@ -466,7 +467,7 @@ object PageTranslationService {
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK
-        val pageKey = TranslatedPageCache.key(imageHash, ocr.id, source, target, "$signature|manual=${manual.hashCode()}", PageRenderer.VERSION, style)
+        val pageKey = TranslatedPageCache.key(imageHash, scanOcr.id, source, target, "$signature|manual=${manual.hashCode()}", PageRenderer.VERSION, style)
         if (!forceRetranslate) {
             cache.get(pageKey)?.let {
                 if (publishStatus) _status.value = Status.Done(cached = true)
@@ -475,7 +476,7 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blocksKey = TranslatedPageCache.sha256("$imageHash|${ocr.id}|$source|$target|$signature|series=$seriesId|ocr-layout-v16-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1")
+        val blocksKey = TranslatedPageCache.sha256("$imageHash|${scanOcr.id}|$source|$target|$signature|series=$seriesId|ocr-layout-v16-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1")
         // A manual retry should also retry OCR for pages previously classified as having no text.
         if (forceRetranslate) noTextPages.remove(blocksKey)
         // Pages without detected text are normal reader content, not translation failures.
@@ -528,11 +529,11 @@ object PageTranslationService {
                     // OCR uses its own recognition dictionary setting; translation source is a separate gate.
                     // KMK -->
                     val diagnose = publishStatus && preferences.ocrDiagnostics().get()
-                    val paddle = (ocr as? PaddleOcrEngine)?.takeIf { diagnose }
+                    val paddle = (scanOcr as? PaddleOcrEngine)?.takeIf { diagnose }
                     paddle?.orientationLog = StringBuilder()
                     val diagnosticStarted = SystemClock.elapsedRealtime()
                     // KMK <--
-                    val recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, scan?.level ?: ocrLevel()) {
+                    val recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, scan?.level ?: ocrLevel(), scanOcr) {
                         // Between the strips of a long page, a page nearer to the reader may go first.
                         gateHeld = false
                         gate.release()
@@ -545,7 +546,7 @@ object PageTranslationService {
                     paddle?.orientationLog = null
                     // The report is made before grouping, which may change the blocks it is given.
                     val rawReport = if (diagnose) {
-                        "engine=${ocr.id} lang=$ocrLanguage level=${ocrLevel()} ${bitmap.width}x${bitmap.height} " +
+                        "engine=${scanOcr.id} lang=$ocrLanguage level=${ocrLevel()} ${bitmap.width}x${bitmap.height} " +
                             "${diagnosticMs}ms\n== RAW (${recognisedLines.size}) ==\n" + describeBlocks(recognisedLines) +
                             if (orientations.isEmpty()) "" else "== ORIENTATIONS ==\n$orientations"
                     } else {
@@ -973,11 +974,12 @@ object PageTranslationService {
     private suspend fun recogniseDetectedOrFull(
         bitmap: Bitmap,
         source: String,
+        engine: OcrEngine = ocr,
         betweenStrips: suspend () -> Unit = {},
     ): List<TextBlock> {
         // Keep the original OCR pass as the safety net. The detector supplements it; it never
         // removes a recognition merely because a region was not detected by the model.
-        val baseline = recogniseTall(bitmap, source, betweenStrips)
+        val baseline = recogniseTall(bitmap, source, engine, betweenStrips)
         val regions = mangaTextDetector.detect(bitmap) ?: return baseline
         if (regions.isEmpty()) return baseline
 
@@ -1009,7 +1011,7 @@ object PageTranslationService {
                     // Always keep the original crop pass. A second, deskewed pass supplements it
                     // only when the image-derived glyph baseline has a credible slope.
                     val passes = ArrayList<Pair<List<TextBlock>, Matrix?>>()
-                    passes += recogniseTall(crop, source) to null
+                    passes += recogniseTall(crop, source, engine) to null
                     val localRegion = Rect(
                         (region.left - cropRect.left).coerceIn(0, crop.width),
                         (region.top - cropRect.top).coerceIn(0, crop.height),
@@ -1026,7 +1028,7 @@ object PageTranslationService {
                         if (rotateToRead.invert(restoreCoordinates)) {
                             rotated = Bitmap.createBitmap(crop.width, crop.height, Bitmap.Config.ARGB_8888)
                             Canvas(rotated!!).drawBitmap(crop, rotateToRead, Paint(Paint.FILTER_BITMAP_FLAG))
-                            passes += recogniseTall(rotated!!, source) to restoreCoordinates
+                            passes += recogniseTall(rotated!!, source, engine) to restoreCoordinates
                         }
                     }
                     for ((local, restoreCoordinates) in passes) {
@@ -1097,9 +1099,10 @@ object PageTranslationService {
         bitmap: Bitmap,
         source: String,
         level: Int,
+        engine: OcrEngine = ocr,
         betweenStrips: suspend () -> Unit,
     ): List<TextBlock> {
-        val firstRaw = recogniseDetectedOrFull(bitmap, source, betweenStrips)
+        val firstRaw = recogniseDetectedOrFull(bitmap, source, engine, betweenStrips)
         val first = filterOcr(bitmap, firstRaw)
         // KMK -->
         // Fast: one pass. Medium: retry only an empty result. Accurate: also retry uncertain text,
@@ -1129,7 +1132,7 @@ object PageTranslationService {
                 )
                 val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(contrast) }
                 Canvas(enhanced).drawBitmap(bitmap, 0f, 0f, paint)
-                val raw = recogniseDetectedOrFull(enhanced, source)
+                val raw = recogniseDetectedOrFull(enhanced, source, engine)
                 val filtered = filterOcr(bitmap, raw)
                 val score = ocrQualityScore(filtered)
                 if (score > bestScore + 0.015f) {
@@ -1156,7 +1159,7 @@ object PageTranslationService {
                     true,
                 )
                 try {
-                    val raw = recogniseDetectedOrFull(scaled, source).map { block ->
+                    val raw = recogniseDetectedOrFull(scaled, source, engine).map { block ->
                         val b = block.box
                         TextBlock(
                             Rect((b.left / factor).toInt(), (b.top / factor).toInt(),
@@ -1209,9 +1212,10 @@ object PageTranslationService {
     private suspend fun recogniseTall(
         bitmap: Bitmap,
         source: String,
+        engine: OcrEngine = ocr,
         betweenStrips: suspend () -> Unit = {},
     ): List<TextBlock> {
-        if (bitmap.height <= STRIP_HEIGHT + STRIP_OVERLAP) return ocr.recognise(bitmap, source)
+        if (bitmap.height <= STRIP_HEIGHT + STRIP_OVERLAP) return engine.recognise(bitmap, source)
         val all = ArrayList<TextBlock>()
         var y = 0
         while (y < bitmap.height) {
@@ -1219,7 +1223,7 @@ object PageTranslationService {
             val h = if (last) bitmap.height - y else STRIP_HEIGHT + STRIP_OVERLAP
             val strip = Bitmap.createBitmap(bitmap, 0, y, bitmap.width, h)
             try {
-                for (block in ocr.recognise(strip, source)) {
+                for (block in engine.recognise(strip, source)) {
                     val centre = block.box.centerY()
                     val keepFrom = if (y > 0) STRIP_OVERLAP / 2 else 0
                     val keepTo = if (last) h else h - STRIP_OVERLAP / 2
