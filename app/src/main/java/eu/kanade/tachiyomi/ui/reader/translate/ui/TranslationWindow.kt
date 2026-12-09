@@ -52,8 +52,6 @@ import eu.kanade.tachiyomi.ui.reader.translate.TranslationEngine
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationLanguages
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationPreferences
 import eu.kanade.tachiyomi.ui.reader.translate.ai.AiProfileStore
-import eu.kanade.tachiyomi.ui.reader.translate.ui.PaddleOcrCloudSettingsScreen
-import eu.kanade.tachiyomi.ui.reader.translate.ui.GlmOcrCloudSettingsScreen
 import eu.kanade.tachiyomi.ui.reader.translate.font.FontStore
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -167,7 +165,6 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                 OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
                 OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
                 OcrEngineMode.MLKIT.id to "Google ML Kit · محلي",
-                OcrEngineMode.GLM_OCR_CLOUD.id to "GLM-OCR · Z.AI سحابي",
             )
             Chooser(
                 label = stringResource(KMR.strings.translate_ocr_engine),
@@ -361,12 +358,6 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GradientButton("إعدادات Paddle Cloud") {
-                    onOpenScreen(PaddleOcrCloudSettingsScreen())
-                }
-                GradientButton("إعدادات GLM-OCR") {
-                    onOpenScreen(GlmOcrCloudSettingsScreen())
-                }
                 GradientButton(stringResource(KMR.strings.translate_window_api_settings)) {
                     onOpenScreen(AiModelScreen())
                 }
