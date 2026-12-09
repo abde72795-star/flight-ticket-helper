@@ -56,6 +56,7 @@ object PageRenderer {
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
     private const val MIN_READABLE_SHARE = 0.024f // KMK
+    private const val ARABIC_READABLE_SHARE = 0.032f // KMK
     private const val TITLE_RATIO = 2.2f // KMK
     private const val BUBBLE_MARGIN = 0.08f // KMK
     private const val ARABIC_TALLEST = "أإلكىيجحعغ" // KMK
@@ -92,7 +93,9 @@ object PageRenderer {
             val background = sampleBackground(out, area)
             Prepared(
                 block, area, background, null, sampleInk(out, area, background),
-                TextEraser.estimateRotation(out, sourceGlyphBounds),
+                // Arabic output stays horizontal; paragraph direction is handled by StaticLayout.
+                if (targetLanguage.equals("ar", ignoreCase = true)) 0f
+                else TextEraser.estimateRotation(out, sourceGlyphBounds),
             )
         }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -111,7 +114,7 @@ object PageRenderer {
             written[it] to Rect(separated[it].left, separated[it].top, separated[it].right, separated[it].bottom)
         }
         val fitted = written.map { fittedSize(it.block.translated, textAreas.getValue(it), style, targetLanguage) }
-        val common = commonTextSize(fitted, out.width)
+        val common = commonTextSize(fitted, out.width, targetLanguage)
         val scale = style.fontScale.coerceIn(0.5f, 3f)
         // The reader's zoom applies on top; drawFitted wraps and then shrinks whatever would leave the bubble.
         val sizes = written.indices.associate { written[it] to unifiedTextSize(fitted[it], common) * scale }
@@ -498,9 +501,10 @@ object PageRenderer {
     }
 
     /** The median fitted size of the page, never smaller than what stays readable at this page width. */
-    internal fun commonTextSize(fitted: List<Float>, pageWidth: Int): Float {
+    internal fun commonTextSize(fitted: List<Float>, pageWidth: Int, targetLanguage: String = ""): Float {
         val median = fitted.sorted().getOrNull(fitted.size / 2) ?: MIN_TEXT_PX
-        return max(median, pageWidth * MIN_READABLE_SHARE)
+        val share = if (targetLanguage.equals("ar", ignoreCase = true)) ARABIC_READABLE_SHARE else MIN_READABLE_SHARE
+        return max(median, pageWidth * share)
     }
 
     /** Every block gets the common size, except real titles which are far larger than the rest. */
@@ -622,10 +626,11 @@ object PageRenderer {
         }
         // A slanted line needs a little more projected room than its unrotated line layout.
         // Shrink only as much as needed so matching the original angle does not clip glyphs.
+        val minimumSize = if (targetLanguage.equals("ar", ignoreCase = true)) 11f else MIN_TEXT_PX
         while ((layout.height > height || paint.measureText(longestWord) > width || !rotatedLayoutFits()) &&
-            paint.textSize > MIN_TEXT_PX
+            paint.textSize > minimumSize
         ) {
-            paint.textSize = max(MIN_TEXT_PX, paint.textSize - 1f)
+            paint.textSize = max(minimumSize, paint.textSize - 1f)
             layout = buildLayout(text, paint, layoutWidth, style, targetLanguage)
         }
         val left = inner.left.toFloat()
