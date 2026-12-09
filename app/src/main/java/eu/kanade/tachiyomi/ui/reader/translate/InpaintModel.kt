@@ -1,9 +1,8 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
-// KMK -->
 /**
- * Background restoration engines. The full LaMa model is downloaded on demand inside the app;
- * OpenCV remains the fast local fallback and requires no model download.
+ * The only supported background restoration backends.
+ * LaMa is the optional neural inpainting model; OpenCV is the built-in local fallback.
  */
 enum class InpaintModel(
     val id: String,
@@ -22,41 +21,16 @@ enum class InpaintModel(
         198,
     ),
     OPENCV("opencv", "OpenCV", "", "", "", 0),
-    MAT(
-        "mat",
-        "MAT Places512 · تجريبي شخصي",
-        "mat-places512.onnx",
-        "https://github.com/abde72795-star/flight-ticket-helper/releases/download/shinbo-inpaint-models/mat-places512.onnx",
-        "a12b068e31214459b61a0916592ac5a478742ae0154975811cdf7c4ec5104642",
-        250,
-    ),
-    AOT_GAN(
-        "aot_gan",
-        "AOT-GAN",
-        "aot-gan.onnx",
-        "https://huggingface.co/qualcomm/AOT-GAN/resolve/33414c3d1d4b5fbafef7f45024be77dbc82885f2/AOT-GAN.onnx",
-        "f9215765a621ef5eecbd4626fef064980694436a63669a9852bbd9658b7915eb",
-        59,
-    ),
-    MANGA_LAMA(
-        "manga_lama",
-        "Manga-LaMa",
-        "lama-manga-dynamic.onnx",
-        "https://huggingface.co/ogkalu/lama-manga-onnx-dynamic/resolve/9d94974be5c63076323ec7f3a22f487f5f859934/lama-manga-dynamic.onnx",
-        "de31ffa5ba26916b8ea35319f6c12151ff9654d4261bccf0583a69bb095315f9",
-        197,
-    ),
     ;
 
-    /** The next choice in the endless cycle; negative [step] goes back. */
+    /** The next available backend in the two-engine cycle. */
     fun next(step: Int): InpaintModel = entries[(ordinal + step).mod(entries.size)]
 
     companion object {
-        // Existing installs that stored the old Hayai id now select LaMa.
+        /** Old experimental model selections safely migrate to the retained LaMa backend. */
         fun fromId(id: String) = when (id) {
-            "hayai" -> LAMA
+            "hayai", "mat", "aot_gan", "manga_lama" -> LAMA
             else -> entries.firstOrNull { it.id == id } ?: OPENCV
         }
     }
 }
-// KMK <--
