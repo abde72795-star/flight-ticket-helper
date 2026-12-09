@@ -296,6 +296,18 @@ object PageTranslationService {
             confidenceThresholdPercent = { 0 },
         )
     }
+    private val paddleTinyQuickOcr by lazy {
+        PaddleOcrEngine(application, Injekt.get<NetworkHelper>().client, File(application.filesDir, "paddle_ocr_v6_tiny_quick"), mlKitOcr,
+            profile = PaddleOcrModelProfile.V6_TINY_QUICK, fallbackOnEmpty = false, confidenceThresholdPercent = { 0 })
+    }
+    private val paddleTinyDetectorOcr by lazy {
+        PaddleOcrEngine(application, Injekt.get<NetworkHelper>().client, File(application.filesDir, "paddle_ocr_v6_tiny_detector"), mlKitOcr,
+            profile = PaddleOcrModelProfile.V6_TINY_DETECTOR, fallbackOnEmpty = false, confidenceThresholdPercent = { 0 })
+    }
+    private val paddleSmallOcr by lazy {
+        PaddleOcrEngine(application, Injekt.get<NetworkHelper>().client, File(application.filesDir, "paddle_ocr_v6_small"), mlKitOcr,
+            profile = PaddleOcrModelProfile.V6_SMALL, fallbackOnEmpty = false, confidenceThresholdPercent = { 0 })
+    }
     private val paddleOcrV5 by lazy {
         PaddleOcrEngine(application, Injekt.get<NetworkHelper>().client, File(application.filesDir, "paddle_ocr_v5"),
             mlKitOcr, profile = PaddleOcrModelProfile.V5_MOBILE, fallbackOnEmpty = false,
@@ -310,6 +322,9 @@ object PageTranslationService {
         get() = when (OcrEngineMode.fromId(preferences.ocrEngine().get())) {
             // Manual selection is strict: do not silently launch a second OCR engine.
             OcrEngineMode.PADDLE -> paddleOcr
+            OcrEngineMode.PADDLE_V6_TINY_QUICK -> paddleTinyQuickOcr
+            OcrEngineMode.PADDLE_V6_TINY_DETECTOR -> paddleTinyDetectorOcr
+            OcrEngineMode.PADDLE_V6_SMALL -> paddleSmallOcr
             OcrEngineMode.PADDLE_V5 -> paddleOcrV5
             OcrEngineMode.PADDLE_MANGA_V6 -> paddleMangaOcr
             OcrEngineMode.NCNN -> ncnnOcr
