@@ -94,8 +94,7 @@ object PageRenderer {
             Prepared(
                 block, area, background, null, sampleInk(out, area, background),
                 // Arabic output stays horizontal; paragraph direction is handled by StaticLayout.
-                if (targetLanguage.equals("ar", ignoreCase = true)) 0f
-                else TextEraser.estimateRotation(out, sourceGlyphBounds),
+                outputRotation(targetLanguage, TextEraser.estimateRotation(out, sourceGlyphBounds)),
             )
         }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -506,6 +505,10 @@ object PageRenderer {
         val share = if (targetLanguage.equals("ar", ignoreCase = true)) ARABIC_READABLE_SHARE else MIN_READABLE_SHARE
         return max(median, pageWidth * share)
     }
+
+    /** Arabic output is horizontal/RTL regardless of source-line or balloon geometry. */
+    internal fun outputRotation(targetLanguage: String, sourceRotation: Float): Float =
+        if (targetLanguage.equals("ar", ignoreCase = true)) 0f else sourceRotation
 
     /** Every block gets the common size, except real titles which are far larger than the rest. */
     internal fun unifiedTextSize(fitted: Float, common: Float): Float =
