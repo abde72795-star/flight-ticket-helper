@@ -264,6 +264,7 @@ internal object LamaEraser {
         val c = cropFor(area.left, area.top, area.right, area.bottom, bitmap.width, bitmap.height)
         val crop = Rect(c[0], c[1], c[2], c[3])
         val small = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+        try {
         Canvas(small).drawBitmap(bitmap, crop, Rect(0, 0, SIZE, SIZE), Paint(Paint.FILTER_BITMAP_FLAG))
         val pixels = IntArray(SIZE * SIZE)
         small.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
@@ -337,7 +338,9 @@ internal object LamaEraser {
         canvas.clipRect(area)
         canvas.drawBitmap(small, null, crop, Paint(Paint.FILTER_BITMAP_FLAG))
         canvas.restore()
-        small.recycle()
+        } finally {
+            if (!small.isRecycled) small.recycle()
+        }
     }
 }
 // KMK <--
