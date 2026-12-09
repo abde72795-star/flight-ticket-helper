@@ -176,8 +176,6 @@ fun TranslationExperienceWindow() {
                             onAppearance = { page = PopupPage.APPEARANCE },
                             onPower = { page = PopupPage.POWER },
                             onApi = { screen = AiModelScreen() },
-                            onCloud = { screen = PaddleOcrCloudSettingsScreen() },
-                            onGlmCloud = { screen = GlmOcrCloudSettingsScreen() },
                             onFont = { screen = FontManagerScreen() },
                         )
                         PopupPage.APPEARANCE -> PopupAppearance()
@@ -230,7 +228,7 @@ private fun PopupHeader(title: String, back: Boolean, onAction: () -> Unit) {
 }
 
 @Composable
-private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -> Unit, onCloud: () -> Unit, onGlmCloud: () -> Unit, onFont: () -> Unit) {
+private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -> Unit, onFont: () -> Unit) {
     val prefs = remember { Injekt.get<TranslationPreferences>() }
     val source by prefs.sourceLanguage().collectAsState()
     val target by prefs.targetLanguage().collectAsState()
@@ -275,7 +273,6 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
             OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
             OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
             OcrEngineMode.MLKIT.id to stringResource(KMR.strings.translate_ocr_mlkit),
-            OcrEngineMode.GLM_OCR_CLOUD.id to "GLM-OCR · Z.AI سحابي",
         )
         val selectedOcrIndex = ocrItems.indexOfFirst { it.first == ocr }.coerceAtLeast(0)
         Row(
@@ -333,7 +330,6 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
             TileSpec(Icons.Outlined.ColorLens, "إعدادات النافذة المنبثقة", "الألوان والشفافية وحجم النافذة", onAppearance),
             TileSpec(Icons.Outlined.Tune, "قوة الترجمة", "السرعة وكمية النصوص المرسلة", onPower),
             TileSpec(Icons.Outlined.AutoAwesome, "نماذج الترجمة وواجهات API", "المزوّد والنموذج ومفتاح API", onApi),
-            TileSpec(Icons.Outlined.AutoAwesome, "إعدادات GLM-OCR Cloud", "إدخال وحفظ مفتاح Z.AI المشفّر", onGlmCloud),
             TileSpec(Icons.Outlined.FontDownload, "إعدادات الخط", "نوع الخط وتخصيصه", onFont),
         )
         androidx.compose.animation.Crossfade(targetState = circleTiles, label = "popupTiles") { circles ->
@@ -375,7 +371,6 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     val preference = remember { textStyle.inpaintModel() }
     val saved by preference.collectAsState()
     val status by LamaEraser.status.collectAsState()
-    val times by LamaEraser.times.collectAsState()
     val failed by LamaEraser.failed.collectAsState()
     var shown by remember { mutableStateOf(InpaintModel.fromId(saved)) }
     fun redraw() = textStyle.inpaintRevision().let { it.set(it.get() + 1) }
@@ -385,9 +380,7 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
             LamaEraser.retry(model)
             if (model == InpaintModel.OPENCV) LamaEraser.release()
         }
-        // MAT is fetched directly by Shinpo on selection; the user never needs to install
-        // the separate GitHub model artifact. Its pinned SHA-256 is checked before use.
-        if (model == InpaintModel.MAT && !LamaEraser.isDownloaded(model)) {
+        if (model == InpaintModel.LAMA && !LamaEraser.isDownloaded(model)) {
             LamaEraser.prepare(model) { redraw() }
         }
     }
@@ -423,33 +416,12 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     if (shown == InpaintModel.OPENCV) {
         Text("OpenCV يعمل محلياً ولا يحتاج تنزيل نموذج", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
     }
-    if (shown == InpaintModel.MAT) {
-        Text(
-            "MAT Places512 · نحو 250MB · للاختبار الشخصي غير التجاري فقط (CC BY-NC 4.0)",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 10.sp,
-        )
-    }
-    if (shown == InpaintModel.AOT_GAN || shown == InpaintModel.MANGA_LAMA) {
-        Text(
-            "محرك تجريبي كثيف الذاكرة؛ إذا تعذر تشغيله على الجهاز يعود التطبيق إلى OpenCV تلقائياً",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 10.sp,
-        )
-    }
     if (!LamaEraser.isDownloaded(shown)) {
         PopupButton("تنزيل ${shown.label} (نحو ${shown.megabytes}MB)") { LamaEraser.prepare(shown) { redraw() } }
         Text("حتى ينزل يستعمل OpenCV", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
     }
     if (message.isNotEmpty()) {
         Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
-    }
-    InpaintModel.entries.forEach {
-        Text(
-            "${it.label}: ${times[it] ?: "لم يقس بعد"}",
-            color = if (it == shown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 10.sp,
-        )
     }
     PopupButton("أعد القياس") {
         LamaEraser.retry(shown)
