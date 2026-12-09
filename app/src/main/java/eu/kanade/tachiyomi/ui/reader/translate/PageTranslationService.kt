@@ -444,7 +444,8 @@ object PageTranslationService {
         priority: () -> Int,
         scan: Scan? = null,
     ): ByteArray? {
-        val scanOcr = if (scan?.quick == true) paddleTinyQuickOcr else ocr
+        val quickPage = scan?.quick == true || (scan == null && PageOrder.isQuickPage())
+        val scanOcr = if (quickPage) paddleTinyQuickOcr else ocr
         val source = preferences.sourceLanguage().get()
         // KMK: an automatic dictionary follows the chosen source language, or Spanish accents are never read.
         val ocrLanguage = preferences.ocrRecognitionLanguage().get().let { if (it == TranslationLanguages.AUTO) source else it }
@@ -533,12 +534,20 @@ object PageTranslationService {
                     paddle?.orientationLog = StringBuilder()
                     val diagnosticStarted = SystemClock.elapsedRealtime()
                     // KMK <--
-                    val recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, scan?.level ?: ocrLevel(), scanOcr) {
+                    var recognisedLines = recogniseWithRetry(
+                        bitmap,
+                        ocrLanguage,
+                        scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel(),
+                        scanOcr,
+                    ) {
                         // Between the strips of a long page, a page nearer to the reader may go first.
                         gateHeld = false
                         gate.release()
                         gate.acquire(priority)
                         gateHeld = true
+                    }
+                    if (scan == null && quickPage && filterOcr(bitmap, recognisedLines).isEmpty()) {
+                        recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr)
                     }
                     // KMK -->
                     val diagnosticMs = SystemClock.elapsedRealtime() - diagnosticStarted
@@ -620,7 +629,7 @@ object PageTranslationService {
                     scan?.onRecognised?.invoke(blocks.isNotEmpty())
                     if (blocks.isEmpty() && manual.isEmpty()) {
                         // A quick look ahead may miss text: only a full reading marks the page as empty.
-                        if (scan == null || scan.final) noTextPages.add(blocksKey)
+                        if ((!quickPage && scan == null) || scan?.final == true) noTextPages.add(blocksKey)
                         if (publishStatus) _status.value = Status.Idle
                         return@withLock null
                     }
