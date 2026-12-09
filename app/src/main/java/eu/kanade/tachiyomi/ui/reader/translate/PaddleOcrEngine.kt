@@ -39,6 +39,9 @@ class PaddleOcrEngine(
     override val id = when (profile) {
         PaddleOcrModelProfile.V5_MOBILE -> "pp-ocrv5-mobile-onnx-r3"
         PaddleOcrModelProfile.MANGA_V6 -> "pp-ocrv6-manga-v0.3-onnx-r1"
+        PaddleOcrModelProfile.V6_TINY_QUICK -> "pp-ocrv6-tiny-quick-onnx-r1"
+        PaddleOcrModelProfile.V6_TINY_DETECTOR -> "pp-ocrv6-tiny-det-small-rec-onnx-r1"
+        PaddleOcrModelProfile.V6_SMALL -> "pp-ocrv6-small-onnx-r1"
         PaddleOcrModelProfile.V6 -> "paddle-v6-ort1.32.0-r3"
     }
 
@@ -63,10 +66,13 @@ class PaddleOcrEngine(
         val detRepo = when (profile) {
             PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
             PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
-            PaddleOcrModelProfile.V6 -> PaddleOcrMath.DET_REPO
+            PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
+            else -> PaddleOcrMath.DET_REPO
         }
         val recRepo = when (profile) {
             PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
+            PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_REC_REPO
+            PaddleOcrModelProfile.V6_TINY_DETECTOR -> PaddleOcrMath.DEFAULT_REC_REPO.replace("tiny", "small")
             else -> PaddleOcrMath.recognitionRepo(language, mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE)
         }
         val manga = profile == PaddleOcrModelProfile.MANGA_V6
@@ -341,4 +347,4 @@ class PaddleOcrEngine(
 }
 
 
-enum class PaddleOcrModelProfile { V6, V5_MOBILE, MANGA_V6 }
+enum class PaddleOcrModelProfile { V6, V5_MOBILE, MANGA_V6, V6_TINY_QUICK, V6_TINY_DETECTOR, V6_SMALL }
