@@ -4,6 +4,7 @@ package eu.kanade.tachiyomi.ui.reader.translate
 /** Where the reader is, and which pages deserve to be translated first. Lower rank goes first. */
 internal object PageOrder {
     const val AHEAD = 5
+    private const val QUICK_PAGE_COUNT = 2
 
     private data class Position(val chapterId: Long?, val index: Int, val nextChapterId: Long?)
 
@@ -20,6 +21,12 @@ internal object PageOrder {
 
     fun moveTo(chapterId: Long?, index: Int, nextChapterId: Long?) {
         position = Position(chapterId, index, nextChapterId)
+    }
+
+    /** The first two pages of a chapter use the lightweight OCR pass. */
+    fun isQuickPage(): Boolean {
+        val selected = position
+        return selected.chapterId != null && selected.index in 0 until QUICK_PAGE_COUNT
     }
 
     fun rank(chapterId: Long?, index: Int): Int {
