@@ -356,8 +356,6 @@ object PageTranslationService {
     /** How a page ahead is read: [level] overrides the chosen strength, [final] remembers an empty page. */
     class Scan(val level: Int, val final: Boolean, val quick: Boolean = false, val onRecognised: (Boolean) -> Unit)
 
-    val isCloudOcrSelected: Boolean get() = isCloudOcr()
-
     /** Translate a page the reader has not reached yet, without touching the reader status. */
     suspend fun pretranslate(bytes: ByteArray, seriesId: Long?, scan: Scan, priority: () -> Int) {
         if (!preferences.enabled().get() || bytes.isEmpty()) return
@@ -1132,7 +1130,7 @@ object PageTranslationService {
         // Fast: one pass. Medium: retry only an empty result. Accurate: also retry uncertain text,
         // but never repeat a cloud request just because of its confidence.
         if (level == OCR_LEVEL_FAST) return firstRaw
-        val retryUncertain = level == OCR_LEVEL_ACCURATE && !isCloudOcr()
+        val retryUncertain = level == OCR_LEVEL_ACCURATE
         val needsConfidenceRetry = retryUncertain && needsConfidenceRetry(firstRaw)
         // KMK <--
         if (first.isNotEmpty() && !needsConfidenceRetry) return firstRaw
@@ -1209,7 +1207,6 @@ object PageTranslationService {
     // KMK -->
     private fun ocrLevel(): Int = preferences.translationSpeed().get().coerceIn(0, 2)
 
-    private fun isCloudOcr(): Boolean = false
     // KMK <--
 
     private fun needsConfidenceRetry(blocks: List<TextBlock>): Boolean {
