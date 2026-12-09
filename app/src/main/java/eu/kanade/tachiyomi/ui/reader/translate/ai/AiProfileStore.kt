@@ -86,18 +86,6 @@ class AiProfileStore(
 
     fun clearCaiyunToken() = vault.remove(CAIYUN_TOKEN_ID)
 
-    /** PaddleOCR official hosted API token; encrypted by Android Keystore, never stored in preferences. */
-    fun paddleOcrCloudToken(): String? = vault.get(PADDLE_OCR_CLOUD_TOKEN_ID)
-    fun hasPaddleOcrCloudToken(): Boolean = !paddleOcrCloudToken().isNullOrBlank()
-    fun savePaddleOcrCloudToken(token: String) = vault.set(PADDLE_OCR_CLOUD_TOKEN_ID, token)
-    fun clearPaddleOcrCloudToken() = vault.remove(PADDLE_OCR_CLOUD_TOKEN_ID)
-
-    /** GLM-OCR Z.AI MaaS API key; stored separately from the existing Paddle token. */
-    fun glmOcrCloudToken(): String? = vault.get(GLM_OCR_CLOUD_TOKEN_ID)
-    fun hasGlmOcrCloudToken(): Boolean = !glmOcrCloudToken().isNullOrBlank()
-    fun saveGlmOcrCloudToken(token: String) = vault.set(GLM_OCR_CLOUD_TOKEN_ID, token)
-    fun clearGlmOcrCloudToken() = vault.remove(GLM_OCR_CLOUD_TOKEN_ID)
-
     fun usage(): Map<String, UsageTotals> = runCatching {
         json.decodeFromString<Map<String, UsageTotals>>(usagePref.get())
     }.getOrDefault(emptyMap())
@@ -120,8 +108,6 @@ class AiProfileStore(
 
     companion object {
         private const val CAIYUN_TOKEN_ID = "caiyun_translation_api"
-        private const val PADDLE_OCR_CLOUD_TOKEN_ID = "paddle_ocr_cloud_access_token"
-        private const val GLM_OCR_CLOUD_TOKEN_ID = "glm_ocr_cloud_api_key"
         /** Cost in the user's currency, or null when the profile has no prices. */
         fun estimateCost(profile: AiProfile, usage: UsageTotals): Double? {
             val priceIn = profile.priceInPerMillion
