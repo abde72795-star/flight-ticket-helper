@@ -63,23 +63,26 @@ class TranslationLookahead(
         val wanted = preferences.textPagesAhead().get().coerceIn(1, 5)
         var withText = 0
         val quickMisses = ArrayList<Target>()
-        val targets = ArrayList<Pair<Target, Boolean>>()
-        // Load in reading order; bounded pairs below prevent provider latency serializing lookahead.
-        for ((inNext, index) in PageOrder.upcoming(request.page.index, pages.size, limit)) {
-            if (latest !== request) return
-            val chapter = if (inNext) request.next ?: continue else current
-            val target = load(chapter, index, inNext) ?: continue
-            val quick = when (mode) {
-                OcrScheduleMode.HYBRID_LOOKAHEAD -> true
-                OcrScheduleMode.SEQUENTIAL, OcrScheduleMode.FAST_CHAPTER -> index < QUICK_PAGES
-            }
-            targets += target to quick
-        }
-        for (batch in targets.chunked(MAX_PARALLEL_PAGES)) {
+        // Load and translate only a two-page window at a time. This avoids eagerly
+        // downloading dozens of pages before the reader gets its first useful result.
+        val upcoming = PageOrder.upcoming(request.page.index, pages.size, limit)
+        for (candidateBatch in upcoming.chunked(MAX_PARALLEL_PAGES)) {
             if (latest !== request) return
             if (!chapterSweep && withText >= wanted) break
+            val loaded = coroutineScope {
+                candidateBatch.map { (inNext, index) -> async(Dispatchers.IO) {
+                    val chapter = if (inNext) request.next else current
+                    if (chapter == null) null else load(chapter, index, inNext)?.let { target ->
+                        val quick = when (mode) {
+                            OcrScheduleMode.HYBRID_LOOKAHEAD -> true
+                            OcrScheduleMode.SEQUENTIAL, OcrScheduleMode.FAST_CHAPTER -> index < QUICK_PAGES
+                        }
+                        target to quick
+                    }
+                } }.map { it.await() }.filterNotNull()
+            }
             val results = coroutineScope {
-                batch.map { (target, quick) -> async(Dispatchers.IO) {
+                loaded.map { (target, quick) -> async(Dispatchers.IO) {
                     val level = if (quick) preferences.scoutLevel().get().coerceIn(QUICK_LEVEL, 1) else ACCURATE_LEVEL
                     val found = read(target, level, final = !quick, quick = quick) {
                         PageOrder.rank(target.chapter.chapter.id, target.index)
