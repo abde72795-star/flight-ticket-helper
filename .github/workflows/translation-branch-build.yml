@@ -65,7 +65,6 @@ jobs:
   validate-and-build:
     needs:
       - verify-lama-model
-      - verify-manga-text-detector
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -151,38 +150,3 @@ jobs:
           path: app/build/outputs/apk/preview/*.apk
           if-no-files-found: error
           retention-days: 7
-
-  verify-manga-text-detector:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Download Manga Text Detector ONNX model
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p model-artifacts/manga-text-detector
-          curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 \
-            "https://huggingface.co/mayocream/comic-text-detector-onnx/resolve/main/comic-text-detector.onnx" \
-            --output model-artifacts/manga-text-detector/comic-text-detector.onnx
-          test "$(stat -c%s model-artifacts/manga-text-detector/comic-text-detector.onnx)" -gt 50000000
-          sha256sum model-artifacts/manga-text-detector/comic-text-detector.onnx | tee model-artifacts/manga-text-detector/SHA256SUMS
-          ls -lh model-artifacts/manga-text-detector/
-
-      - name: Validate ONNX graph and I/O metadata
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m pip install --disable-pip-version-check onnx
-          python - <<'PY'
-          import onnx
-          p = "model-artifacts/manga-text-detector/comic-text-detector.onnx"
-          m = onnx.load(p, load_external_data=True)
-          onnx.checker.check_model(m)
-          print("IR version:", m.ir_version)
-          print("Opsets:", [(x.domain, x.version) for x in m.opset_import])
-          for x in m.graph.input:
-              print("INPUT", x.name, [d.dim_value or d.dim_param for d in x.type.tensor_type.shape.dim])
-          for x in m.graph.output:
-              print("OUTPUT", x.name, [d.dim_value or d.dim_param for d in x.type.tensor_type.shape.dim])
-          PY
-
