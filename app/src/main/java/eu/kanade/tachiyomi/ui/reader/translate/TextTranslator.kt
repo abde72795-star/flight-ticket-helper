@@ -39,8 +39,20 @@ class TextTranslator(
     )
 
     /** Everything that changes the translated text, for the cache key. Never contains the API key. */
+    private fun effectiveEngine(): String {
+        val selected = preferences.engine().get()
+        // A fresh install defaults to AI in older preference sets, but has no AI profile yet.
+        // Use the free Google Web translator until the user configures an AI profile; do not
+        // leave every page untranslated just because the optional AI profile is absent.
+        return if (selected == TranslationEngine.AI.id && store.defaultProfile() == null) {
+            TranslationEngine.GOOGLE_WEB.id
+        } else {
+            selected
+        }
+    }
+
     fun signature(): String {
-        if (online()) return "${preferences.engine().get()}|b${preferences.batchSize().get()}|e${preferences.epoch().get()}"
+        if (online()) return "${effectiveEngine()}|b${preferences.batchSize().get()}|e${preferences.epoch().get()}"
         val profile = store.defaultProfile() ?: return "none"
         // The reader sends OCR text only; page images are never attached to translation requests.
         val vision = false
@@ -51,12 +63,14 @@ class TextTranslator(
             "|e${preferences.epoch().get()}"
     }
 
-    private fun online() = preferences.engine().get() != TranslationEngine.AI.id
+    private fun online() = effectiveEngine() != TranslationEngine.AI.id
 
     suspend fun translate(request: TranslateRequest): TranslateResult {
         if (online()) {
-            val engine = preferences.engine().get()
-            val name = when (engine) {
+            val selectedEngine = preferences.engine().get()
+            val engine = effectiveEngine()
+            val missingAiProfile = selectedEngine == TranslationEngine.AI.id && engine == TranslationEngine.GOOGLE_WEB.id
+            val name = if (missingAiProfile) "Google Web (automatic fallback: no AI profile)" else when (engine) {
                 TranslationEngine.MYMEMORY.id -> "MyMemory"
                 TranslationEngine.YANDEX.id -> "Yandex"
                 TranslationEngine.REVERSO.id -> "Reverso"
