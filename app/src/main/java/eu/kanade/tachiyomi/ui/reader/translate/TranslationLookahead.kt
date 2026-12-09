@@ -59,23 +59,28 @@ class TranslationLookahead(
         val cloud = PageTranslationService.isCloudOcrSelected
         val limit = if (cloud) PageOrder.AHEAD else MAX_SCAN
         val wanted = preferences.textPagesAhead().get().coerceIn(1, 5)
-        val level = preferences.scoutLevel().get().coerceIn(0, 1)
         var withText = 0
-        val silent = ArrayList<Target>()
+        val quickMisses = ArrayList<Target>()
         for ((inNext, index) in PageOrder.upcoming(request.page.index, pages.size, limit)) {
             // The reader moved: start again from the new position.
             if (latest !== request) return
             if (withText >= wanted) break
             val chapter = if (inNext) request.next ?: continue else current
             val target = load(chapter, index, inNext) ?: continue
-            when (read(target, level, final = cloud) { PageOrder.rank(chapter.chapter.id, index) }) {
+            // Chapter pages 1-2 use PP-OCRv6 Tiny Quick. From page 3 onward, use
+            // the user's selected local OCR engine with the accurate two-pass recovery level.
+            val quick = !inNext && index < QUICK_PAGES
+            val level = if (quick) QUICK_LEVEL else ACCURATE_LEVEL
+            when (read(target, level, final = !quick || cloud, quick = quick) {
+                PageOrder.rank(chapter.chapter.id, index)
+            }) {
                 true -> withText++
-                false -> silent.add(target)
+                false -> if (quick && !cloud) quickMisses.add(target)
                 null -> Unit
             }
         }
         if (cloud) return
-        for (target in silent) {
+        for (target in quickMisses) {
             if (latest !== request) return
             val key = target.chapter.chapter.id to target.index
             if (key in readStrongly) continue
@@ -98,12 +103,12 @@ class TranslationLookahead(
      * Returns once the page has been read: true when it holds text, false when not, null when unknown.
      * Its translation carries on by itself, so the next page can be read meanwhile.
      */
-    private suspend fun read(target: Target, level: Int, final: Boolean, priority: () -> Int): Boolean? {
+    private suspend fun read(target: Target, level: Int, final: Boolean, quick: Boolean, priority: () -> Int): Boolean? {
         val found = CompletableDeferred<Boolean?>()
         scope.launch(Dispatchers.IO) {
             try {
                 val bytes = target.page.stream?.invoke()?.use { it.readBytes() } ?: return@launch
-                val scan = PageTranslationService.Scan(level, final) { found.complete(it) }
+                val scan = PageTranslationService.Scan(level, final, quick) { found.complete(it) }
                 PageTranslationService.pretranslate(bytes, target.chapter.chapter.manga_id, scan, priority)
             } catch (e: CancellationException) {
                 throw e
