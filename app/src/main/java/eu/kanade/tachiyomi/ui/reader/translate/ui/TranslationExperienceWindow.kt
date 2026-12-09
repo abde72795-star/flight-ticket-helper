@@ -74,6 +74,7 @@ import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.reader.translate.InpaintModel
 import eu.kanade.tachiyomi.ui.reader.translate.LamaEraser
 import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
+import eu.kanade.tachiyomi.ui.reader.translate.OcrScheduleMode
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
 import eu.kanade.tachiyomi.ui.reader.translate.StyleTemplate
 import eu.kanade.tachiyomi.ui.reader.translate.TextStylePreferences
@@ -314,6 +315,20 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
             )
         }
         // KMK -->
+        val scheduleMode by prefs.ocrScheduleMode().collectAsState()
+        val scheduleItems = listOf(
+            OcrScheduleMode.SEQUENTIAL.id to "النظام الحالي: أول صفحتين سريع والباقي دقيق",
+            OcrScheduleMode.HYBRID_LOOKAHEAD.id to "النظام الهجين: فحص سريع مسبق وإعادة دقيقة للفائت",
+            OcrScheduleMode.FAST_CHAPTER.id to "نظام الفصل السريع: أول صفحتين سريع والباقي دقيق مسبقاً",
+        )
+        PopupChooser(
+            "نظام جدولة الترجمة",
+            scheduleItems.firstOrNull { it.first == scheduleMode }?.second ?: scheduleItems.first().second,
+            scheduleItems,
+        ) {
+            prefs.ocrScheduleMode().set(it)
+            prefs.requestRetranslate()
+        }
         val pagesAhead by prefs.textPagesAhead().collectAsState()
         val scoutLevel by prefs.scoutLevel().collectAsState()
         PopupChooser("صفحات النصوص المجهزة مسبقا", pagesAhead.toString(), (1..5).map { "$it" to "$it" }) {
