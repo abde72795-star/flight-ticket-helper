@@ -537,6 +537,7 @@ object PageTranslationService {
                     paddle?.orientationLog = StringBuilder()
                     val diagnosticStarted = SystemClock.elapsedRealtime()
                     // KMK <--
+                    var accurateFallbackAttempted = false
                     var recognisedLines = recogniseWithRetry(
                         bitmap,
                         ocrLanguage,
@@ -550,6 +551,7 @@ object PageTranslationService {
                         gateHeld = true
                     }
                     if (scan == null && quickPage && filterOcr(bitmap, recognisedLines).isEmpty()) {
+                        accurateFallbackAttempted = true
                         recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr)
                     }
                     // KMK -->
@@ -632,7 +634,9 @@ object PageTranslationService {
                     scan?.onRecognised?.invoke(blocks.isNotEmpty())
                     if (blocks.isEmpty() && manual.isEmpty()) {
                         // A quick look ahead may miss text: only a full reading marks the page as empty.
-                        if ((!quickPage && scan == null) || scan?.final == true) noTextPages.add(blocksKey)
+                        if ((!quickPage && scan == null) || scan?.final == true || (scan == null && accurateFallbackAttempted)) {
+                            noTextPages.add(blocksKey)
+                        }
                         if (publishStatus) _status.value = Status.Idle
                         return@withLock null
                     }
