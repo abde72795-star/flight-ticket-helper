@@ -511,7 +511,6 @@ private fun TranslationFloatingButton() {
         OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
         OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
         OcrEngineMode.MLKIT.id to "Google ML Kit · محلي",
-        OcrEngineMode.GLM_OCR_CLOUD.id to "GLM-OCR · Z.AI سحابي",
     )
     val working = translationEnabled && status is PageTranslationService.Status.Working && !retrying
     val completed = translationEnabled && (retryCompleted || status is PageTranslationService.Status.Done)
