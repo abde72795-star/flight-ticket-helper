@@ -114,7 +114,9 @@ object PageRenderer {
             // KMK -->
             if (style.restoreBackground && !TextEraser.isFlat(out, p.area, p.background)) {
                 val useModel = style.inpaint != InpaintModel.OPENCV.id
-                if (modelErase(out, p.area, written.map { it.area })) {
+                // Restoration always receives original OCR glyph boxes. The fitted translation
+                // rectangles are a separate coordinate space and must never drive the inpaint mask.
+                if (modelErase(out, p.area, written.map { Rect(it.block.box) })) {
                     restored.add(p)
                     continue
                 }
