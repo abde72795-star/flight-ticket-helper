@@ -56,21 +56,28 @@ class TranslationLookahead(
         if (!preferences.enabled().get() || preferences.ocrDiagnostics().get()) return
         val current = request.page.chapter
         val pages = current.pages ?: return
-        val limit = MAX_SCAN
+        val mode = OcrScheduleMode.fromId(preferences.ocrScheduleMode().get())
+        val chapterSweep = mode == OcrScheduleMode.FAST_CHAPTER
+        // The sweep scans a wider window, but remains bounded so a long webtoon cannot
+        // monopolise OCR/render queues. Subsequent page selections continue the sweep.
+        val limit = if (chapterSweep) MAX_CHAPTER_SCAN else MAX_SCAN
         val wanted = preferences.textPagesAhead().get().coerceIn(1, 5)
         var withText = 0
         val quickMisses = ArrayList<Target>()
         for ((inNext, index) in PageOrder.upcoming(request.page.index, pages.size, limit)) {
             // The reader moved: start again from the new position.
             if (latest !== request) return
-            if (withText >= wanted) break
+            if (!chapterSweep && withText >= wanted) break
             val chapter = if (inNext) request.next ?: continue else current
             val target = load(chapter, index, inNext) ?: continue
-            // Sequential mode preserves the first-two-pages quick pass. Hybrid mode
-            // uses quick OCR on every upcoming page while the visible page stays accurate.
-            val hybrid = OcrScheduleMode.fromId(preferences.ocrScheduleMode().get()) == OcrScheduleMode.HYBRID_LOOKAHEAD
-            val quick = hybrid || index < QUICK_PAGES
-            val level = if (quick) QUICK_LEVEL else ACCURATE_LEVEL
+            // FAST_CHAPTER: first two pages of each chapter get tiny/quick OCR;
+            // every later page gets the selected accurate OCR immediately.
+            // HYBRID_LOOKAHEAD retains its original quick-ahead/accurate-miss behaviour.
+            val quick = when (mode) {
+                OcrScheduleMode.HYBRID_LOOKAHEAD -> true
+                OcrScheduleMode.SEQUENTIAL, OcrScheduleMode.FAST_CHAPTER -> index < QUICK_PAGES
+            }
+            val level = if (quick) preferences.scoutLevel().get().coerceIn(QUICK_LEVEL, 1) else ACCURATE_LEVEL
             when (read(target, level, final = !quick, quick = quick) {
                 PageOrder.rank(chapter.chapter.id, index)
             }) {
@@ -137,6 +144,7 @@ class TranslationLookahead(
     private companion object {
         const val LOAD_TIMEOUT_MS = 20_000L
         const val MAX_SCAN = 20
+        const val MAX_CHAPTER_SCAN = 60
         const val QUICK_PAGES = 2
         const val QUICK_LEVEL = 0
         const val ACCURATE_LEVEL = 2
