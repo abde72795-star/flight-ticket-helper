@@ -27,7 +27,11 @@ class PageRendererRotationFitTest {
         val block = TranslatedBlock(source, "source", "a much longer translated sentence", readingOrder = 0)
         val boxes = PageRenderer.restorationTextBoxes(listOf(block))
 
-        boxes shouldBe listOf(android.graphics.Rect(31, 47, 183, 92))
+        boxes.size shouldBe 1
+        boxes.single().left shouldBe 31
+        boxes.single().top shouldBe 47
+        boxes.single().right shouldBe 183
+        boxes.single().bottom shouldBe 92
         // The returned rectangle is a copy: later renderer/layout mutations cannot alter OCR geometry.
         boxes.single().right = 240
         block.box.right shouldBe 183
