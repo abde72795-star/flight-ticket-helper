@@ -51,7 +51,7 @@ data class RenderStyle(
 object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
-    const val VERSION = 30 // Source-OCR-box angle estimation and two-engine restoration
+    const val VERSION = 31 // Separate original glyph geometry from expanded erase bounds
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
@@ -77,11 +77,18 @@ object PageRenderer {
         val canvas = Canvas(out)
         // First erase every region, then write: neighbouring regions must not erase freshly drawn text.
         // Cover the recognized text box with a small margin; do not infer a larger bubble area.
-        val prepared = expandOcrBoxes(out, blocks).map { block ->
-            val area = block.box
-            // Estimate slope from this exact block's original OCR glyph bounds. Never use the
-            // expanded bubble/fit rectangle or a parallel sorted list whose indices can drift.
+        val prepared = blocks.sortedBy { it.readingOrder }.map { block ->
+            // Keep the immutable OCR geometry as the source of truth. The expanded rectangle is
+            // used only to erase antialiased source pixels and sample the local background.
             val sourceGlyphBounds = Rect(block.box)
+            val area = Rect(sourceGlyphBounds).apply {
+                val marginPx = (min(out.width, out.height) * 0.006f).roundToInt().coerceIn(6, 32)
+                inset(-marginPx, -marginPx)
+                left = left.coerceIn(0, out.width)
+                top = top.coerceIn(0, out.height)
+                right = right.coerceIn(0, out.width)
+                bottom = bottom.coerceIn(0, out.height)
+            }
             val background = sampleBackground(out, area)
             Prepared(
                 block, area, background, null, sampleInk(out, area, background),
