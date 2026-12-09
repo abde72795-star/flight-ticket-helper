@@ -160,7 +160,10 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
             }
 
             val ocrNames = listOf(
-                OcrEngineMode.PADDLE.id to "PP-OCRv6 · محلي",
+                OcrEngineMode.PADDLE.id to "PP-OCRv6 Tiny · محلي",
+                OcrEngineMode.PADDLE_V6_TINY_QUICK.id to "PP-OCRv6 Tiny Quick · الأسرع",
+                OcrEngineMode.PADDLE_V6_TINY_DETECTOR.id to "PP-OCRv6 Tiny Detector · محلي",
+                OcrEngineMode.PADDLE_V6_SMALL.id to "PP-OCRv6 Small · توازن السرعة والدقة",
                 OcrEngineMode.PADDLE_MANGA_V6.id to "PP-OCRv6 Manga · محلي",
                 OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
                 OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
