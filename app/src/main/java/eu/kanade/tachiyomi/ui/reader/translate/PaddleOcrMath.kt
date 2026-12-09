@@ -101,7 +101,16 @@ object PaddleOcrMath {
         return sb.toString() to if (count == 0) 0f else sum / count
     }
 
-    class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    class Box(
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int,
+        // KMK -->
+        /** Slope of the detected text region, from its pixel moments (degrees, image space). */
+        val angle: Float = 0f,
+        // KMK <--
+    ) {
         val width get() = right - left
         val height get() = bottom - top
     }
@@ -153,12 +162,26 @@ object PaddleOcrMath {
             var maxY = 0
             var sum = 0f
             var n = 0
+            // KMK -->
+            var momentX = 0.0
+            var momentY = 0.0
+            var momentXX = 0.0
+            var momentYY = 0.0
+            var momentXY = 0.0
+            // KMK <--
             while (sp > 0) {
                 val p = stack[--sp]
                 val x = p % w
                 val y = p / w
                 sum += prob[p]
                 n++
+                // KMK -->
+                momentX += x
+                momentY += y
+                momentXX += x.toDouble() * x
+                momentYY += y.toDouble() * y
+                momentXY += x.toDouble() * y
+                // KMK <--
                 if (x < minX) minX = x
                 if (x > maxX) maxX = x
                 if (y < minY) minY = y
@@ -192,7 +215,10 @@ object PaddleOcrMath {
                 aspect !in 0.025f..40f
             ) continue
             val d = (bw * bh * unclip / (2f * (bw + bh))).roundToInt()
-            boxes.add(Box(max(0, minX - d), max(0, minY - d), min(w, maxX + 1 + d), min(h, maxY + 1 + d)))
+            // KMK -->
+            val angle = TextGeometry.principalAngle(n.toLong(), momentX, momentY, momentXX, momentYY, momentXY)
+            boxes.add(Box(max(0, minX - d), max(0, minY - d), min(w, maxX + 1 + d), min(h, maxY + 1 + d), angle))
+            // KMK <--
         }
         return boxes
     }
@@ -228,10 +254,11 @@ object PaddleOcrMath {
         val merged = groups.map { group ->
             val rtl = isRightToLeftGroup(group)
             val ordered = group.sortedWith(compareBy<TextBlock> { it.box.top }.thenBy { if (rtl) -it.box.right else it.box.left })
-            val box = android.graphics.Rect(ordered[0].box)
-            ordered.forEach { box.union(it.box) }
+            // KMK -->
+            val (box, angle, outline) = mergedGeometry(ordered)
             val text = ordered.joinToString(separator = "\n") { it.text.trim() }
-            TextBlock(box, text, confidence = ordered.mapNotNull { it.confidence }.minOrNull())
+            TextBlock(box, text, confidence = ordered.mapNotNull { it.confidence }.minOrNull(), angle = angle, corners = outline)
+            // KMK <--
         }
         return orderBlocks(merged + columns) // KMK
     }
@@ -276,7 +303,10 @@ object PaddleOcrMath {
                 text.append(block.text.trim())
                 previous = block
             }
-            TextBlock(bounds, text.toString(), confidence = ordered.mapNotNull { it.confidence }.minOrNull())
+            // KMK -->
+            val (_, angle, outline) = mergedGeometry(ordered)
+            TextBlock(bounds, text.toString(), confidence = ordered.mapNotNull { it.confidence }.minOrNull(), angle = angle, corners = outline)
+            // KMK <--
         }
     }
 

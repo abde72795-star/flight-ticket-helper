@@ -95,6 +95,10 @@ object PageTranslationService {
         val id: String = "",
         val readingOrder: Int = 0,
         val verticalSource: Boolean = false,
+        // KMK -->
+        val angle: Float = 0f,
+        val corners: List<Float> = emptyList(),
+        // KMK <--
     )
 
     /** Recognised text and its translation, kept apart from the drawn image so a new font needs no new request. */
@@ -148,7 +152,7 @@ object PageTranslationService {
     private fun withManual(blocks: List<TranslatedBlock>, manual: List<StoredBlock>): List<TranslatedBlock> {
         if (manual.isEmpty()) return blocks
         val added = manual.map {
-            TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource)
+            TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.corners) // KMK
         }
         return blocks.filterNot { block -> added.any { Rect.intersects(it.box, block.box) } } + added
     }
@@ -340,6 +344,17 @@ object PageTranslationService {
     private val running = MutableStateFlow(0)
 
     private val noTextPages = ConcurrentHashMap.newKeySet<String>()
+
+    // KMK -->
+    /** Page images (by hash) found blank: skipped at once, with no OCR, on every later visit. */
+    private val blankPages = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * The drawn page for the same image and settings, whatever OCR pass produced it: a page translated
+     * ahead (quick or accurate pass) is shown as is when the reader reaches it, never translated again.
+     */
+    private val readyPages = ConcurrentHashMap<String, String>()
+    // KMK <--
     // KMK -->
     /** OCR and drawing are memory heavy: one page at a time, the page nearest to the reader first. */
     private val gate = PriorityGate()
@@ -350,7 +365,14 @@ object PageTranslationService {
     private val pageLocks = ConcurrentHashMap<String, Mutex>()
 
     /** How a page ahead is read: [level] overrides the chosen strength, [final] remembers an empty page. */
-    class Scan(val level: Int, val final: Boolean, val quick: Boolean = false, val onRecognised: (Boolean) -> Unit)
+    class Scan(
+        val level: Int,
+        val final: Boolean,
+        val quick: Boolean = false,
+        // KMK: called instead of an OCR pass when the page is blank, so it is not read again accurately
+        val onBlank: () -> Unit = {},
+        val onRecognised: (Boolean) -> Unit,
+    )
 
     /** Translate a page the reader has not reached yet, without touching the reader status. */
     suspend fun pretranslate(bytes: ByteArray, seriesId: Long?, scan: Scan, priority: () -> Int) {
@@ -445,6 +467,12 @@ object PageTranslationService {
             )
         val scanOcr = if (quickPage) paddleTinyQuickOcr else ocr
         val selectedLevel = scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel()
+        // KMK -->
+        // The retranslate button: one page (the one the reader is on), read again with the most accurate
+        // OCR there is, then translated, erased and drawn again. The cache keys below stay those of the
+        // normal pass, so the new result replaces what this page shows.
+        val accurateRetranslate = forceRetranslate && scan == null
+        // KMK <--
         // Include the actual scan strength in the cache identity. Changing fast/scout quality
         // must not silently reuse pages produced with the previous quick-pass setting.
         val cacheOcrId = if (quickPage) {
@@ -475,6 +503,22 @@ object PageTranslationService {
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK
         val pageKey = TranslatedPageCache.key(imageHash, cacheOcrId, source, target, "$signature|manual=${manual.hashCode()}", PageRenderer.VERSION, style)
+        // KMK -->
+        val readyKey = TranslatedPageCache.key(imageHash, "any-pass", source, target, "$signature|manual=${manual.hashCode()}", PageRenderer.VERSION, style)
+        if (!forceRetranslate && manual.isEmpty() && imageHash in blankPages) {
+            scan?.onBlank?.invoke()
+            scan?.onRecognised?.invoke(false)
+            if (publishStatus) _status.value = Status.Idle
+            return null
+        }
+        if (!forceRetranslate) {
+            readyPages[readyKey]?.takeIf { it != pageKey }?.let { cache.get(it) }?.let {
+                scan?.onRecognised?.invoke(true)
+                if (publishStatus) _status.value = Status.Done(cached = true)
+                return it
+            }
+        }
+        // KMK <--
         if (!forceRetranslate) {
             cache.get(pageKey)?.let {
                 // A cached pretranslation still counts as a successful lookahead result.
@@ -527,13 +571,24 @@ object PageTranslationService {
             // KMK <--
             try {
                 val bitmap = decode(bytes).also { decoded = it }
+                // KMK -->
+                // A blank page is skipped straight away: no OCR, no translation, no drawing.
+                if (stored == null && !forceRetranslate && manual.isEmpty() && BlankPageDetector.isBlank(bitmap)) {
+                    blankPages.add(imageHash)
+                    noTextPages.add(blocksKey)
+                    scan?.onBlank?.invoke()
+                    scan?.onRecognised?.invoke(false)
+                    if (publishStatus) _status.value = Status.Idle
+                    return@withLock null
+                }
+                // KMK <--
                 var complete = true
                 val translatedBlocks: List<TranslatedBlock>
                 var usedVision = false
                 var profileName = ""
                 if (stored != null) {
                     translatedBlocks = stored.map {
-                        TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource)
+                        TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.corners) // KMK
                     }
                 } else {
                     if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.OCR)
@@ -545,11 +600,13 @@ object PageTranslationService {
                     val diagnosticStarted = SystemClock.elapsedRealtime()
                     // KMK <--
                     var accurateFallbackAttempted = false
+                    // KMK: the retranslate button reads with the full engine at the most accurate level, exhaustively.
                     var recognisedLines = recogniseWithRetry(
                         bitmap,
                         ocrLanguage,
-                        scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel(),
-                        scanOcr,
+                        if (accurateRetranslate) OCR_LEVEL_ACCURATE else scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel(),
+                        if (accurateRetranslate) ocr else scanOcr,
+                        exhaustive = accurateRetranslate,
                     ) {
                         // Between the strips of a long page, a page nearer to the reader may go first.
                         gateHeld = false
@@ -557,7 +614,7 @@ object PageTranslationService {
                         gate.acquire(priority)
                         gateHeld = true
                     }
-                    if (scan == null && quickPage && filterOcr(bitmap, recognisedLines).isEmpty()) {
+                    if (!accurateRetranslate && scan == null && quickPage && filterOcr(bitmap, recognisedLines).isEmpty()) { // KMK
                         accurateFallbackAttempted = true
                         recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr) {}
                     }
@@ -725,7 +782,7 @@ object PageTranslationService {
                         }
                         translatedBlocksResult = PageTranslationMapping.associate(blocks, translatedTexts)
                         val toStore = translatedBlocksResult.map {
-                            StoredBlock(it.box.left, it.box.top, it.box.right, it.box.bottom, it.original, it.translated, it.id, it.readingOrder, it.verticalSource)
+                            StoredBlock(it.box.left, it.box.top, it.box.right, it.box.bottom, it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.outline()) // KMK
                         }
                         // A page with a missing translation is not kept, so it is asked for again.
                         if (complete) blocksCache.put(blocksKey, json.encodeToString(toStore).toByteArray(Charsets.UTF_8))
@@ -751,6 +808,16 @@ object PageTranslationService {
                 // KMK: a page that fell back to OpenCV is not kept as a model result.
                 var modelFailed = false
                 val inpaint = InpaintModel.fromId(style.inpaint)
+                // KMK -->
+                // Erasing follows the OCR outlines now, so older rectangle patches are never reused, and the
+                // retranslate button erases this page again from scratch.
+                val modelPatches = "$imageHash-${inpaint.id}-$CLEAN_PATCH_VERSION"
+                val openCvPatches = "$imageHash-opencv-$CLEAN_PATCH_VERSION"
+                if (forceRetranslate) {
+                    cleanBackground.forget(modelPatches)
+                    cleanBackground.forget(openCvPatches)
+                }
+                // KMK <--
                 var restoreNanos = 0L
                 var restored = 0
                 var openCvNanos = 0L
@@ -760,14 +827,14 @@ object PageTranslationService {
                     withManual(translatedBlocks, manual),
                     style,
                     targetLanguage = target,
-                    modelErase = { page, area, texts ->
+                    modelErase = { page, area, texts, outlines -> // KMK: exact OCR outlines
                         val modelRestored = if (inpaint == InpaintModel.OPENCV) {
                             false
                         } else {
-                            cleanBackground.erase("$imageHash-${inpaint.id}", page, area) { missing ->
+                            cleanBackground.erase(modelPatches, page, area) { missing -> // KMK
                                 runBlocking { renderGate.yieldTo(priority) }
                                 val started = System.nanoTime()
-                                LamaEraser.erase(inpaint, page, missing, texts).also {
+                                LamaEraser.erase(inpaint, page, missing, texts, outlines).also { // KMK
                                     if (it) {
                                         restoreNanos += System.nanoTime() - started
                                         restored++
@@ -781,10 +848,10 @@ object PageTranslationService {
                             if (inpaint != InpaintModel.OPENCV) modelFailed = true
                             // OpenCV results are also persisted, so font/OCR/retranslation changes
                             // reuse the cleaned artwork and never rerun the inpaint pass unnecessarily.
-                            cleanBackground.erase("$imageHash-opencv", page, area) { missing ->
+                            cleanBackground.erase(openCvPatches, page, area) { missing -> // KMK
                                 runBlocking { renderGate.yieldTo(priority) }
                                 val started = System.nanoTime()
-                                TextEraser.erase(page, missing, texts).also {
+                                TextEraser.erase(page, missing, texts, outlines).also { // KMK
                                     if (it) {
                                         openCvNanos += System.nanoTime() - started
                                         openCvRestored++
@@ -804,7 +871,10 @@ object PageTranslationService {
                     LamaEraser.recordTime(InpaintModel.OPENCV, openCvNanos / 1_000_000, openCvRestored)
                 }
                 val out = encode(rendered)
-                if (complete && !modelFailed) cache.put(pageKey, out)
+                if (complete && !modelFailed) {
+                    cache.put(pageKey, out)
+                    readyPages[readyKey] = pageKey // KMK
+                }
                 if (publishStatus) _status.value = Status.Done(cached = false)
                 out
             } finally {
@@ -829,14 +899,17 @@ object PageTranslationService {
 
     private fun joinColumns(members: List<TextBlock>): TextBlock {
         if (members.size == 1) return members.single()
-        val bounds = Rect(members.first().box)
-        members.forEach { bounds.union(it.box) }
+        // KMK -->
+        val (bounds, angle, outline) = mergedGeometry(members)
         return TextBlock(
             bounds,
             members.joinToString("") { it.text.replace("\n", "") },
             verticalSource = true,
             confidence = members.mapNotNull { it.confidence }.minOrNull(),
+            angle = angle,
+            corners = outline,
         )
+        // KMK <--
     }
 
     /** All vertical CJK columns of one caption become a single sentence. */
@@ -1003,8 +1076,14 @@ object PageTranslationService {
         source: String,
         level: Int,
         engine: OcrEngine = ocr,
+        // KMK -->
+        exhaustive: Boolean = false,
+        // KMK <--
         betweenStrips: suspend () -> Unit,
     ): List<TextBlock> {
+        // KMK -->
+        if (exhaustive) return recogniseExhaustive(bitmap, source, engine)
+        // KMK <--
         val firstRaw = recogniseTall(bitmap, source, engine, betweenStrips)
         val first = filterOcr(bitmap, firstRaw)
         // KMK -->
@@ -1069,6 +1148,10 @@ object PageTranslationService {
                                 (b.right / factor).toInt(), (b.bottom / factor).toInt()),
                             block.text,
                             confidence = block.confidence,
+                            // KMK -->
+                            angle = block.angle,
+                            corners = if (block.corners.size == 8) TextGeometry.scale(block.corners, 1f / factor) else emptyList(),
+                            // KMK <--
                         )
                     }
                     val filtered = filterOcr(bitmap, raw)
@@ -1086,6 +1169,73 @@ object PageTranslationService {
     }
 
     // KMK -->
+    /**
+     * The most accurate reading of one page, for the retranslate button: the chosen engine and the bundled
+     * ML Kit recognisers each read the page as is, with raised contrast and enlarged; the best reading wins.
+     */
+    private suspend fun recogniseExhaustive(bitmap: Bitmap, source: String, engine: OcrEngine): List<TextBlock> {
+        val engines = if (engine === mlKitOcr) listOf(engine) else listOf(engine, mlKitOcr)
+        var bestRaw = emptyList<TextBlock>()
+        var bestScore = -Float.MAX_VALUE
+        fun consider(raw: List<TextBlock>) {
+            val score = ocrQualityScore(filterOcr(bitmap, raw))
+            if (score > bestScore) {
+                bestScore = score
+                bestRaw = raw
+            }
+        }
+        for (reader in engines) {
+            runCatching { consider(recogniseTall(bitmap, source, reader)) }
+                .onFailure { if (it is CancellationException) throw it }
+            val enhanced = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+            try {
+                val contrast = ColorMatrix(
+                    floatArrayOf(
+                        1.18f, 0f, 0f, 0f, -18f,
+                        0f, 1.18f, 0f, 0f, -18f,
+                        0f, 0f, 1.18f, 0f, -18f,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
+                )
+                val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(contrast) }
+                Canvas(enhanced).drawBitmap(bitmap, 0f, 0f, paint)
+                runCatching { consider(recogniseTall(enhanced, source, reader)) }
+                    .onFailure { if (it is CancellationException) throw it }
+            } finally {
+                enhanced.recycle()
+            }
+            val pixelCount = bitmap.width.toLong() * bitmap.height.toLong()
+            val factor = min(EXHAUSTIVE_SCALE, kotlin.math.sqrt(MAX_RETRY_PIXELS.toDouble() / pixelCount.toDouble()).toFloat())
+            if (factor > 1.03f) {
+                val scaled = Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * factor).toInt().coerceAtLeast(32),
+                    (bitmap.height * factor).toInt().coerceAtLeast(32),
+                    true,
+                )
+                try {
+                    val sx = bitmap.width.toFloat() / scaled.width
+                    val sy = bitmap.height.toFloat() / scaled.height
+                    runCatching {
+                        consider(
+                            recogniseTall(scaled, source, reader).map { block ->
+                                val b = block.box
+                                block.copy(
+                                    box = Rect((b.left * sx).toInt(), (b.top * sy).toInt(), (b.right * sx).toInt(), (b.bottom * sy).toInt()),
+                                    angle = TextGeometry.scaleAngle(block.angle, sx, sy),
+                                    corners = block.corners.mapIndexed { i, v -> if (i % 2 == 0) v * sx else v * sy },
+                                )
+                            },
+                        )
+                    }.onFailure { if (it is CancellationException) throw it }
+                } finally {
+                    if (scaled !== bitmap) scaled.recycle()
+                }
+            }
+        }
+        return bestRaw
+    }
+
     private fun ocrLevel(): Int = preferences.translationSpeed().get().coerceIn(0, 2)
 
     // KMK <--
@@ -1130,8 +1280,7 @@ object PageTranslationService {
                     val keepFrom = if (y > 0) STRIP_OVERLAP / 2 else 0
                     val keepTo = if (last) h else h - STRIP_OVERLAP / 2
                     if (centre in keepFrom until keepTo) {
-                        block.box.offset(0, y)
-                        all.add(block)
+                        all.add(block.offsetBy(0, y)) // KMK: the outline moves with the box
                     }
                 }
             } finally {
@@ -1177,4 +1326,6 @@ object PageTranslationService {
     private const val STRIP_OVERLAP = 200
     private const val DETECTOR_CROP_MARGIN = 0.28f
     private const val OCR_DESKEW_MIN_DEGREES = 1.5f
+    private const val EXHAUSTIVE_SCALE = 1.6f // KMK
+    private const val CLEAN_PATCH_VERSION = "outline-v1" // KMK
 }

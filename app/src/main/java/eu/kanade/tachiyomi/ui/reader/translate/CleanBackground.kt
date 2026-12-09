@@ -56,6 +56,11 @@ internal class CleanBackground(private val root: File, private val maxBytes: Lon
         return true
     }
 
+    /** Drops the saved patches of one page, so it is erased again from scratch. */
+    fun forget(imageHash: String) {
+        File(root, imageHash).deleteRecursively()
+    }
+
     fun clear() {
         root.deleteRecursively()
     }

@@ -29,7 +29,7 @@ interface OcrEngine {
  */
 class MlKitOcrEngine : OcrEngine {
 
-    override val id = "mlkit-16.0.1-multiscript-best-per-place-v5"
+    override val id = "mlkit-16.0.1-multiscript-best-per-place-v6-geometry" // KMK: outline and angle kept
 
     private val recognisers = HashMap<Script, TextRecognizer>()
 
@@ -82,7 +82,19 @@ class MlKitOcrEngine : OcrEngine {
                     null
                 } else {
                     val confidence = line.confidence.takeIf { it.isFinite() && it in 0f..1f }
-                    TextBlock(Rect(box), text, confidence = confidence)
+                    // KMK -->
+                    // The exact outline and slope are kept from this single OCR pass.
+                    val corners = line.cornerPoints?.takeIf { it.size == 4 }
+                        ?.flatMap { listOf(it.x.toFloat(), it.y.toFloat()) }
+                        .orEmpty()
+                    TextBlock(
+                        Rect(box),
+                        text,
+                        confidence = confidence,
+                        angle = TextGeometry.angleOf(corners),
+                        corners = corners,
+                    )
+                    // KMK <--
                 }
             }
         }

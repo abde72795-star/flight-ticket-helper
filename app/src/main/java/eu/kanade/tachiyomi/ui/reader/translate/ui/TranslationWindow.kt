@@ -46,6 +46,7 @@ import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
 import eu.kanade.tachiyomi.ui.reader.translate.OcrScheduleMode
+import eu.kanade.tachiyomi.ui.reader.translate.PageOrder
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
 import eu.kanade.tachiyomi.ui.reader.translate.StyleTemplate
 import eu.kanade.tachiyomi.ui.reader.translate.TextStylePreferences
@@ -327,7 +328,8 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (enabled) {
                     GradientButton(stringResource(KMR.strings.pref_page_translation_retranslate)) {
-                        prefs.requestRetranslate()
+                        // KMK: only the page the reader is on, with the most accurate OCR; never the chapter.
+                        PageOrder.selectedIndex()?.let { TranslationWindowState.requestRetry(it) }
                     }
                     GradientButton(stringResource(KMR.strings.translate_window_show_original)) {
                         prefs.enabled().set(false)

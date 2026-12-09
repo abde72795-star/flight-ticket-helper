@@ -243,12 +243,14 @@ internal object LamaEraser {
      * copy neighbouring lettering. False when it could not, so the caller falls back.
      */
     @Synchronized
-    fun erase(model: InpaintModel, bitmap: Bitmap, area: Rect, texts: List<Rect>): Boolean {
+    // KMK: [outlines] are the exact OCR outlines (8 floats, grown by the erase margin); when given, the
+    // model rebuilds only what lies inside them instead of whole rectangles.
+    fun erase(model: InpaintModel, bitmap: Bitmap, area: Rect, texts: List<Rect>, outlines: List<List<Float>> = emptyList()): Boolean {
         if (model == InpaintModel.OPENCV || model in _failed.value ||
             area.width() < 4 || area.height() < 4 || !isDownloaded(model)
         ) return false
         return try {
-            inpaint(model, open(model), bitmap, area, texts)
+            inpaint(model, open(model), bitmap, area, texts, outlines.filter { it.size == 8 })
             _failed.update { it - model }
             true
         } catch (error: Throwable) {
@@ -260,7 +262,14 @@ internal object LamaEraser {
         }
     }
 
-    private fun inpaint(model: InpaintModel, session: OrtSession, bitmap: Bitmap, area: Rect, texts: List<Rect>) {
+    private fun inpaint(
+        model: InpaintModel,
+        session: OrtSession,
+        bitmap: Bitmap,
+        area: Rect,
+        texts: List<Rect>,
+        outlines: List<List<Float>> = emptyList(),
+    ) {
         val c = cropFor(area.left, area.top, area.right, area.bottom, bitmap.width, bitmap.height)
         val crop = Rect(c[0], c[1], c[2], c[3])
         val small = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
@@ -272,13 +281,34 @@ internal object LamaEraser {
             val plane = SIZE * SIZE
             val image = FloatArray(plane * 3)
             val mask = FloatArray(plane)
-            for (text in texts + area) {
-                val left = ((text.left - crop.left) * SIZE / crop.width()).coerceIn(0, SIZE)
-                val right = (((text.right - crop.left) * SIZE + crop.width() - 1) / crop.width()).coerceIn(0, SIZE)
-                val top = ((text.top - crop.top) * SIZE / crop.height()).coerceIn(0, SIZE)
-                val bottom = (((text.bottom - crop.top) * SIZE + crop.height() - 1) / crop.height()).coerceIn(0, SIZE)
-                for (y in top until bottom) mask.fill(1f, y * SIZE + left, y * SIZE + right.coerceAtLeast(left))
+            // KMK -->
+            if (outlines.isNotEmpty()) {
+                // Mask exactly the OCR outlines (turned with the text), drawn at model resolution.
+                val maskBitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+                try {
+                    val maskCanvas = Canvas(maskBitmap)
+                    maskCanvas.scale(SIZE.toFloat() / crop.width(), SIZE.toFloat() / crop.height())
+                    maskCanvas.translate(-crop.left.toFloat(), -crop.top.toFloat())
+                    val ink = Paint().apply { color = android.graphics.Color.WHITE }
+                    outlines.forEach { maskCanvas.drawPath(PageRenderer.outlinePath(it), ink) }
+                    val maskPixels = IntArray(plane)
+                    maskBitmap.getPixels(maskPixels, 0, SIZE, 0, 0, SIZE, SIZE)
+                    for (i in 0 until plane) if ((maskPixels[i] ushr 24) != 0) mask[i] = 1f
+                } finally {
+                    maskBitmap.recycle()
+                }
+            } else {
+                // KMK <--
+                for (text in texts + area) {
+                    val left = ((text.left - crop.left) * SIZE / crop.width()).coerceIn(0, SIZE)
+                    val right = (((text.right - crop.left) * SIZE + crop.width() - 1) / crop.width()).coerceIn(0, SIZE)
+                    val top = ((text.top - crop.top) * SIZE / crop.height()).coerceIn(0, SIZE)
+                    val bottom = (((text.bottom - crop.top) * SIZE + crop.height() - 1) / crop.height()).coerceIn(0, SIZE)
+                    for (y in top until bottom) mask.fill(1f, y * SIZE + left, y * SIZE + right.coerceAtLeast(left))
+                }
+                // KMK -->
             }
+            // KMK <--
             for (i in 0 until plane) {
                 val p = pixels[i]
                 val red = (p shr 16 and 0xFF) / 255f
@@ -336,6 +366,14 @@ internal object LamaEraser {
             val canvas = Canvas(bitmap)
             canvas.save()
             canvas.clipRect(area)
+            // KMK -->
+            // Only the inside of the text outlines is replaced; nothing outside the text changes.
+            if (outlines.isNotEmpty()) {
+                val shape = android.graphics.Path()
+                outlines.forEach { shape.addPath(PageRenderer.outlinePath(it)) }
+                canvas.clipPath(shape)
+            }
+            // KMK <--
             canvas.drawBitmap(small, null, crop, Paint(Paint.FILTER_BITMAP_FLAG))
             canvas.restore()
         } finally {

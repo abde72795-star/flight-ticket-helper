@@ -10,6 +10,8 @@ import org.opencv.android.Utils
 import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
+import org.opencv.core.MatOfPoint
+import org.opencv.core.Point
 import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
@@ -150,14 +152,16 @@ internal object TextEraser {
     }
 
     /** Rebuilds the art under the text in [area]. False when it could not, so the caller fills instead. */
-    fun erase(bitmap: Bitmap, area: Rect, ocrLines: List<Rect> = listOf(area)): Boolean {
+    // KMK: [outlines] are the exact OCR text outlines (8 floats each, already grown by the erase margin);
+    // when given, only pixels inside them can be erased.
+    fun erase(bitmap: Bitmap, area: Rect, ocrLines: List<Rect> = listOf(area), outlines: List<List<Float>> = emptyList()): Boolean {
         if (area.width() < 4 || area.height() < 4 || !available) return false
-        return runCatching { inpaint(bitmap, area, ocrLines) }
+        return runCatching { inpaint(bitmap, area, ocrLines, outlines) }
             .onFailure { logcat(LogPriority.WARN, it) { "Could not restore the background under a text block" } }
             .getOrDefault(false)
     }
 
-    private fun inpaint(bitmap: Bitmap, area: Rect, ocrLines: List<Rect>): Boolean {
+    private fun inpaint(bitmap: Bitmap, area: Rect, ocrLines: List<Rect>, outlines: List<List<Float>>): Boolean {
         val outer = Rect(area).apply { inset(-CONTEXT_PX, -CONTEXT_PX) }
         if (!outer.intersect(0, 0, bitmap.width, bitmap.height)) return false
         val inside = org.opencv.core.Rect(
@@ -229,7 +233,22 @@ internal object TextEraser {
                 val bottom = (line.bottom - outer.top + LINE_GUARD_MARGIN).coerceIn(0, mask.rows())
                 if (right <= left || bottom <= top) null else org.opencv.core.Rect(left, top, right-left, bottom-top)
             }
-            guardRects.forEach { lineGuard.submat(it).also { sub -> mats.add(sub) }.setTo(Scalar(255.0)) }
+            // KMK -->
+            val polygons = outlines.filter { it.size == 8 }
+            if (polygons.isEmpty()) {
+                guardRects.forEach { lineGuard.submat(it).also { sub -> mats.add(sub) }.setTo(Scalar(255.0)) }
+            } else {
+                // Exact OCR outlines, turned with the text: a slanted line erases only its own strip.
+                val shapes = polygons.map { corners ->
+                    MatOfPoint(
+                        *Array(4) { i ->
+                            Point((corners[i * 2] - outer.left).toDouble(), (corners[i * 2 + 1] - outer.top).toDouble())
+                        },
+                    ).also { mats.add(it) }
+                }
+                Imgproc.fillPoly(lineGuard, shapes, Scalar(255.0))
+            }
+            // KMK <--
             Core.bitwise_and(mask, lineGuard, mask)
             if (Core.countNonZero(mask) == 0) return false
             // Take in the soft edges around each letter; small blocks use a gentler grow and radius.
@@ -254,6 +273,8 @@ internal object TextEraser {
             )
             limit.submat(room).also { mats.add(it) }.setTo(Scalar(255.0))
             Core.bitwise_and(mask, limit, mask)
+            // KMK: the halo grown around each letter must not leave the text outline either.
+            if (outlines.any { it.size == 8 }) Core.bitwise_and(mask, lineGuard, mask)
 
             val restored = mat()
             Photo.inpaint(rgb, mask, restored, if (small) SMALL_INPAINT_RADIUS else INPAINT_RADIUS, Photo.INPAINT_TELEA)

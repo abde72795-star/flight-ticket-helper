@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
+import io.kotest.matchers.floats.plusOrMinus
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 
@@ -34,4 +35,18 @@ class PageRendererRotationFitTest {
         PageRenderer.rotatedBoundsFit(200f, 24f, 180f, 24f, 0f) shouldBe true
     }
 
+
+    @Test
+    fun `every Arabic target code and Arabic text stays horizontal`() {
+        PageRenderer.outputRotation("ar-SA", 18f) shouldBe 0f
+        PageRenderer.outputRotation("fa", -12f) shouldBe 0f
+        PageRenderer.outputRotation("", 12f, "مرحبا") shouldBe 0f
+        PageRenderer.outputRotation("fr", 12f, "Bonjour") shouldBe 12f
+    }
+
+    @Test
+    fun `Arabic never shrinks under a readable floor`() {
+        PageRenderer.arabicReadableFloor(400) shouldBe 18f
+        PageRenderer.arabicReadableFloor(1000) shouldBe (28f plusOrMinus 0.01f)
+    }
 }

@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
@@ -51,7 +50,7 @@ data class RenderStyle(
 object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
-    const val VERSION = 31 // Separate original glyph geometry from expanded erase bounds
+    const val VERSION = 32 // KMK: OCR outline erase, stored angle, readable Arabic floor
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
@@ -60,12 +59,18 @@ object PageRenderer {
     private const val TITLE_RATIO = 2.2f // KMK
     private const val BUBBLE_MARGIN = 0.08f // KMK
     private const val ARABIC_TALLEST = "أإلكىيجحعغ" // KMK
+    // KMK -->
+    private const val ARABIC_MIN_PX = 18f
+    private const val ARABIC_FLOOR_SHARE = 0.028f
+    private const val GROW_MAX_WIDTH_SHARE = 0.62f
+    // KMK <--
     private const val INK_DISTANCE = 120
     private const val MIN_INK_SAMPLES = 8
     private const val INK_GRID = 200
 
     fun render(source: Bitmap, blocks: List<TranslatedBlock>, style: RenderStyle, targetLanguage: String = "",
-        modelErase: (Bitmap, Rect, List<Rect>) -> Boolean = { _, _, _ -> false },
+        // KMK: (page, area, OCR boxes, exact OCR outlines grown by the erase margin)
+        modelErase: (Bitmap, Rect, List<Rect>, List<List<Float>>) -> Boolean = { _, _, _, _ -> false },
         onOpenCv: (nanoseconds: Long) -> Unit = {},
         onModelFailed: () -> Unit = {},
     ): Bitmap {
@@ -78,25 +83,34 @@ object PageRenderer {
         val canvas = Canvas(out)
         // First erase every region, then write: neighbouring regions must not erase freshly drawn text.
         // Cover the recognized text box with a small margin; do not infer a larger bubble area.
+        // KMK -->
+        val marginPx = (min(out.width, out.height) * 0.006f).roundToInt().coerceIn(6, 32)
+        // KMK <--
         val prepared = blocks.sortedBy { it.readingOrder }.map { block ->
-            // Keep the immutable OCR geometry as the source of truth. The expanded rectangle is
-            // used only to erase antialiased source pixels and sample the local background.
-            val sourceGlyphBounds = Rect(block.box)
-            val area = Rect(sourceGlyphBounds).apply {
-                val marginPx = (min(out.width, out.height) * 0.006f).roundToInt().coerceIn(6, 32)
-                inset(-marginPx, -marginPx)
-                left = left.coerceIn(0, out.width)
-                top = top.coerceIn(0, out.height)
-                right = right.coerceIn(0, out.width)
-                bottom = bottom.coerceIn(0, out.height)
-            }
+            // KMK -->
+            // The OCR outline and angle are the only source of truth: the image is never read again
+            // to find where the text is or how it slopes. The erase shape is that outline grown by a
+            // small margin for antialiased edges, turned with the text, never the bubble shape.
+            val eraseOutline = eraseOutline(block, marginPx)
+            val bounds = TextGeometry.bounds(eraseOutline)
+            val area = Rect(
+                bounds[0].toInt().coerceIn(0, out.width),
+                bounds[1].toInt().coerceIn(0, out.height),
+                kotlin.math.ceil(bounds[2].toDouble()).toInt().coerceIn(0, out.width),
+                kotlin.math.ceil(bounds[3].toDouble()).toInt().coerceIn(0, out.height),
+            )
             val background = sampleBackground(out, area)
             Prepared(
                 block, area, background, null, sampleInk(out, area, background),
-                // Arabic output stays horizontal; paragraph direction is handled by StaticLayout.
-                outputRotation(targetLanguage, TextEraser.estimateRotation(out, sourceGlyphBounds)),
+                // Arabic and other RTL targets stay horizontal; the other targets follow the OCR angle.
+                outputRotation(targetLanguage, block.angle, block.translated),
+                eraseOutline,
             )
+            // KMK <--
         }
+        // KMK -->
+        val restorationOutlines = prepared.filter { it.block.translated.isNotBlank() }.map { it.eraseOutline }
+        // KMK <--
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         // KMK -->
         // Sizes and bubble limits are worked out on the untouched page, before anything is erased.
@@ -127,13 +141,13 @@ object PageRenderer {
                 val useModel = style.inpaint != InpaintModel.OPENCV.id
                 // Restoration always receives original OCR glyph boxes. The fitted translation
                 // rectangles are a separate coordinate space and must never drive the inpaint mask.
-                if (modelErase(out, p.area, restorationTextBoxes(written.map { it.block }))) {
+                if (modelErase(out, p.area, restorationTextBoxes(written.map { it.block }), restorationOutlines)) { // KMK
                     restored.add(p)
                     continue
                 }
                 if (useModel) onModelFailed()
                 val started = System.nanoTime()
-                if (TextEraser.erase(out, p.area)) {
+                if (TextEraser.erase(out, p.area, listOf(Rect(p.block.box)), listOf(p.eraseOutline))) { // KMK
                     onOpenCv(System.nanoTime() - started)
                     restored.add(p)
                     continue
@@ -141,10 +155,10 @@ object PageRenderer {
             }
             // KMK <--
             fill.color = p.background
-            if (p.silhouette != null) canvas.drawPath(p.silhouette, fill) else {
-                val radius = min(p.area.width(), p.area.height()) * 0.12f
-                canvas.drawRoundRect(RectF(p.area), radius, radius, fill)
-            }
+            // KMK -->
+            // Flat bubble: paint over exactly the OCR outline of the text (turned with it), not the bubble.
+            if (p.silhouette != null) canvas.drawPath(p.silhouette, fill) else canvas.drawPath(outlinePath(p.eraseOutline), fill)
+            // KMK <--
         }
         for (p in written) {
             // KMK: text placed back on artwork always gets an outline to stay readable.
@@ -181,8 +195,24 @@ object PageRenderer {
         // KMK -->
         val ink: Ink? = null,
         val rotationDegrees: Float = 0f,
+        /** OCR outline grown by the erase margin; the only shape that is erased. */
+        val eraseOutline: List<Float> = emptyList(),
         // KMK <--
     )
+
+    // KMK -->
+    /** The OCR outline of [block] grown by [margin] pixels in its own reading frame. */
+    internal fun eraseOutline(block: TranslatedBlock, margin: Int): List<Float> =
+        TextGeometry.orientedBounds(block.outline(), block.angle, margin.toFloat())
+
+    internal fun outlinePath(corners: List<Float>): Path = Path().apply {
+        moveTo(corners[0], corners[1])
+        lineTo(corners[2], corners[3])
+        lineTo(corners[4], corners[5])
+        lineTo(corners[6], corners[7])
+        close()
+    }
+    // KMK <--
 
     // KMK -->
     /** The only source property retained: a representative colour from solid glyph pixels. */
@@ -502,13 +532,24 @@ object PageRenderer {
     /** The median fitted size of the page, never smaller than what stays readable at this page width. */
     internal fun commonTextSize(fitted: List<Float>, pageWidth: Int, targetLanguage: String = ""): Float {
         val median = fitted.sorted().getOrNull(fitted.size / 2) ?: MIN_TEXT_PX
-        val share = if (targetLanguage.equals("ar", ignoreCase = true)) ARABIC_READABLE_SHARE else MIN_READABLE_SHARE
+        val share = if (isRtlTarget(targetLanguage)) ARABIC_READABLE_SHARE else MIN_READABLE_SHARE // KMK
         return max(median, pageWidth * share)
     }
 
-    /** Arabic output is horizontal/RTL regardless of source-line or balloon geometry. */
-    internal fun outputRotation(targetLanguage: String, sourceRotation: Float): Float =
-        if (targetLanguage.equals("ar", ignoreCase = true)) 0f else sourceRotation
+    // KMK -->
+    /**
+     * Arabic (and every other right-to-left target) is always drawn horizontal, whatever the slope of the
+     * source line or the balloon. Other targets follow the OCR angle of the source text.
+     */
+    internal fun outputRotation(targetLanguage: String, sourceRotation: Float, translated: String = ""): Float =
+        if (isRtlTarget(targetLanguage, translated)) 0f else sourceRotation
+
+    internal fun isRtlTarget(targetLanguage: String, text: String = ""): Boolean =
+        targetLanguage.substringBefore('-').substringBefore('_').lowercase() in RTL_LANGUAGES ||
+            text.any { isArabicChar(it.code) }
+
+    private val RTL_LANGUAGES = setOf("ar", "fa", "ur", "ps", "he", "iw", "yi", "sd", "ug", "ckb", "ku")
+    // KMK <--
 
     /** Every block gets the common size, except real titles which are far larger than the rest. */
     internal fun unifiedTextSize(fitted: Float, common: Float): Float =
@@ -598,9 +639,12 @@ object PageRenderer {
         size: Float,
         rotationDegrees: Float = 0f,
     ) {
-        val inner = Rect(area).apply { inset(PADDING_PX / 2, PADDING_PX / 2) }
-        val width = max(1, inner.width())
-        val height = max(1, inner.height())
+        // KMK -->
+        val rtl = isRtlTarget(targetLanguage, text)
+        var inner = Rect(area).apply { inset(PADDING_PX / 2, PADDING_PX / 2) }
+        var width = max(1, inner.width())
+        var height = max(1, inner.height())
+        // KMK <--
         val color = if (style.textColor == TextColorMode.CUSTOM) style.customColor else pickTextColor(background, style.textColor)
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = baseTypeface(style, text)
@@ -611,14 +655,17 @@ object PageRenderer {
             isDither = true
             // KMK <--
         }
-        paint.textSize = size // KMK: chosen for the whole page, shrunk below only if it cannot fit
+        // KMK: chosen for the whole page, shrunk below only if it cannot fit. Arabic never goes under a
+        // readable floor: the source size of the English text plays no part in it.
+        val readableFloor = if (rtl) arabicReadableFloor(canvas.width) else MIN_TEXT_PX
+        paint.textSize = max(size, readableFloor)
         if (style.shadowEnabled) {
             val radius = max(1f, paint.textSize * style.shadowRadius)
             paint.setShadowLayer(radius, radius / 2f, radius / 2f, withOpacity(style.shadowColor, style.opacity))
         }
         // The translation is fitted to the detected bubble itself, not to OCR's original
         // line box. Keep the layout within the bubble and reduce oversized text if needed.
-        val layoutWidth = width
+        var layoutWidth = width // KMK
         var layout = buildLayout(text, paint, layoutWidth, style, targetLanguage)
         // KMK: also shrink while a single word is wider than the bubble.
         val longestWord = text.split(Regex("\\s+")).maxByOrNull { paint.measureText(it) }.orEmpty()
@@ -629,13 +676,25 @@ object PageRenderer {
         }
         // A slanted line needs a little more projected room than its unrotated line layout.
         // Shrink only as much as needed so matching the original angle does not clip glyphs.
-        val minimumSize = if (targetLanguage.equals("ar", ignoreCase = true)) 11f else MIN_TEXT_PX
+        val minimumSize = readableFloor // KMK
         while ((layout.height > height || paint.measureText(longestWord) > width || !rotatedLayoutFits()) &&
             paint.textSize > minimumSize
         ) {
             paint.textSize = max(minimumSize, paint.textSize - 1f)
             layout = buildLayout(text, paint, layoutWidth, style, targetLanguage)
         }
+        // KMK -->
+        // At the readable floor the Arabic still does not fit the original place: the room grows around
+        // the centre of the original text instead of the letters shrinking.
+        if (rtl && (layout.height > height || paint.measureText(longestWord) > width)) {
+            val grown = growAround(area, text, paint, style, targetLanguage, canvas.width, canvas.height)
+            inner = Rect(grown).apply { inset(PADDING_PX / 2, PADDING_PX / 2) }
+            width = max(1, inner.width())
+            height = max(1, inner.height())
+            layoutWidth = width
+            layout = buildLayout(text, paint, layoutWidth, style, targetLanguage)
+        }
+        // KMK <--
         val left = inner.left.toFloat()
         val top = inner.centerY() - layout.height / 2f
         canvas.save()
@@ -644,7 +703,9 @@ object PageRenderer {
             // slope, so a rising left-to-right baseline is correctly rotated counter-clockwise.
             canvas.rotate(rotationDegrees, area.exactCenterX(), area.exactCenterY())
         }
-        if (style.constrainTextToBubble && silhouette != null) canvas.clipPath(silhouette) else canvas.clipRect(inner.left, inner.top, inner.right, inner.bottom)
+        // KMK: a grown Arabic room is never clipped back to the smaller bubble outline.
+        val grownRoom = inner.width() > area.width() || inner.height() > area.height()
+        if (style.constrainTextToBubble && silhouette != null && !grownRoom) canvas.clipPath(silhouette) else canvas.clipRect(inner.left, inner.top, inner.right, inner.bottom)
         canvas.translate(left, top)
         if (style.strokeEnabled) {
             // Outline keeps the text readable when the erased bubble fill is imperfect.
@@ -661,6 +722,41 @@ object PageRenderer {
         layout.draw(canvas)
         canvas.restore()
     }
+
+    // KMK -->
+    /** Smallest Arabic size that stays comfortable to read on a page [pageWidth] pixels wide. */
+    internal fun arabicReadableFloor(pageWidth: Int): Float = max(ARABIC_MIN_PX, pageWidth * ARABIC_FLOOR_SHARE)
+
+    /**
+     * Widens (then heightens) [area] about its centre until [text] at the paint's size fits, staying on
+     * the page. Used only when the readable Arabic size cannot fit the original place.
+     */
+    private fun growAround(
+        area: Rect,
+        text: String,
+        paint: TextPaint,
+        style: RenderStyle,
+        targetLanguage: String,
+        pageWidth: Int,
+        pageHeight: Int,
+    ): Rect {
+        val longestWord = text.split(Regex("\\s+")).maxOfOrNull { paint.measureText(it) } ?: 0f
+        val maxWidth = max(area.width(), min(pageWidth, (pageWidth * GROW_MAX_WIDTH_SHARE).roundToInt()))
+        val minWidth = max(area.width(), (longestWord + PADDING_PX * 2).roundToInt()).coerceAtMost(maxWidth)
+        var width = minWidth
+        var layout = buildLayout(text, paint, max(1, width - PADDING_PX), style, targetLanguage)
+        val steps = 12
+        for (step in 1..steps) {
+            if (layout.height + PADDING_PX <= max(area.height(), (width * 0.8f).roundToInt())) break
+            width = minWidth + (maxWidth - minWidth) * step / steps
+            layout = buildLayout(text, paint, max(1, width - PADDING_PX), style, targetLanguage)
+        }
+        val height = min(pageHeight, max(area.height(), layout.height + PADDING_PX * 2))
+        val left = (area.centerX() - width / 2).coerceIn(0, max(0, pageWidth - width))
+        val top = (area.centerY() - height / 2).coerceIn(0, max(0, pageHeight - height))
+        return Rect(left, top, min(pageWidth, left + width), min(pageHeight, top + height))
+    }
+    // KMK <--
 
     private fun isArabicChar(code: Int): Boolean =
         code in 0x0600..0x06FF || code in 0x0750..0x077F ||

@@ -103,7 +103,21 @@ class PaddleOcrEngine(
             val (text, confidence) = recognise(rec, bitmap, box, dictionary)
             val clean = text.trim()
             if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) continue
-            lines.add(TextBlock(Rect(box.left, box.top, box.right, box.bottom), clean, confidence = confidence))
+            // KMK -->
+            // The detector's slope and the rotated outline travel with the text to every later stage.
+            val outline = TextGeometry.cornersFromBounds(
+                box.left.toFloat(), box.top.toFloat(), box.right.toFloat(), box.bottom.toFloat(), box.angle,
+            )
+            lines.add(
+                TextBlock(
+                    Rect(box.left, box.top, box.right, box.bottom),
+                    clean,
+                    confidence = confidence,
+                    angle = TextGeometry.angleOf(outline),
+                    corners = outline,
+                ),
+            )
+            // KMK <--
         }
         return PaddleOcrMath.orderBlocks(lines)
     }
@@ -181,6 +195,7 @@ class PaddleOcrEngine(
                         (it.top * sy).roundToInt().coerceIn(0, bitmap.height),
                         (it.right * sx).roundToInt().coerceIn(0, bitmap.width),
                         (it.bottom * sy).roundToInt().coerceIn(0, bitmap.height),
+                        TextGeometry.scaleAngle(it.angle, sx, sy), // KMK
                     )
                 }.filter { it.width > 2 && it.height > 2 }
             }

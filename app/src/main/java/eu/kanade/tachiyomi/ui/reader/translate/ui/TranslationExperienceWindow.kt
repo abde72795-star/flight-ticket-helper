@@ -329,11 +329,8 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
             prefs.ocrScheduleMode().set(it)
             prefs.requestRetranslate()
         }
-        val pagesAhead by prefs.textPagesAhead().collectAsState()
+        // KMK: pages ahead are translated in pairs to the end of the chapter, so there is no count to pick.
         val scoutLevel by prefs.scoutLevel().collectAsState()
-        PopupChooser("صفحات النصوص المجهزة مسبقا", pagesAhead.toString(), (1..5).map { "$it" to "$it" }) {
-            prefs.textPagesAhead().set(it.toInt())
-        }
         val scoutLevels = listOf("0" to "سريع", "1" to "متوسط")
         PopupChooser("الفحص الأولي للصفحات التالية", scoutLevels[scoutLevel.coerceIn(0, 1)].second, scoutLevels) {
             prefs.scoutLevel().set(it.toInt())

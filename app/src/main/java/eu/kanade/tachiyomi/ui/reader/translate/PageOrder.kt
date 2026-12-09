@@ -23,6 +23,9 @@ internal object PageOrder {
         position = Position(chapterId, index, nextChapterId)
     }
 
+    /** Zero-based index of the page the reader is on, or null before a page is selected. */
+    fun selectedIndex(): Int? = position.takeIf { it.chapterId != null }?.index
+
     /** The first two pages of a chapter use the lightweight OCR pass. */
     fun isQuickPage(): Boolean {
         val selected = position
