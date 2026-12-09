@@ -32,6 +32,9 @@ class TranslationPreferences(
     /** OCR selection: smart, PP-OCRv6 ONNX, PP-OCRv5 ONNX/NCNN, or ML Kit. */
     fun ocrEngine() = preferenceStore.getString("pref_page_translation_ocr_engine", OcrEngineMode.PADDLE.id)
 
+    /** Selects how accurate visible-page OCR and quick background lookahead cooperate. */
+    fun ocrScheduleMode() = preferenceStore.getString("pref_page_translation_ocr_schedule_mode", OcrScheduleMode.SEQUENTIAL.id)
+
     fun targetLanguage() = preferenceStore.getString("pref_page_translation_target", "en")
 
     /** One of [StyleTemplate.id]. */
@@ -119,6 +122,7 @@ class TranslationPreferences(
         ocrRecognitionLanguage().changes(),
         targetLanguage().changes(),
         ocrEngine().changes(),
+        ocrScheduleMode().changes(),
         batchSize().changes(),
         visionEnabled().changes(),
         ocrBackgroundSensitivity().changes(),
@@ -178,6 +182,18 @@ enum class TranslationEngine(val id: String) {
     YANDEX_WEB("yandex-web"),
     BING_WEB("bing-web"),
     DEEPL_SITE_WEB("deepl-site-web"),
+}
+
+enum class OcrScheduleMode(val id: String) {
+    /** Existing behaviour: first two chapter pages are quick; later pages use accurate OCR. */
+    SEQUENTIAL("sequential"),
+    /** New behaviour: accurate OCR on the visible page, quick OCR ahead, accurate retry on quick misses. */
+    HYBRID_LOOKAHEAD("hybrid-lookahead"),
+    ;
+
+    companion object {
+        fun fromId(id: String) = entries.firstOrNull { it.id == id } ?: SEQUENTIAL
+    }
 }
 
 enum class OcrEngineMode(val id: String) {
