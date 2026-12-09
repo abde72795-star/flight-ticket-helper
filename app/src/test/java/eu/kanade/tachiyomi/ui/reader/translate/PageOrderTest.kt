@@ -17,6 +17,18 @@ class PageOrderTest {
     }
 
     @Test
+    fun `only the first two selected chapter pages use quick OCR`() {
+        PageOrder.moveTo(chapterId = 1L, index = 0, nextChapterId = 2L)
+        PageOrder.isQuickPage() shouldBe true
+        PageOrder.moveTo(chapterId = 1L, index = 1, nextChapterId = 2L)
+        PageOrder.isQuickPage() shouldBe true
+        PageOrder.moveTo(chapterId = 1L, index = 2, nextChapterId = 2L)
+        PageOrder.isQuickPage() shouldBe false
+        PageOrder.moveTo(chapterId = 2L, index = 0, nextChapterId = null)
+        PageOrder.isQuickPage() shouldBe true
+    }
+
+    @Test
     fun `look ahead continues into the next chapter`() {
         PageOrder.upcoming(2, 10) shouldBe (3..7).map { false to it }
         PageOrder.upcoming(8, 10) shouldBe listOf(false to 9) + (0..3).map { true to it }
