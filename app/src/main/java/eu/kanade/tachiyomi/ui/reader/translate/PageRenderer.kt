@@ -77,11 +77,14 @@ object PageRenderer {
         val canvas = Canvas(out)
         // First erase every region, then write: neighbouring regions must not erase freshly drawn text.
         // Cover the recognized text box with a small margin; do not infer a larger bubble area.
-        val prepared = expandOcrBoxes(out, blocks).map { block ->
+        val sourceBoxes = blocks.sortedBy { it.readingOrder }.map { Rect(it.box) }
+        val prepared = expandOcrBoxes(out, blocks).mapIndexed { index, block ->
             val area = block.box
+            val sourceBox = sourceBoxes.getOrNull(index) ?: area
             val background = sampleBackground(out, area)
-            // KMK: look of the original lettering, read before the page is erased.
-            Prepared(block, area, background, null, sampleInk(out, area, background), TextEraser.estimateRotation(out, area))
+            // Angle comes only from the original OCR text box, never the bubble or translated layout.
+            // The expanded area is reserved for covering source glyph edges during restoration.
+            Prepared(block, area, background, null, sampleInk(out, area, background), TextEraser.estimateRotation(out, sourceBox))
         }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         // KMK -->
