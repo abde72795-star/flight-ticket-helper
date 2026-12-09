@@ -45,16 +45,16 @@ class CaptionRegionTest {
     @Test
     fun `Ascent strip expansion tolerates sparse antialias noise but not a dark outline`() {
         val width = 80
-        val height = 60
+        val height = 120
         val fill = 0xFFFFFF
         val pixels = IntArray(width * height) { fill }
-        // One isolated dark sample in a 16x16 strip is below Ascent's 2% outlier limit.
-        pixels[20 * width + 20] = 0
+        // One isolated dark sample in a 50-sample strip is exactly within Ascent's 2% tolerance.
+        pixels[10 * width + 28] = 0
         // A solid dark outline to the right must stop further expansion.
         for (y in 0 until height) pixels[y * width + 50] = 0
 
         val expanded = CaptionRegion.expandAscent(
-            pixels, width, height, PageRenderer.Area(30, 20, 40, 40), fill, limit = 8,
+            pixels, width, height, PageRenderer.Area(30, 10, 40, 110), fill, limit = 8,
         )
 
         (expanded!!.right <= 50) shouldBe true
