@@ -18,6 +18,18 @@ class PageRendererRotationFitTest {
     }
 
     @Test
+    fun `Arabic translation ignores source slope while other targets preserve it`() {
+        PageRenderer.outputRotation("ar", 24f) shouldBe 0f
+        PageRenderer.outputRotation("en", 24f) shouldBe 24f
+    }
+
+    @Test
+    fun `Arabic page text gets a larger readable baseline than Latin`() {
+        PageRenderer.commonTextSize(listOf(12f), 800, "ar") shouldBe 25.6f
+        PageRenderer.commonTextSize(listOf(12f), 800, "en") shouldBe 19.2f
+    }
+
+    @Test
     fun `horizontal captions are not constrained by rotation geometry`() {
         PageRenderer.rotatedBoundsFit(200f, 24f, 180f, 24f, 0f) shouldBe true
     }
