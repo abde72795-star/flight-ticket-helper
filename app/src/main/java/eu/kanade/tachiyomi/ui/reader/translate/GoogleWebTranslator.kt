@@ -545,7 +545,8 @@ class GoogleWebTranslator(private val client: OkHttpClient) {
             val joined = parts.mapNotNull { part ->
                 ((part as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.takeIf { it.isString }?.content
             }.joinToString("")
-            return joined.ifBlank { original }
+            return joined.takeIf { it.isNotBlank() }
+                ?: throw PageTranslationException("Google Translate returned an empty translation")
         }
     }
 }
