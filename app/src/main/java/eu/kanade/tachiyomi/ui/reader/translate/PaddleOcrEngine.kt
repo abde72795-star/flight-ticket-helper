@@ -289,7 +289,14 @@ class PaddleOcrEngine(
         val key = "$repo/$modelPath"
         return sessions.getOrPut(key) {
             OrtSession.SessionOptions().use { options ->
-                options.setIntraOpNumThreads(2)
+                // Mobile pages are processed as many small recognition crops. Two ORT
+                // workers under-utilise modern multi-core phones; cap the pool to avoid
+                // thermal/battery spikes while allowing the detector and CTC recogniser
+                // to use the available big/little CPU cores.
+                val cpuThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+                options.setIntraOpNumThreads(cpuThreads)
+                options.setInterOpNumThreads(1)
+                options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
                 env.createSession(file(repo, modelPath).absolutePath, options)
             }
         }
