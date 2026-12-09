@@ -275,10 +275,6 @@ object PageTranslationService {
         noTextPages.clear()
     }
 
-    private val mangaTextDetector by lazy {
-        MangaTextDetector(application, Injekt.get<NetworkHelper>().client)
-    }
-
     private val mlKitOcr by lazy { MlKitOcrEngine() }
     private val paddleOcr by lazy {
         // Keep user confidence filtering after recognition/classification, not inside box detection.
@@ -1135,7 +1131,7 @@ object PageTranslationService {
         engine: OcrEngine = ocr,
         betweenStrips: suspend () -> Unit,
     ): List<TextBlock> {
-        val firstRaw = recogniseDetectedOrFull(bitmap, source, engine, betweenStrips)
+        val firstRaw = recogniseTall(bitmap, source, engine, betweenStrips)
         val first = filterOcr(bitmap, firstRaw)
         // KMK -->
         // Fast: one pass. Medium: retry only an empty result. Accurate: also retry uncertain text,
@@ -1165,7 +1161,7 @@ object PageTranslationService {
                 )
                 val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(contrast) }
                 Canvas(enhanced).drawBitmap(bitmap, 0f, 0f, paint)
-                val raw = recogniseDetectedOrFull(enhanced, source, engine)
+                val raw = recogniseTall(enhanced, source, engine)
                 val filtered = filterOcr(bitmap, raw)
                 val score = ocrQualityScore(filtered)
                 if (score > bestScore + 0.015f) {
@@ -1192,7 +1188,7 @@ object PageTranslationService {
                     true,
                 )
                 try {
-                    val raw = recogniseDetectedOrFull(scaled, source, engine).map { block ->
+                    val raw = recogniseTall(scaled, source, engine).map { block ->
                         val b = block.box
                         TextBlock(
                             Rect((b.left / factor).toInt(), (b.top / factor).toInt(),
