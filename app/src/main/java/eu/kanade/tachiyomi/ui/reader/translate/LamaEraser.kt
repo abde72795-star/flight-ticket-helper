@@ -265,79 +265,79 @@ internal object LamaEraser {
         val crop = Rect(c[0], c[1], c[2], c[3])
         val small = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
         try {
-        Canvas(small).drawBitmap(bitmap, crop, Rect(0, 0, SIZE, SIZE), Paint(Paint.FILTER_BITMAP_FLAG))
-        val pixels = IntArray(SIZE * SIZE)
-        small.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
+            Canvas(small).drawBitmap(bitmap, crop, Rect(0, 0, SIZE, SIZE), Paint(Paint.FILTER_BITMAP_FLAG))
+            val pixels = IntArray(SIZE * SIZE)
+            small.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
 
-        val plane = SIZE * SIZE
-        val image = FloatArray(plane * 3)
-        val mask = FloatArray(plane)
-        for (text in texts + area) {
-            val left = ((text.left - crop.left) * SIZE / crop.width()).coerceIn(0, SIZE)
-            val right = (((text.right - crop.left) * SIZE + crop.width() - 1) / crop.width()).coerceIn(0, SIZE)
-            val top = ((text.top - crop.top) * SIZE / crop.height()).coerceIn(0, SIZE)
-            val bottom = (((text.bottom - crop.top) * SIZE + crop.height() - 1) / crop.height()).coerceIn(0, SIZE)
-            for (y in top until bottom) mask.fill(1f, y * SIZE + left, y * SIZE + right.coerceAtLeast(left))
-        }
-        for (i in 0 until plane) {
-            val p = pixels[i]
-            val red = (p shr 16 and 0xFF) / 255f
-            val green = (p shr 8 and 0xFF) / 255f
-            val blue = (p and 0xFF) / 255f
-            // LaMa ONNX expects RGB in [0,1] and a separate binary mask; masked pixels stay zero.
-            if (mask[i] == 0f) {
-                image[i] = red
-                image[plane + i] = green
-                image[plane * 2 + i] = blue
+            val plane = SIZE * SIZE
+            val image = FloatArray(plane * 3)
+            val mask = FloatArray(plane)
+            for (text in texts + area) {
+                val left = ((text.left - crop.left) * SIZE / crop.width()).coerceIn(0, SIZE)
+                val right = (((text.right - crop.left) * SIZE + crop.width() - 1) / crop.width()).coerceIn(0, SIZE)
+                val top = ((text.top - crop.top) * SIZE / crop.height()).coerceIn(0, SIZE)
+                val bottom = (((text.bottom - crop.top) * SIZE + crop.height() - 1) / crop.height()).coerceIn(0, SIZE)
+                for (y in top until bottom) mask.fill(1f, y * SIZE + left, y * SIZE + right.coerceAtLeast(left))
             }
-        }
+            for (i in 0 until plane) {
+                val p = pixels[i]
+                val red = (p shr 16 and 0xFF) / 255f
+                val green = (p shr 8 and 0xFF) / 255f
+                val blue = (p and 0xFF) / 255f
+                // LaMa ONNX expects RGB in [0,1] and a separate binary mask; masked pixels stay zero.
+                if (mask[i] == 0f) {
+                    image[i] = red
+                    image[plane + i] = green
+                    image[plane * 2 + i] = blue
+                }
+            }
 
-        val environment = OrtEnvironment.getEnvironment()
-        val size = SIZE.toLong()
-        fun tensor(data: FloatArray, channels: Long) =
-            OnnxTensor.createTensor(environment, FloatBuffer.wrap(data), longArrayOf(1, channels, size, size))
+            val environment = OrtEnvironment.getEnvironment()
+            val size = SIZE.toLong()
+            fun tensor(data: FloatArray, channels: Long) =
+                OnnxTensor.createTensor(environment, FloatBuffer.wrap(data), longArrayOf(1, channels, size, size))
 
-        // The int8 export takes one tensor of colour and mask together; the others take them apart.
-        val tensors = if (session.inputNames.size == 1) {
-            mapOf(session.inputNames.first() to tensor(image + mask, 4))
-        } else {
-            val maskName = session.inputInfo.entries.first { (it.value.info as TensorInfo).shape[1] == 1L }.key
-            val imageName = session.inputNames.first { it != maskName }
-            mapOf(imageName to tensor(image, 3), maskName to tensor(mask, 1))
-        }
-        try {
-            session.run(tensors).use { result ->
-                val buffer = (result[0] as OnnxTensor).floatBuffer
-                val out = FloatArray(plane * 3)
-                buffer.get(out)
-                // Exports differ: some answer in 0..1, others in 0..255.
-                val outputMin = out.minOrNull() ?: 0f
-                val outputMax = out.maxOrNull() ?: 0f
-                val tanhOutput = outputMin >= -1.05f && outputMax <= 1.05f && outputMin < -0.02f
-                val normalizedOutput = !tanhOutput && outputMin >= -1e-3f && outputMax <= 1.01f
-                fun channel(i: Int): Int {
-                    val value = when {
-                        tanhOutput -> (out[i] + 1f) * 127.5f
-                        normalizedOutput -> out[i] * 255f
-                        else -> out[i]
+            // The int8 export takes one tensor of colour and mask together; the others take them apart.
+            val tensors = if (session.inputNames.size == 1) {
+                mapOf(session.inputNames.first() to tensor(image + mask, 4))
+            } else {
+                val maskName = session.inputInfo.entries.first { (it.value.info as TensorInfo).shape[1] == 1L }.key
+                val imageName = session.inputNames.first { it != maskName }
+                mapOf(imageName to tensor(image, 3), maskName to tensor(mask, 1))
+            }
+            try {
+                session.run(tensors).use { result ->
+                    val buffer = (result[0] as OnnxTensor).floatBuffer
+                    val out = FloatArray(plane * 3)
+                    buffer.get(out)
+                    // Exports differ: some answer in 0..1, others in 0..255.
+                    val outputMin = out.minOrNull() ?: 0f
+                    val outputMax = out.maxOrNull() ?: 0f
+                    val tanhOutput = outputMin >= -1.05f && outputMax <= 1.05f && outputMin < -0.02f
+                    val normalizedOutput = !tanhOutput && outputMin >= -1e-3f && outputMax <= 1.01f
+                    fun channel(i: Int): Int {
+                        val value = when {
+                            tanhOutput -> (out[i] + 1f) * 127.5f
+                            normalizedOutput -> out[i] * 255f
+                            else -> out[i]
+                        }
+                        return value.toInt().coerceIn(0, 255)
                     }
-                    return value.toInt().coerceIn(0, 255)
+                    for (i in 0 until plane) {
+                        pixels[i] = -0x1000000 or (channel(i) shl 16) or (channel(plane + i) shl 8) or channel(plane * 2 + i)
+                    }
                 }
-                for (i in 0 until plane) {
-                    pixels[i] = -0x1000000 or (channel(i) shl 16) or (channel(plane + i) shl 8) or channel(plane * 2 + i)
-                }
+            } finally {
+                tensors.values.forEach { it.close() }
             }
-        } finally {
-            tensors.values.forEach { it.close() }
-        }
-        small.setPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
+            small.setPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
 
-        // Only the text area is pasted back; the art around it keeps its original sharpness.
-        val canvas = Canvas(bitmap)
-        canvas.save()
-        canvas.clipRect(area)
-        canvas.drawBitmap(small, null, crop, Paint(Paint.FILTER_BITMAP_FLAG))
-        canvas.restore()
+            // Only the text area is pasted back; the art around it keeps its original sharpness.
+            val canvas = Canvas(bitmap)
+            canvas.save()
+            canvas.clipRect(area)
+            canvas.drawBitmap(small, null, crop, Paint(Paint.FILTER_BITMAP_FLAG))
+            canvas.restore()
         } finally {
             if (!small.isRecycled) small.recycle()
         }
