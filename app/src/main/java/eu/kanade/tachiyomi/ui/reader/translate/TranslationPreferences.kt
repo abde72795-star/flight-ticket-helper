@@ -182,6 +182,9 @@ enum class TranslationEngine(val id: String) {
 
 enum class OcrEngineMode(val id: String) {
     PADDLE("paddle"),
+    PADDLE_V6_TINY_QUICK("paddle-v6-tiny-quick"),
+    PADDLE_V6_TINY_DETECTOR("paddle-v6-tiny-detector"),
+    PADDLE_V6_SMALL("paddle-v6-small"),
     PADDLE_MANGA_V6("paddle-manga-v6"),
     PADDLE_V5("paddle-v5"),
     NCNN("ncnn"),
