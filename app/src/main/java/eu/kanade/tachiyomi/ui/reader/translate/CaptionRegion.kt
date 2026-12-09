@@ -87,14 +87,107 @@ internal object CaptionRegion {
      */
     fun room(page: Page, box: PageRenderer.Area, background: Int): PageRenderer.Area? {
         val f = page.factor
-        val grown = grow(
-            page.pixels,
-            page.width,
-            page.height,
-            PageRenderer.Area(box.left / f, box.top / f, box.right / f, box.bottom / f),
-            background,
-        ) ?: return null
+        val seed = PageRenderer.Area(box.left / f, box.top / f, box.right / f, box.bottom / f)
+        val strict = grow(page.pixels, page.width, page.height, seed, background)
+        // Ascent's tolerant strip probe is used when strict colour-continuity growth cannot
+        // safely follow a noisy/anti-aliased balloon edge. It is not an inpainting operation.
+        val ascent = expandAscent(
+            page.pixels, page.width, page.height, seed, background,
+            min(seed.right - seed.left, seed.bottom - seed.top),
+        )
+        val grown = when {
+            strict == null -> ascent
+            ascent != null && area(ascent) > area(strict) -> ascent
+            else -> strict
+        } ?: return null
+        val maxArea = page.width.toLong() * page.height * MAX_PAGE_SHARE
+        if (area(grown) > maxArea) return strict?.let {
+            PageRenderer.Area(it.left * f, it.top * f, it.right * f, it.bottom * f)
+        }
         return PageRenderer.Area(grown.left * f, grown.top * f, grown.right * f, grown.bottom * f)
+    }
+
+    /**
+     * Ascent v1.0.30's fallback balloon-boundary expansion (decompiled m38272L1/m38275M1).
+     * It probes each newly added strip every 2 px, accepts at most 2% of samples whose summed
+     * RGB distance from the sampled fill exceeds 60, and stops at the first failed edge.
+     *
+     * [limit] is the Ascent expansion unit: horizontal reach is 2x and vertical reach is 1x.
+     * Coordinates are in the same pixel space as [pixels].
+     */
+    internal fun expandAscent(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        box: PageRenderer.Area,
+        background: Int,
+        limit: Int,
+    ): PageRenderer.Area? {
+        if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+        val unit = limit.coerceAtLeast(1)
+        val step = max(2, unit / 8)
+        var left = box.left.coerceIn(0, width)
+        var top = box.top.coerceIn(0, height)
+        var right = box.right.coerceIn(0, width)
+        var bottom = box.bottom.coerceIn(0, height)
+        if (right <= left || bottom <= top) return null
+
+        fun stripMatches(x0: Int, y0: Int, x1: Int, y1: Int): Boolean {
+            val l = x0.coerceIn(0, width)
+            val t = y0.coerceIn(0, height)
+            val r = x1.coerceIn(0, width)
+            val b = y1.coerceIn(0, height)
+            if (r <= l || b <= t) return false
+            var samples = 0
+            var outliers = 0
+            var y = t
+            while (y < b) {
+                var x = l
+                while (x < r) {
+                    val pixel = pixels[y * width + x]
+                    val distance =
+                        kotlin.math.abs(((pixel shr 16) and 0xFF) - ((background shr 16) and 0xFF)) +
+                        kotlin.math.abs(((pixel shr 8) and 0xFF) - ((background shr 8) and 0xFF)) +
+                        kotlin.math.abs((pixel and 0xFF) - (background and 0xFF))
+                    if (distance > 60) outliers++
+                    samples++
+                    x += 2
+                }
+                y += 2
+            }
+            return samples > 0 && outliers <= samples * 0.02f
+        }
+
+        var moved = 0
+        val horizontalReach = unit * 2
+        while (moved < horizontalReach) {
+            val next = (left - step).coerceAtLeast(0)
+            if (!stripMatches(next, top, left, bottom)) break
+            left = next
+            moved += step
+        }
+        moved = 0
+        while (moved < horizontalReach) {
+            val next = (right + step).coerceAtMost(width)
+            if (!stripMatches(right, top, next, bottom)) break
+            right = next
+            moved += step
+        }
+        moved = 0
+        while (moved < unit) {
+            val next = (top - step).coerceAtLeast(0)
+            if (!stripMatches(left, next, right, top)) break
+            top = next
+            moved += step
+        }
+        moved = 0
+        while (moved < unit) {
+            val next = (bottom + step).coerceAtMost(height)
+            if (!stripMatches(left, bottom, right, next)) break
+            bottom = next
+            moved += step
+        }
+        return PageRenderer.Area(left, top, right, bottom)
     }
 
     fun grow(pixels: IntArray, width: Int, height: Int, box: PageRenderer.Area, background: Int): PageRenderer.Area? {
@@ -144,6 +237,9 @@ internal object CaptionRegion {
         }
         return PageRenderer.Area(left, top, right, bottom)
     }
+
+    private fun area(box: PageRenderer.Area): Long =
+        (box.right - box.left).coerceAtLeast(0).toLong() * (box.bottom - box.top).coerceAtLeast(0)
 
     private fun similar(pixel: Int, background: Int): Boolean {
         val r = ((pixel shr 16) and 0xFF) - ((background shr 16) and 0xFF)
