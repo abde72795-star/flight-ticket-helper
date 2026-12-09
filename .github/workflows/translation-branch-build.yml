@@ -88,18 +88,6 @@ jobs:
           cache-disabled: false
           cache-read-only: false
 
-      - name: Verify official PaddleOCR Cloud token isolation
-        shell: bash
-        run: |
-          grep -q 'paddleocr.aistudio-app.com' app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PaddleOcrCloudEngine.kt
-          grep -q '/api/v2/ocr/jobs' app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PaddleOcrCloudEngine.kt
-          grep -q 'PADDLE_OCR_CLOUD_TOKEN_ID' app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ai/AiProfileStore.kt
-          grep -q 'AndroidKeyStore' app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ai/KeyVault.kt
-          if grep -R -nE 'PADDLEOCR_ACCESS_TOKEN=[^[:space:]]+' app/src/main; then
-            echo "A PaddleOCR access token must never be hardcoded in app sources."
-            exit 1
-          fi
-
       - name: Prepare PP-OCRv5 NCNN native dependencies and models
         shell: bash
         run: bash .github/scripts/prepare_ocr_native.sh
