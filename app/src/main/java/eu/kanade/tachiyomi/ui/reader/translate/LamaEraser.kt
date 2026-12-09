@@ -154,10 +154,10 @@ internal object LamaEraser {
         val client = OkHttpClient.Builder().readTimeout(30, TimeUnit.SECONDS).build()
         val sidecarUrl = model.url + ".sha256"
         val value = client.newCall(Request.Builder().url(sidecarUrl).build()).execute().use { response ->
-            check(response.isSuccessful) { "تعذر جلب بصمة MAT: HTTP ${response.code}" }
+            check(response.isSuccessful) { "تعذر جلب بصمة LaMa: HTTP ${response.code}" }
             checkNotNull(response.body).string().trim().substringBefore(' ')
         }
-        check(value.matches(Regex("[a-fA-F0-9]{64}"))) { "بصمة MAT غير صالحة" }
+        check(value.matches(Regex("[a-fA-F0-9]{64}"))) { "بصمة LaMa غير صالحة" }
         return value.lowercase(Locale.ROOT)
     }
 
@@ -283,17 +283,8 @@ internal object LamaEraser {
             val red = (p shr 16 and 0xFF) / 255f
             val green = (p shr 8 and 0xFF) / 255f
             val blue = (p and 0xFF) / 255f
-            if (model == InpaintModel.MAT) {
-                image[i] = red * 2f - 1f
-                image[plane + i] = green * 2f - 1f
-                image[plane * 2 + i] = blue * 2f - 1f
-            } else if (model == InpaintModel.AOT_GAN) {
-                // Official AOT-GAN inference uses image*(1-mask)+mask, with holes set to +1.
-                val hole = mask[i] > 0f
-                image[i] = if (hole) 1f else red * 2f - 1f
-                image[plane + i] = if (hole) 1f else green * 2f - 1f
-                image[plane * 2 + i] = if (hole) 1f else blue * 2f - 1f
-            } else if (mask[i] == 0f) {
+            // LaMa ONNX expects RGB in [0,1] and a separate binary mask; masked pixels stay zero.
+            if (mask[i] == 0f) {
                 image[i] = red
                 image[plane + i] = green
                 image[plane * 2 + i] = blue
@@ -321,8 +312,7 @@ internal object LamaEraser {
                 // Exports differ: some answer in 0..1, others in 0..255.
                 val outputMin = out.minOrNull() ?: 0f
                 val outputMax = out.maxOrNull() ?: 0f
-                val tanhOutput = model == InpaintModel.MAT || model == InpaintModel.AOT_GAN ||
-                    (outputMin >= -1.05f && outputMax <= 1.05f && outputMin < -0.02f)
+                val tanhOutput = outputMin >= -1.05f && outputMax <= 1.05f && outputMin < -0.02f
                 val normalizedOutput = !tanhOutput && outputMin >= -1e-3f && outputMax <= 1.01f
                 fun channel(i: Int): Int {
                     val value = when {
