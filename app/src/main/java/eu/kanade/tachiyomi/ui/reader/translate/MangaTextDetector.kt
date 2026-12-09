@@ -23,6 +23,20 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
+ * Supplemental manga-region OCR is expensive: it runs a detector over every tall-page tile
+ * and then OCRs each candidate crop. Run it only when the primary OCR pass is weak or sparse.
+ * A dense, high-confidence baseline already provides reliable geometry for the page.
+ */
+internal fun shouldRunSupplementalMangaOcr(baseline: List<TextBlock>): Boolean {
+    if (baseline.size < 12) return true
+    val confidences = baseline.mapNotNull { it.confidence?.takeIf(Float::isFinite) }
+    if (confidences.size < baseline.size * 0.70f) return true
+    val average = confidences.average()
+    val lowConfidenceRatio = confidences.count { it < 0.75f }.toFloat() / confidences.size
+    return average < 0.82 || lowConfidenceRatio >= 0.15f
+}
+
+/**
  * Shared manga text-region detector. It locates candidate text regions only; the user's selected
  * OCR engine remains responsible for reading every crop. A missing/broken model returns null so
  * the caller can safely run the original full-page OCR path.
