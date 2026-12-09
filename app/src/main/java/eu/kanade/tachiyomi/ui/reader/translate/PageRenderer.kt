@@ -116,7 +116,7 @@ object PageRenderer {
                 val useModel = style.inpaint != InpaintModel.OPENCV.id
                 // Restoration always receives original OCR glyph boxes. The fitted translation
                 // rectangles are a separate coordinate space and must never drive the inpaint mask.
-                if (modelErase(out, p.area, written.map { Rect(it.block.box) })) {
+                if (modelErase(out, p.area, restorationTextBoxes(written.map { it.block }))) {
                     restored.add(p)
                     continue
                 }
@@ -157,6 +157,10 @@ object PageRenderer {
         }
         return out
     }
+
+    /** Original OCR geometry for inpainting; deliberately independent of fitted translation boxes. */
+    internal fun restorationTextBoxes(blocks: List<TranslatedBlock>): List<Rect> =
+        blocks.sortedBy { it.readingOrder }.map { Rect(it.box) }
 
     private class Prepared(
         val block: TranslatedBlock,
