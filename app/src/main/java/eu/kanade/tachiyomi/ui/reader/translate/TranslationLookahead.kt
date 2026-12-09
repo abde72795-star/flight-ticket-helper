@@ -84,7 +84,7 @@ class TranslationLookahead(
             if (latest !== request) return
             val key = target.chapter.chapter.id to target.index
             if (key in readStrongly) continue
-            val found = read(target, STRONG_LEVEL, final = true) { BACKGROUND_RANK + target.index }
+            val found = read(target, ACCURATE_LEVEL, final = true, quick = false) { BACKGROUND_RANK + target.index }
             if (found != null) readStrongly.add(key)
         }
     }
@@ -138,7 +138,9 @@ class TranslationLookahead(
     private companion object {
         const val LOAD_TIMEOUT_MS = 20_000L
         const val MAX_SCAN = 20
-        const val STRONG_LEVEL = 2
+        const val QUICK_PAGES = 2
+        const val QUICK_LEVEL = 0
+        const val ACCURATE_LEVEL = 2
         const val BACKGROUND_RANK = 10_000
     }
 }
