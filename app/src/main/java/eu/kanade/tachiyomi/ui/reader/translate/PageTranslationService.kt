@@ -448,9 +448,14 @@ object PageTranslationService {
                 PageOrder.isQuickPage()
             )
         val scanOcr = if (quickPage) paddleTinyQuickOcr else ocr
-        // First-two-page quick OCR may need an accurate-engine fallback; include both identities
-        // so changing the user's selected accurate engine invalidates only those fallback results.
-        val cacheOcrId = if (quickPage) "${scanOcr.id}+accurate-fallback-${ocr.id}" else scanOcr.id
+        val selectedLevel = scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel()
+        // Include the actual scan strength in the cache identity. Changing fast/scout quality
+        // must not silently reuse pages produced with the previous quick-pass setting.
+        val cacheOcrId = if (quickPage) {
+            "${scanOcr.id}-level$selectedLevel+accurate-fallback-${ocr.id}"
+        } else {
+            "${scanOcr.id}-level$selectedLevel"
+        }
         val source = preferences.sourceLanguage().get()
         // KMK: an automatic dictionary follows the chosen source language, or Spanish accents are never read.
         val ocrLanguage = preferences.ocrRecognitionLanguage().get().let { if (it == TranslationLanguages.AUTO) source else it }
@@ -637,8 +642,11 @@ object PageTranslationService {
                     val allowedIndexes = languageAssignments.keys.sorted()
                     val blocks = allowedIndexes.map { candidateBlocks[it] }
                     val blockSources = allowedIndexes.map { languageAssignments.getValue(it) }
-                    scan?.onRecognised?.invoke(blocks.isNotEmpty())
                     if (blocks.isEmpty() && manual.isEmpty()) {
+                        // Report a confirmed empty page immediately. A positive result is reported
+                        // only after translation and rendering finish in pretranslate(); reporting
+                        // it here would hide provider/render failures from the lookahead retry path.
+                        scan?.onRecognised?.invoke(false)
                         // A quick look ahead may miss text: only a full reading marks the page as empty.
                         if ((!quickPage && scan == null) || scan?.final == true || (scan == null && accurateFallbackAttempted)) {
                             noTextPages.add(blocksKey)
