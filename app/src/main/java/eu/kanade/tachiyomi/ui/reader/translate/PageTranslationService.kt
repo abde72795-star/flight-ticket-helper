@@ -478,6 +478,8 @@ object PageTranslationService {
         val pageKey = TranslatedPageCache.key(imageHash, cacheOcrId, source, target, "$signature|manual=${manual.hashCode()}", PageRenderer.VERSION, style)
         if (!forceRetranslate) {
             cache.get(pageKey)?.let {
+                // A cached pretranslation still counts as a successful lookahead result.
+                scan?.onRecognised?.invoke(true)
                 if (publishStatus) _status.value = Status.Done(cached = true)
                 return it
             }
@@ -504,6 +506,8 @@ object PageTranslationService {
             // Another request for this page may have finished while this one waited for the gate.
             if (!forceRetranslate) {
                 cache.get(pageKey)?.let {
+                    // Another worker may have populated this page while we waited for the page lock.
+                    scan?.onRecognised?.invoke(true)
                     if (publishStatus) _status.value = Status.Done(cached = true)
                     return@withLock it
                 }
