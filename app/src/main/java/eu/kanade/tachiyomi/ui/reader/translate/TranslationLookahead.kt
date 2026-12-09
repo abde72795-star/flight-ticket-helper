@@ -56,9 +56,7 @@ class TranslationLookahead(
         if (!preferences.enabled().get() || preferences.ocrDiagnostics().get()) return
         val current = request.page.chapter
         val pages = current.pages ?: return
-        // Cloud OCR is paid per page: keep to a short window and a single reading there.
-        val cloud = PageTranslationService.isCloudOcrSelected
-        val limit = if (cloud) PageOrder.AHEAD else MAX_SCAN
+        val limit = MAX_SCAN
         val wanted = preferences.textPagesAhead().get().coerceIn(1, 5)
         var withText = 0
         val quickMisses = ArrayList<Target>()
@@ -73,15 +71,14 @@ class TranslationLookahead(
             val hybrid = OcrScheduleMode.fromId(preferences.ocrScheduleMode().get()) == OcrScheduleMode.HYBRID_LOOKAHEAD
             val quick = hybrid || index < QUICK_PAGES
             val level = if (quick) QUICK_LEVEL else ACCURATE_LEVEL
-            when (read(target, level, final = !quick || cloud, quick = quick) {
+            when (read(target, level, final = !quick, quick = quick) {
                 PageOrder.rank(chapter.chapter.id, index)
             }) {
                 true -> withText++
-                false -> if (quick && !cloud) quickMisses.add(target)
+                false -> if (quick) quickMisses.add(target)
                 null -> Unit
             }
         }
-        if (cloud) return
         for (target in quickMisses) {
             if (latest !== request) return
             val key = target.chapter.chapter.id to target.index
