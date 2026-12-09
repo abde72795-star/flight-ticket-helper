@@ -95,11 +95,11 @@ internal object CaptionRegion {
             page.pixels, page.width, page.height, seed, background,
             min(seed.right - seed.left, seed.bottom - seed.top),
         )
-        val grown = when {
-            strict == null -> ascent
-            ascent != null && area(ascent) > area(strict) -> ascent
-            else -> strict
-        } ?: return null
+        // The strict connected-colour boundary is the safer result whenever it exists.
+        // The tolerant Ascent probe is a fallback for antialias/noise cases where strict growth
+        // cannot proceed; choosing whichever rectangle is larger can cross into a neighbouring
+        // balloon with a similar fill colour and erase artwork outside the source caption.
+        val grown = strict ?: ascent ?: return null
         val maxArea = page.width.toLong() * page.height * MAX_PAGE_SHARE
         if (area(grown) > maxArea) return strict?.let {
             PageRenderer.Area(it.left * f, it.top * f, it.right * f, it.bottom * f)
