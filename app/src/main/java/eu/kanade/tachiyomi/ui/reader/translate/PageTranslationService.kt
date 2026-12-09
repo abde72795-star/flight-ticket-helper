@@ -305,15 +305,6 @@ object PageTranslationService {
         // The shared postprocessor applies the user threshold after recognition.
         NcnnPaddleOcrEngine(application) { 0 }
     }
-    private val paddleCloudOcr by lazy {
-        PaddleOcrCloudEngine(Injekt.get<NetworkHelper>().client) { profiles.paddleOcrCloudToken() }
-    }
-    private val paddleVlCloudOcr by lazy {
-        PaddleOcrVlCloudEngine(Injekt.get<NetworkHelper>().client) { profiles.paddleOcrCloudToken() }
-    }
-    private val glmOcrCloud by lazy {
-        GlmOcrCloudEngine(Injekt.get<NetworkHelper>().client) { profiles.glmOcrCloudToken() }
-    }
     /** Resolve OCR at page time; changing the selector takes effect without restarting the reader. */
     private val ocr: OcrEngine
         get() = when (OcrEngineMode.fromId(preferences.ocrEngine().get())) {
@@ -323,9 +314,6 @@ object PageTranslationService {
             OcrEngineMode.PADDLE_MANGA_V6 -> paddleMangaOcr
             OcrEngineMode.NCNN -> ncnnOcr
             OcrEngineMode.MLKIT -> mlKitOcr
-            OcrEngineMode.PADDLE_CLOUD -> paddleCloudOcr
-            OcrEngineMode.PADDLE_VL_CLOUD -> paddleVlCloudOcr
-            OcrEngineMode.GLM_OCR_CLOUD -> glmOcrCloud
         }
 
     val cache: TranslatedPageCache by lazy {
@@ -460,7 +448,6 @@ object PageTranslationService {
             "translation-language-secondary=${preferences.translationSecondaryLanguage().get()}",
             "translation-language-tertiary=${preferences.translationTertiaryLanguage().get()}",
             "ocr-pipeline=multiscript-union-post-group-filter-per-row-direction-v6-thin-stroke-confidence-retry",
-            "ocr-cloud-credential-version=${preferences.ocrCloudCredentialVersion().get()}",
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK
@@ -1180,10 +1167,7 @@ object PageTranslationService {
     // KMK -->
     private fun ocrLevel(): Int = preferences.translationSpeed().get().coerceIn(0, 2)
 
-    private fun isCloudOcr(): Boolean = when (OcrEngineMode.fromId(preferences.ocrEngine().get())) {
-        OcrEngineMode.PADDLE_CLOUD, OcrEngineMode.PADDLE_VL_CLOUD, OcrEngineMode.GLM_OCR_CLOUD -> true
-        else -> false
-    }
+    private fun isCloudOcr(): Boolean = false
     // KMK <--
 
     private fun needsConfidenceRetry(blocks: List<TextBlock>): Boolean {
