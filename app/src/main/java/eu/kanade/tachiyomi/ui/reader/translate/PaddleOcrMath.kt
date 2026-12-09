@@ -10,6 +10,8 @@ object PaddleOcrMath {
 
     const val DET_REPO = "PaddlePaddle/PP-OCRv6_tiny_det_onnx"
     const val DEFAULT_REC_REPO = "PaddlePaddle/PP-OCRv6_tiny_rec_onnx"
+    const val V6_SMALL_DET_REPO = "PaddlePaddle/PP-OCRv6_small_det_onnx"
+    const val V6_SMALL_REC_REPO = "PaddlePaddle/PP-OCRv6_small_rec_onnx"
     const val V5_DET_REPO = "PaddlePaddle/PP-OCRv5_mobile_det_onnx"
     const val V5_DEFAULT_REC_REPO = "PaddlePaddle/PP-OCRv5_mobile_rec_onnx"
     const val MANGA_REPO = "Kellenok/PP-OCRv6_manga"
