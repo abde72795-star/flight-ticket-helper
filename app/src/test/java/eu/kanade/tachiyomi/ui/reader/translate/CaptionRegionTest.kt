@@ -25,6 +25,43 @@ class CaptionRegionTest {
     }
 
     @Test
+    fun `Ascent strip expansion follows a flat caption and stops at its outline`() {
+        val width = 120
+        val height = 100
+        val fill = 0xFFFFFF
+        val pixels = IntArray(width * height) { index ->
+            val x = index % width
+            val y = index / width
+            if (x in 20 until 80 && y in 20 until 80) fill else 0
+        }
+
+        val expanded = CaptionRegion.expandAscent(
+            pixels, width, height, PageRenderer.Area(40, 30, 60, 70), fill, limit = 20,
+        )
+
+        expanded shouldBe PageRenderer.Area(20, 20, 80, 80)
+    }
+
+    @Test
+    fun `Ascent strip expansion tolerates sparse antialias noise but not a dark outline`() {
+        val width = 80
+        val height = 60
+        val fill = 0xFFFFFF
+        val pixels = IntArray(width * height) { fill }
+        // One isolated dark sample in a 16x16 strip is below Ascent's 2% outlier limit.
+        pixels[20 * width + 20] = 0
+        // A solid dark outline to the right must stop further expansion.
+        for (y in 0 until height) pixels[y * width + 50] = 0
+
+        val expanded = CaptionRegion.expandAscent(
+            pixels, width, height, PageRenderer.Area(30, 20, 40, 40), fill, limit = 8,
+        )
+
+        (expanded!!.right <= 50) shouldBe true
+        (expanded.left <= 22) shouldBe true
+    }
+
+    @Test
     fun `columns of one caption group right to left`() {
         val caption = PageRenderer.Area(20, 20, 80, 180)
         val boxes = listOf(PageRenderer.Area(30, 40, 40, 160), PageRenderer.Area(60, 40, 70, 160))
