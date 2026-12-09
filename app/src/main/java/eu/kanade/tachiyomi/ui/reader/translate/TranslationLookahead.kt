@@ -19,7 +19,8 @@ import uy.kohesive.injekt.injectLazy
 
 /**
  * Keeps the next pages that contain text translated, looking past silent pages and into the next chapter.
- * Every page gets a quick reading first; those found empty get one strong reading afterwards.
+ * Scheduling is selectable: sequential first-two-page quick OCR, or hybrid accurate-visible /
+ * quick-lookahead OCR with accurate recovery for pages the quick pass marks empty.
  */
 class TranslationLookahead(
     private val scope: CoroutineScope,
@@ -67,9 +68,10 @@ class TranslationLookahead(
             if (withText >= wanted) break
             val chapter = if (inNext) request.next ?: continue else current
             val target = load(chapter, index, inNext) ?: continue
-            // Chapter pages 1-2 use PP-OCRv6 Tiny Quick. From page 3 onward, use
-            // the user's selected local OCR engine with the accurate two-pass recovery level.
-            val quick = index < QUICK_PAGES
+            // Sequential mode preserves the first-two-pages quick pass. Hybrid mode
+            // uses quick OCR on every upcoming page while the visible page stays accurate.
+            val hybrid = OcrScheduleMode.fromId(preferences.ocrScheduleMode().get()) == OcrScheduleMode.HYBRID_LOOKAHEAD
+            val quick = hybrid || index < QUICK_PAGES
             val level = if (quick) QUICK_LEVEL else ACCURATE_LEVEL
             when (read(target, level, final = !quick || cloud, quick = quick) {
                 PageOrder.rank(chapter.chapter.id, index)
