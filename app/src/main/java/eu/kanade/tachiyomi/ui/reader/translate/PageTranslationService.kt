@@ -560,7 +560,7 @@ object PageTranslationService {
                     }
                     if (scan == null && quickPage && filterOcr(bitmap, recognisedLines).isEmpty()) {
                         accurateFallbackAttempted = true
-                        recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr)
+                        recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr) {}
                     }
                     // KMK -->
                     val diagnosticMs = SystemClock.elapsedRealtime() - diagnosticStarted
