@@ -82,8 +82,12 @@ class TranslationLookahead(
                 PageOrder.rank(chapter.chapter.id, index)
             }) {
                 true -> withText++
+                // A quick OCR miss is not proof that a page is blank.
                 false -> if (quick) quickMisses.add(target)
-                null -> Unit
+                // null means the pretranslation did not complete (for example a provider/OCR
+                // exception). Give quick-pass pages one accurate attempt instead of silently
+                // dropping them from the lookahead queue.
+                null -> if (quick) quickMisses.add(target)
             }
         }
         for (target in quickMisses) {
