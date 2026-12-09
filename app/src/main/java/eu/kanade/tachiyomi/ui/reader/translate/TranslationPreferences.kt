@@ -35,7 +35,7 @@ class TranslationPreferences(
     /** Selects how accurate visible-page OCR and quick background lookahead cooperate. */
     fun ocrScheduleMode() = preferenceStore.getString("pref_page_translation_ocr_schedule_mode", OcrScheduleMode.SEQUENTIAL.id)
 
-    fun targetLanguage() = preferenceStore.getString("pref_page_translation_target", "en")
+    fun targetLanguage() = preferenceStore.getString("pref_page_translation_target", "ar")
 
     /** One of [StyleTemplate.id]. */
     fun styleTemplate() = preferenceStore.getString("pref_page_translation_style", StyleTemplate.NATURAL.id)
