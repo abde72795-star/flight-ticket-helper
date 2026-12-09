@@ -5,6 +5,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,47 +59,50 @@ class TranslationLookahead(
         val pages = current.pages ?: return
         val mode = OcrScheduleMode.fromId(preferences.ocrScheduleMode().get())
         val chapterSweep = mode == OcrScheduleMode.FAST_CHAPTER
-        // The sweep scans a wider window, but remains bounded so a long webtoon cannot
-        // monopolise OCR/render queues. Subsequent page selections continue the sweep.
         val limit = if (chapterSweep) MAX_CHAPTER_SCAN else MAX_SCAN
         val wanted = preferences.textPagesAhead().get().coerceIn(1, 5)
         var withText = 0
         val quickMisses = ArrayList<Target>()
+        val targets = ArrayList<Pair<Target, Boolean>>()
+        // Load in reading order; bounded pairs below prevent provider latency serializing lookahead.
         for ((inNext, index) in PageOrder.upcoming(request.page.index, pages.size, limit)) {
-            // The reader moved: start again from the new position.
             if (latest !== request) return
-            if (!chapterSweep && withText >= wanted) break
             val chapter = if (inNext) request.next ?: continue else current
             val target = load(chapter, index, inNext) ?: continue
-            // FAST_CHAPTER: first two pages of each chapter get tiny/quick OCR;
-            // every later page gets the selected accurate OCR immediately.
-            // HYBRID_LOOKAHEAD retains its original quick-ahead/accurate-miss behaviour.
             val quick = when (mode) {
                 OcrScheduleMode.HYBRID_LOOKAHEAD -> true
                 OcrScheduleMode.SEQUENTIAL, OcrScheduleMode.FAST_CHAPTER -> index < QUICK_PAGES
             }
-            val level = if (quick) preferences.scoutLevel().get().coerceIn(QUICK_LEVEL, 1) else ACCURATE_LEVEL
-            when (read(target, level, final = !quick, quick = quick) {
-                PageOrder.rank(chapter.chapter.id, index)
-            }) {
-                true -> withText++
-                // A quick OCR miss is not proof that a page is blank.
-                false -> if (quick) quickMisses.add(target)
-                // null means the pretranslation did not complete (for example a provider/OCR
-                // exception). Give quick-pass pages one accurate attempt instead of silently
-                // dropping them from the lookahead queue.
-                null -> if (quick) quickMisses.add(target)
+            targets += target to quick
+        }
+        for (batch in targets.chunked(MAX_PARALLEL_PAGES)) {
+            if (latest !== request) return
+            if (!chapterSweep && withText >= wanted) break
+            val results = coroutineScope {
+                batch.map { (target, quick) -> async(Dispatchers.IO) {
+                    val level = if (quick) preferences.scoutLevel().get().coerceIn(QUICK_LEVEL, 1) else ACCURATE_LEVEL
+                    val found = read(target, level, final = !quick, quick = quick) {
+                        PageOrder.rank(target.chapter.chapter.id, target.index)
+                    }
+                    Triple(target, quick, found)
+                } }.map { it.await() }
+            }
+            for ((target, quick, found) in results) {
+                when (found) { true -> withText++; false, null -> if (quick) quickMisses.add(target) }
             }
         }
-        for (target in quickMisses) {
+        // A quick miss is only a scout result; retry it accurately in bounded pairs.
+        for (batch in quickMisses.chunked(MAX_PARALLEL_PAGES)) {
             if (latest !== request) return
-            val key = target.chapter.chapter.id to target.index
-            if (key in readStrongly) continue
-            val found = read(target, ACCURATE_LEVEL, final = true, quick = false) { BACKGROUND_RANK + target.index }
-            if (found != null) readStrongly.add(key)
+            val results = coroutineScope {
+                batch.filter { (it.chapter.chapter.id to it.index) !in readStrongly }.map { target -> async(Dispatchers.IO) {
+                    val found = read(target, ACCURATE_LEVEL, final = true, quick = false) { BACKGROUND_RANK + target.index }
+                    target to found
+                } }.map { it.await() }
+            }
+            results.forEach { (target, found) -> if (found != null) readStrongly.add(target.chapter.chapter.id to target.index) }
         }
     }
-
     private suspend fun load(chapter: ReaderChapter, index: Int, inNext: Boolean): Target? = try {
         if (inNext) preload(chapter)
         chapter.pages?.getOrNull(index)?.takeIf { awaitReady(it) }?.let { Target(chapter, it, index) }
@@ -150,6 +154,7 @@ class TranslationLookahead(
         const val MAX_SCAN = 20
         const val MAX_CHAPTER_SCAN = 60
         const val QUICK_PAGES = 2
+        const val MAX_PARALLEL_PAGES = 2
         const val QUICK_LEVEL = 0
         const val ACCURATE_LEVEL = 2
         const val BACKGROUND_RANK = 10_000
