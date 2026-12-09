@@ -58,22 +58,6 @@ class TranslationPreferences(
     /** When off, background and confidence filters are bypassed; text validity and geometry checks remain. */
     fun ocrQualityFiltersEnabled() = preferenceStore.getBoolean("pref_page_translation_ocr_quality_filters_enabled", true)
 
-    /** Invalidates the reader after the encrypted PaddleOCR Cloud token changes. */
-    fun ocrCloudCredentialVersion() = preferenceStore.getInt(Preference.appStateKey("paddle_ocr_cloud_token_version"), 0)
-
-    fun requestOcrCloudCredentialReload() {
-        val version = ocrCloudCredentialVersion()
-        version.set(version.get() + 1)
-    }
-
-    /** Invalidates the reader after the encrypted GLM-OCR API key changes. */
-    fun glmOcrCloudCredentialVersion() = preferenceStore.getInt(Preference.appStateKey("glm_ocr_cloud_token_version"), 0)
-
-    fun requestGlmOcrCloudCredentialReload() {
-        val version = glmOcrCloudCredentialVersion()
-        version.set(version.get() + 1)
-    }
-
     /** Sends the page image to a vision capable model as context. Separate from plain text translation. */
     fun visionEnabled() = preferenceStore.getBoolean("pref_page_translation_vision", false)
 
@@ -143,8 +127,6 @@ class TranslationPreferences(
         translationSecondaryLanguage().changes(),
         translationTertiaryLanguage().changes(),
         ocrQualityFiltersEnabled().changes(),
-        ocrCloudCredentialVersion().changes(),
-        glmOcrCloudCredentialVersion().changes(),
         styleTemplate().changes(),
         customStyle().changes(),
         epoch().changes(),
@@ -204,16 +186,13 @@ enum class OcrEngineMode(val id: String) {
     PADDLE_V5("paddle-v5"),
     NCNN("ncnn"),
     MLKIT("mlkit"),
-    PADDLE_CLOUD("paddle-cloud"),
-    PADDLE_VL_CLOUD("paddle-vl-cloud"),
-    GLM_OCR_CLOUD("glm-ocr-cloud"),
     ;
 
     companion object {
         // Legacy saved "auto" values migrate safely to a manual local engine.
         // KMK -->
-        // Only the GLM-OCR cloud engine is kept; saved Paddle cloud choices fall back to the local engine.
-        fun fromId(id: String) = entries.firstOrNull { it.id == id && it != PADDLE_CLOUD && it != PADDLE_VL_CLOUD } ?: PADDLE
+        // Legacy cloud OCR IDs resolve to the local PP-OCRv6 engine.
+        fun fromId(id: String) = entries.firstOrNull { it.id == id } ?: PADDLE
         // KMK <--
     }
 }
