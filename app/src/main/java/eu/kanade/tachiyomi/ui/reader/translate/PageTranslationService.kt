@@ -446,6 +446,9 @@ object PageTranslationService {
     ): ByteArray? {
         val quickPage = scan?.quick == true || (scan == null && PageOrder.isQuickPage())
         val scanOcr = if (quickPage) paddleTinyQuickOcr else ocr
+        // First-two-page quick OCR may need an accurate-engine fallback; include both identities
+        // so changing the user's selected accurate engine invalidates only those fallback results.
+        val cacheOcrId = if (quickPage) "${scanOcr.id}+accurate-fallback-${ocr.id}" else scanOcr.id
         val source = preferences.sourceLanguage().get()
         // KMK: an automatic dictionary follows the chosen source language, or Spanish accents are never read.
         val ocrLanguage = preferences.ocrRecognitionLanguage().get().let { if (it == TranslationLanguages.AUTO) source else it }
@@ -468,7 +471,7 @@ object PageTranslationService {
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK
-        val pageKey = TranslatedPageCache.key(imageHash, scanOcr.id, source, target, "$signature|manual=${manual.hashCode()}", PageRenderer.VERSION, style)
+        val pageKey = TranslatedPageCache.key(imageHash, cacheOcrId, source, target, "$signature|manual=${manual.hashCode()}", PageRenderer.VERSION, style)
         if (!forceRetranslate) {
             cache.get(pageKey)?.let {
                 if (publishStatus) _status.value = Status.Done(cached = true)
@@ -477,7 +480,7 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blocksKey = TranslatedPageCache.sha256("$imageHash|${scanOcr.id}|$source|$target|$signature|series=$seriesId|ocr-layout-v16-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1")
+        val blocksKey = TranslatedPageCache.sha256("$imageHash|$cacheOcrId|$source|$target|$signature|series=$seriesId|ocr-layout-v16-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1")
         // A manual retry should also retry OCR for pages previously classified as having no text.
         if (forceRetranslate) noTextPages.remove(blocksKey)
         // Pages without detected text are normal reader content, not translation failures.
