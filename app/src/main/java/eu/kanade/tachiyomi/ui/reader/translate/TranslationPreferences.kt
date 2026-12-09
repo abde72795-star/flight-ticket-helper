@@ -187,8 +187,10 @@ enum class TranslationEngine(val id: String) {
 enum class OcrScheduleMode(val id: String) {
     /** Existing behaviour: first two chapter pages are quick; later pages use accurate OCR. */
     SEQUENTIAL("sequential"),
-    /** New behaviour: accurate OCR on the visible page, quick OCR ahead, accurate retry on quick misses. */
+    /** Accurate OCR on the visible page, quick OCR ahead, accurate retry on quick misses. */
     HYBRID_LOOKAHEAD("hybrid-lookahead"),
+    /** Sweep a wider chapter window: first two pages quick, every later page accurate. */
+    FAST_CHAPTER("fast-chapter"),
     ;
 
     companion object {
