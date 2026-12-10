@@ -377,7 +377,7 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
 }
 
 // KMK -->
-/** Arrows cycle through the ways of rebuilding the background; the page follows once the arrows rest. */
+/** Arrows cycle through the background restoration engines; the page follows once the arrows rest. */
 @Composable
 private fun InpaintChooser(textStyle: TextStylePreferences) {
     val preference = remember { textStyle.inpaintModel() }
@@ -392,7 +392,7 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
             LamaEraser.retry(model)
             if (model == InpaintModel.OPENCV) LamaEraser.release()
         }
-        if (model == InpaintModel.LAMA && !LamaEraser.isDownloaded(model)) {
+        if (model == InpaintModel.HAYAI_NANO && !LamaEraser.isDownloaded(model)) {
             LamaEraser.prepare(model) { redraw() }
         }
     }
