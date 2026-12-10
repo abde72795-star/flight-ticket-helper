@@ -151,12 +151,14 @@ internal object LamaEraser {
 
     private fun downloadExpectedHash(model: InpaintModel, target: File): String {
         val client = OkHttpClient.Builder().readTimeout(30, TimeUnit.SECONDS).build()
-        val sidecarUrl = model.url + ".sha256"
-        val value = client.newCall(Request.Builder().url(sidecarUrl).build()).execute().use { response ->
-            check(response.isSuccessful) { "تعذر جلب بصمة Hayai: HTTP ${response.code}" }
-            checkNotNull(response.body).string().trim().substringBefore(' ')
+        // Hugging Face exposes the immutable LFS object digest on the resolved model response.
+        val value = client.newCall(Request.Builder().url(model.url).head().build()).execute().use { response ->
+            check(response.isSuccessful) { "تعذر التحقق من نموذج Hayai: HTTP ${response.code}" }
+            (response.header("X-Linked-ETag") ?: response.header("ETag"))
+                ?.trim()?.trim('"')?.substringBefore('-')
+                ?: error("لم يقدم مستضيف Hayai بصمة SHA-256")
         }
-        check(value.matches(Regex("[a-fA-F0-9]{64}"))) { "بصمة LaMa غير صالحة" }
+        check(value.matches(Regex("[a-fA-F0-9]{64}"))) { "بصمة نموذج Hayai غير صالحة" }
         return value.lowercase(Locale.ROOT)
     }
 
