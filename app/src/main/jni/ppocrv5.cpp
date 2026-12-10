@@ -13,6 +13,10 @@
 // specific language governing permissions and limitations under the License.
 
 #include "ppocrv5.h"
+// KMK
+#include <algorithm>
+#include <climits>
+#include <vector>
 #include <android/asset_manager.h>
 
 #include "cpu.h"
@@ -204,6 +208,84 @@ void PPOCRv5::set_target_size(int _target_size)
     target_size = _target_size;
 }
 
+// KMK -->
+static void split_merged_lines(cv::Mat& bitmap)
+{
+    cv::Mat labels, stats, centroids;
+    const int count = cv::connectedComponentsWithStats(bitmap, labels, stats, centroids, 8, CV_32S);
+    for (int label = 1; label < count; label++)
+    {
+        const int left = stats.at<int>(label, cv::CC_STAT_LEFT);
+        const int top = stats.at<int>(label, cv::CC_STAT_TOP);
+        const int width = stats.at<int>(label, cv::CC_STAT_WIDTH);
+        const int height = stats.at<int>(label, cv::CC_STAT_HEIGHT);
+        if (height < 6) continue;
+
+        std::vector<int> hits(height, 0), minX(height, INT_MAX), maxX(height, -1);
+        for (int y = 0; y < height; y++)
+        {
+            const int* row = labels.ptr<int>(top + y);
+            for (int x = 0; x < width; x++)
+            {
+                if (row[left + x] != label) continue;
+                hits[y]++;
+                minX[y] = std::min(minX[y], x);
+                maxX[y] = std::max(maxX[y], x);
+            }
+        }
+        const int peak = *std::max_element(hits.begin(), hits.end());
+        if (peak <= 0) continue;
+        const int floor_hits = std::max(1, (int)(peak * 0.06f));
+
+        std::vector<std::pair<int, int> > runs;
+        int start = -1;
+        for (int y = 0; y <= height; y++)
+        {
+            const bool inside = y < height && hits[y] > floor_hits;
+            if (inside && start < 0) start = y;
+            if (!inside && start >= 0)
+            {
+                if (y - start >= 2) runs.push_back(std::make_pair(start, y - 1));
+                start = -1;
+            }
+        }
+        if (runs.size() < 2) continue;
+
+        std::vector<int> heights;
+        bool wide = true;
+        for (size_t i = 0; i < runs.size(); i++)
+        {
+            const int h = runs[i].second - runs[i].first + 1;
+            int lo = INT_MAX, hi = -1;
+            for (int y = runs[i].first; y <= runs[i].second; y++)
+            {
+                lo = std::min(lo, minX[y]);
+                hi = std::max(hi, maxX[y]);
+            }
+            if (hi - lo + 1 < h * 1.5f) wide = false;
+            heights.push_back(h);
+        }
+        if (!wide) continue;
+        std::vector<int> sorted = heights;
+        std::sort(sorted.begin(), sorted.end());
+        const float median = (float)sorted[sorted.size() / 2];
+        if (sorted.front() < median * 0.45f || sorted.back() > median * 2.2f) continue;
+
+        // Clear this region's valley rows only; the lines on both sides become separate contours.
+        size_t next = 0;
+        for (int y = runs.front().first; y <= runs.back().second; y++)
+        {
+            while (next < runs.size() && runs[next].second < y) next++;
+            if (next < runs.size() && y >= runs[next].first) continue;
+            uchar* out = bitmap.ptr<uchar>(top + y);
+            const int* row = labels.ptr<int>(top + y);
+            for (int x = 0; x < width; x++)
+                if (row[left + x] == label) out[left + x] = 0;
+        }
+    }
+}
+// KMK <--
+
 int PPOCRv5::detect(const cv::Mat& rgb, std::vector<Object>& objects, float box_threshold)
 {
     cv::setNumThreads(ncnn::get_big_cpu_count());
@@ -261,6 +343,13 @@ int PPOCRv5::detect(const cv::Mat& rgb, std::vector<Object>& objects, float box_
     cv::Mat bitmap;
     const float threshold = 0.3f;
     cv::threshold(pred, bitmap, threshold * 255, 255, cv::THRESH_BINARY);
+
+    // KMK -->
+    // Lines of a dense paragraph can touch in the probability map and come out as one box that the
+    // single-line recogniser cannot read. Cut such a region at the rows where it nearly vanishes,
+    // with the same rules as the ONNX engine (PaddleOcrMath.splitRows).
+    split_merged_lines(bitmap);
+    // KMK <--
 
     // boxes from bitmap
     {

@@ -33,7 +33,8 @@ Java_eu_kanade_tachiyomi_ui_reader_translate_NcnnPaddleOcrEngine_nativeInit(JNIE
         "ppocrv5_ncnn/PP_OCRv5_mobile_rec.ncnn.param",
         "ppocrv5_ncnn/PP_OCRv5_mobile_rec.ncnn.bin", false, false);
     if (rc != 0) { LOGE("model load failed: %d", rc); return JNI_FALSE; }
-    candidate->set_target_size(1280);
+    // KMK: strips are read at their own resolution (up to 2048 px), like the ONNX engine.
+    candidate->set_target_size(2048);
     g_ocr = std::move(candidate);
     return JNI_TRUE;
 }

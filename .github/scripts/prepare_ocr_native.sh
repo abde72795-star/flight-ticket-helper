@@ -37,6 +37,11 @@ curl -fL --retry 3 "$HAYAI_BASE/85164ed9a23febf7d17ac8a303b89acf78262764/hayai_i
   || curl -fL --retry 3 "$HAYAI_BASE/main/hayai_inpaint_nano_512.onnx" -o "$HAYAI_DIR/hayai_inpaint_nano_512.onnx"
 test -s "$HAYAI_DIR/hayai_inpaint_nano_512.onnx"
 sha256sum "$HAYAI_DIR/hayai_inpaint_nano_512.onnx"
+# English word list (Google 20k by frequency) for repairing look-alike letters OCR misreads (G/S, D/O, H/Y).
+WORDS_DIR="app/src/main/ocrAssets/ocrfix"
+mkdir -p "$WORDS_DIR"
+curl -fL --retry 3 "https://raw.githubusercontent.com/first20hours/google-10000-english/master/20k.txt" -o "$WORDS_DIR/en_words.txt"
+test "$(wc -l < "$WORDS_DIR/en_words.txt")" -gt 15000
 test -s "$PADDLE_ASSET_DIR/v5det/inference.onnx"
 test -s "$PADDLE_ASSET_DIR/v5rec/inference.onnx"
 test -s "$ASSET_DIR/PP_OCRv5_mobile_det.ncnn.bin"

@@ -317,7 +317,7 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
         // KMK -->
         val scheduleMode by prefs.ocrScheduleMode().collectAsState()
         val scheduleItems = listOf(
-            OcrScheduleMode.SEQUENTIAL.id to "النظام الحالي: أول صفحتين سريع والباقي دقيق",
+            OcrScheduleMode.SEQUENTIAL.id to "المتتابع: أول صفحتين قادمتين سريع، والصفحة الظاهرة دقيقة دائماً",
             OcrScheduleMode.HYBRID_LOOKAHEAD.id to "النظام الهجين: فحص سريع مسبق وإعادة دقيقة للفائت",
             OcrScheduleMode.FAST_CHAPTER.id to "نظام الفصل السريع: أول صفحتين سريع والباقي دقيق مسبقاً",
         )

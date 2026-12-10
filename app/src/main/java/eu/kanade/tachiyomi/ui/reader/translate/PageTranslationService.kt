@@ -258,7 +258,7 @@ object PageTranslationService {
             val text = parts.joinToString(if (cjk) "" else " ") { it.text.replace("\n", " ") }
             val imageHash = TranslatedPageCache.sha256(bytes)
             val block = TextBlock(box, text, verticalSource = parts.any { it.verticalSource })
-            val translated = translateAll(bitmap, listOf(block), listOf(PaddleOcrMath.normalizeForTranslation(text)), source, target)
+            val translated = translateAll(bitmap, listOf(block), listOf(LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(text), source)), source, target)
                 .texts.firstOrNull().orEmpty()
             if (translated.isBlank()) return "المترجم أعاد ردا فارغا"
             val kept = manualBlocks(imageHash, target).filterNot { Rect.intersects(Rect(it.left, it.top, it.right, it.bottom), box) }
@@ -469,11 +469,13 @@ object PageTranslationService {
         priority: () -> Int,
         scan: Scan? = null,
     ): ByteArray? {
-        val quickPage = scan?.quick == true || (
-            scan == null &&
-                OcrScheduleMode.fromId(preferences.ocrScheduleMode().get()) == OcrScheduleMode.SEQUENTIAL &&
-                PageOrder.isQuickPage()
-            )
+        // KMK -->
+        // The page on screen is always read by the chosen engine at full strength. Before, in the sequential
+        // mode the first two pages of a chapter went to the Tiny Quick model in one pass whatever the user
+        // chose, so a dense opening page (scanlator notes, credits) lost most of its lines. Quick reading is
+        // now only for pages ahead, which are read again accurately when the quick pass misses.
+        val quickPage = scan?.quick == true
+        // KMK <--
         val scanOcr = if (quickPage) paddleTinyQuickOcr else ocr
         val selectedLevel = scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel()
         // KMK -->
@@ -756,7 +758,7 @@ object PageTranslationService {
                             // preserved when results are written back to the original block indexes.
                             pendingIndexes.groupBy { blockSources[it] }.forEach { (blockSource, indexes) ->
                                 val pendingBlocks = indexes.map { blocks[it] }
-                                val pendingTexts = pendingBlocks.map { PaddleOcrMath.normalizeForTranslation(it.text) }
+                                val pendingTexts = pendingBlocks.map { LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(it.text), blockSource) } // KMK: look-alike letters repaired
                                 val outcome = translateAll(bitmap, pendingBlocks, pendingTexts, blockSource, target)
                                 usedVision = usedVision || outcome.usedVision
                                 if (outcome.profileName.isNotBlank()) profileName = outcome.profileName
@@ -769,7 +771,7 @@ object PageTranslationService {
                         pendingIndexes.filter { translatedTexts[it].isBlank() }.groupBy { blockSources[it] }.forEach { (blockSource, indexes) ->
                             val again = indexes.map { blocks[it] }
                             try {
-                                val outcome = translateAll(bitmap, again, again.map { PaddleOcrMath.normalizeForTranslation(it.text) }, blockSource, target)
+                                val outcome = translateAll(bitmap, again, again.map { LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(it.text), blockSource) }, blockSource, target)
                                 indexes.forEachIndexed { n, blockIndex -> translatedTexts[blockIndex] = outcome.texts[n] }
                             } catch (e: Exception) {
                                 // The rest of the page is still worth drawing.
@@ -1345,5 +1347,5 @@ object PageTranslationService {
     private const val DETECTOR_CROP_MARGIN = 0.28f
     private const val OCR_DESKEW_MIN_DEGREES = 1.5f
     private const val EXHAUSTIVE_SCALE = 1.6f // KMK
-    private const val CLEAN_PATCH_VERSION = "hayai-v1" // KMK: Hayai Nano replaced LaMa; strokes-only flat fill
+    private const val CLEAN_PATCH_VERSION = "hayai-v2" // KMK: OpenCV threshold fix, dominant-colour flat fill
 }

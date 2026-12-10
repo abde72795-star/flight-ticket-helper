@@ -50,7 +50,7 @@ data class RenderStyle(
 object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
-    const val VERSION = 33 // KMK: Hayai Nano feathered erase, strokes-only flat fill, page analysed beside OCR
+    const val VERSION = 34 // KMK: OpenCV erase verified, dominant-colour flat fill, look-alike letters repaired
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f

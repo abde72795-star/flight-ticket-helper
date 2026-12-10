@@ -204,10 +204,17 @@ internal object TextEraser {
             // so it is less likely to turn manga texture into a full-page mask.
             val adaptive = mat()
             val adaptiveSide = (min(area.width(), area.height()) / 3).coerceIn(11, 41) or 1
+            // KMK -->
+            // A pixel counts only when it stands ABOVE its neighbourhood (negative C). With +4 every flat
+            // pixel passed (0 > mean - 4), the whole block became one blob, dropOutline removed it with the
+            // letters fused in, and the text stayed while the erase still reported success.
+            val letters = mat()
+            found.copyTo(letters)
             Imgproc.adaptiveThreshold(
                 strokes, adaptive, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
-                Imgproc.THRESH_BINARY, adaptiveSide, 4.0,
+                Imgproc.THRESH_BINARY, adaptiveSide, -ADAPTIVE_LIFT,
             )
+            // KMK <--
             Core.bitwise_or(found, adaptive, found)
 
             // Only strokes inside the expanded OCR block are masked. Keep the entire detected
@@ -251,6 +258,17 @@ internal object TextEraser {
             // KMK <--
             Core.bitwise_and(mask, lineGuard, mask)
             if (Core.countNonZero(mask) == 0) return false
+            // KMK -->
+            // The mask must hold most of the letters OCR read; otherwise report failure so the caller
+            // repaints the outline instead of drawing the translation over untouched text.
+            Core.bitwise_and(letters, lineGuard, letters)
+            val letterPixels = Core.countNonZero(letters)
+            if (letterPixels > 0) {
+                val covered = mat()
+                Core.bitwise_and(letters, mask, covered)
+                if (Core.countNonZero(covered) < letterPixels * MIN_LETTER_COVERAGE) return false
+            }
+            // KMK <--
             // Take in the soft edges around each letter; small blocks use a gentler grow and radius.
             val small = min(area.width(), area.height()) < SMALL_BLOCK_PX
             // Scale the halo with the glyph height: a fixed 7px halo misses large lettering,
@@ -316,11 +334,13 @@ internal object TextEraser {
         }
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, box.left, box.top, width, height)
-        val paint = flatFillMask(pixels, width, height, inside, background)
+        // The colour covering most of the outline is the bubble; it overrides a sample taken too close to ink.
+        val bubble = dominantColour(pixels, inside) ?: background
+        val paint = flatFillMask(pixels, width, height, inside, bubble)
         var changed = false
         for (i in pixels.indices) {
             if (paint[i]) {
-                pixels[i] = background or (0xFF shl 24)
+                pixels[i] = bubble or (0xFF shl 24)
                 changed = true
             }
         }
@@ -372,7 +392,44 @@ internal object TextEraser {
             val long = maxX - minX + 1 >= width * OUTLINE_SPAN || maxY - minY + 1 >= height * OUTLINE_SPAN
             if (touches && long) for (k in 0 until count) keep[members[k]] = true
         }
+        // A wrongly sampled bubble colour makes the whole background look like ink and keeps everything;
+        // then nothing would be erased, so the whole outline is repainted instead.
+        val insideCount = inside.count { it }
+        if (insideCount > 0 && keep.count { it } > insideCount * MAX_BORDER_SHARE) return inside.copyOf()
         return BooleanArray(pixels.size) { inside[it] && !keep[it] }
+    }
+
+    /** Average of the most common colour (5 bits a channel) among the [inside] pixels. */
+    internal fun dominantColour(pixels: IntArray, inside: BooleanArray): Int? {
+        val counts = IntArray(1 shl 15)
+        for (i in pixels.indices) {
+            if (!inside[i]) continue
+            val p = pixels[i]
+            counts[(p shr 9 and 0x7C00) or (p shr 6 and 0x3E0) or (p shr 3 and 0x1F)]++
+        }
+        var bucket = -1
+        var most = 0
+        for (k in counts.indices) {
+            if (counts[k] > most) {
+                most = counts[k]
+                bucket = k
+            }
+        }
+        if (bucket < 0) return null
+        var r = 0L
+        var g = 0L
+        var b = 0L
+        var n = 0L
+        for (i in pixels.indices) {
+            if (!inside[i]) continue
+            val p = pixels[i]
+            if (((p shr 9 and 0x7C00) or (p shr 6 and 0x3E0) or (p shr 3 and 0x1F)) != bucket) continue
+            r += p shr 16 and 0xFF
+            g += p shr 8 and 0xFF
+            b += p and 0xFF
+            n++
+        }
+        return Color.rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
     }
 
     private fun colourGap(a: Int, b: Int) =
@@ -418,5 +475,8 @@ internal object TextEraser {
     private const val LIMIT_MARGIN = 5
     private const val OUTLINE_SPAN = 0.55
     private const val BORDER_INK_GAP = 150 // KMK
+    private const val ADAPTIVE_LIFT = 6.0 // KMK: how far above its neighbourhood a stroke pixel must be
+    private const val MIN_LETTER_COVERAGE = 0.6 // KMK
+    private const val MAX_BORDER_SHARE = 0.35 // KMK: more kept "border" than this means a wrong colour
 }
 // KMK <--

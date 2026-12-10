@@ -181,7 +181,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
             )
 
             val scheduleNames = listOf(
-                OcrScheduleMode.SEQUENTIAL.id to "النظام المتتابع · أول صفحتين سريع ثم دقيق",
+                OcrScheduleMode.SEQUENTIAL.id to "النظام المتتابع · القادمتان سريع، الظاهرة دقيقة",
                 OcrScheduleMode.HYBRID_LOOKAHEAD.id to "النظام الهجين · الصفحة الحالية دقيقة + ترجمة استباقية سريعة",
             )
             Chooser(
