@@ -363,6 +363,11 @@ object PageTranslationService {
      * ahead (quick or accurate pass) is shown as is when the reader reaches it, never translated again.
      */
     private val readyPages = ConcurrentHashMap<String, String>()
+
+    // KMK -->
+    /** OCR reports of pages read ahead, by image hash, copied once the reader reaches the page. */
+    private val aheadReports = ConcurrentHashMap<String, String>()
+    // KMK <--
     // KMK <--
     // KMK -->
     /** OCR and drawing are memory heavy: one page at a time, the page nearest to the reader first. */
@@ -386,8 +391,7 @@ object PageTranslationService {
     /** Translate a page the reader has not reached yet, without touching the reader status. */
     suspend fun pretranslate(bytes: ByteArray, seriesId: Long?, scan: Scan, priority: () -> Int) {
         if (!preferences.enabled().get() || bytes.isEmpty()) return
-        // A page translated ahead would be cached before its report could be made.
-        if (preferences.ocrDiagnostics().get()) return
+        // KMK: diagnostics no longer stop reading ahead; the report of a page read ahead is kept for when it is reached.
         val result = translateBytes(bytes, publishStatus = false, seriesId = seriesId, priority = priority, scan = scan)
         if (result != null) scan.onRecognised(true)
     }
@@ -516,6 +520,8 @@ object PageTranslationService {
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK
+        // KMK: a page read ahead already made its OCR report; hand it over now that the reader is on it.
+        if (publishStatus && preferences.ocrDiagnostics().get()) aheadReports.remove(imageHash)?.let { copyDiagnostics(it) }
         val pageKey = TranslatedPageCache.key(imageHash, cacheOcrId, source, target, "$signature|manual=${manual.hashCode()}", PageRenderer.VERSION, style)
         // KMK -->
         val readyKey = TranslatedPageCache.key(imageHash, "any-pass", source, target, "$signature|manual=${manual.hashCode()}", PageRenderer.VERSION, style)
@@ -613,8 +619,9 @@ object PageTranslationService {
                     if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.OCR)
                     // OCR uses its own recognition dictionary setting; translation source is a separate gate.
                     // KMK -->
-                    val diagnose = publishStatus && preferences.ocrDiagnostics().get()
-                    val paddle = (scanOcr as? PaddleOcrEngine)?.takeIf { diagnose }
+                    val diagnose = preferences.ocrDiagnostics().get()
+                    // The orientation log lives on the shared engine: only the page on screen fills it.
+                    val paddle = (scanOcr as? PaddleOcrEngine)?.takeIf { diagnose && publishStatus }
                     paddle?.orientationLog = StringBuilder()
                     val diagnosticStarted = SystemClock.elapsedRealtime()
                     // KMK <--
@@ -691,7 +698,18 @@ object PageTranslationService {
                         mergedLines
                     }
                     val sentenceBlocks = PaddleOcrMath.orderBlocks(groupedLines)
-                    if (diagnose) copyDiagnostics("$rawReport== GROUPED (${sentenceBlocks.size}) ==\n${describeBlocks(sentenceBlocks)}") // KMK
+                    // KMK -->
+                    if (diagnose) {
+                        val report = "$rawReport== GROUPED (${sentenceBlocks.size}) ==\n${describeBlocks(sentenceBlocks)}"
+                        if (publishStatus) {
+                            copyDiagnostics(report)
+                        } else {
+                            aheadReports[imageHash] = report
+                            // A long chapter must not pile up reports in memory.
+                            while (aheadReports.size > MAX_AHEAD_REPORTS) aheadReports.keys.firstOrNull()?.let(aheadReports::remove)
+                        }
+                    }
+                    // KMK <--
                     // Apply shared quality heuristics only after OCR candidates have been grouped.
                     // This lets short/narrow/vertical fragments contribute to their final text block.
                     val selectedBlocks = joinCaptionColumns(bitmap, joinTightColumns(filterOcr(bitmap, sentenceBlocks))) // KMK
@@ -1350,5 +1368,6 @@ object PageTranslationService {
     private const val DETECTOR_CROP_MARGIN = 0.28f
     private const val OCR_DESKEW_MIN_DEGREES = 1.5f
     private const val EXHAUSTIVE_SCALE = 1.6f // KMK
+    private const val MAX_AHEAD_REPORTS = 12 // KMK
     private const val CLEAN_PATCH_VERSION = "hayai-v2" // KMK: OpenCV threshold fix, dominant-colour flat fill
 }

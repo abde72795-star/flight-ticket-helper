@@ -55,7 +55,8 @@ class TranslationLookahead(
     }
 
     private suspend fun process(request: Request) {
-        if (!preferences.enabled().get() || preferences.ocrDiagnostics().get()) return
+        // KMK: OCR diagnostics no longer switch reading ahead off; each page keeps its report until it is reached.
+        if (!preferences.enabled().get()) return
         val current = request.page.chapter
         val pages = current.pages ?: return
         val mode = OcrScheduleMode.fromId(preferences.ocrScheduleMode().get())
