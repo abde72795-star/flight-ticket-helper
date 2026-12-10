@@ -163,10 +163,15 @@ internal object LamaEraser {
     }
 
     private fun downloadExpectedHash(model: InpaintModel, target: File): String {
-        val client = OkHttpClient.Builder().readTimeout(30, TimeUnit.SECONDS).build()
-        // Hugging Face exposes the immutable LFS object digest on the resolved model response.
+        // Do not follow the Hub's CDN redirect here: the first response carries X-Linked-ETag,
+        // which is the file SHA-256. The CDN's own ETag may be a different Xet object identifier.
+        val client = OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
         val value = client.newCall(Request.Builder().url(model.url).head().build()).execute().use { response ->
-            check(response.isSuccessful) { "تعذر التحقق من نموذج Hayai: HTTP ${response.code}" }
+            check(response.code in 200..399) { "تعذر التحقق من نموذج Hayai: HTTP ${response.code}" }
             val etag = response.header("X-Linked-ETag") ?: response.header("ETag")
                 ?: error("لم يقدم مستضيف Hayai بصمة SHA-256")
             etag.trim().trim('"').let { it.substringAfter("sha256:", it).substringBefore('-') }
