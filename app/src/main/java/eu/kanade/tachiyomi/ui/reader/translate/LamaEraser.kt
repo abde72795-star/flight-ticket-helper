@@ -308,19 +308,9 @@ internal object LamaEraser {
                         color = android.graphics.Color.WHITE
                         style = Paint.Style.FILL
                     }
-                    // A 3 px model-space halo removes anti-aliased outlines without expanding to the bubble.
-                    val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = android.graphics.Color.WHITE
-                        style = Paint.Style.STROKE
-                        strokeWidth = 6f
-                        strokeJoin = Paint.Join.ROUND
-                        strokeCap = Paint.Cap.ROUND
-                    }
-                    outlines.forEach {
-                        val path = PageRenderer.outlinePath(it)
-                        maskCanvas.drawPath(path, fill)
-                        maskCanvas.drawPath(path, halo)
-                    }
+                    // Keep the model mask strictly inside the OCR outline already expanded by the
+                    // renderer's erase margin. Feathering is inward-only and never spills into nearby art.
+                    outlines.forEach { maskCanvas.drawPath(PageRenderer.outlinePath(it), fill) }
                     val maskPixels = IntArray(plane)
                     maskBitmap.getPixels(maskPixels, 0, SIZE, 0, 0, SIZE, SIZE)
                     for (i in 0 until plane) if ((maskPixels[i] ushr 24) > 8) mask[i] = 1f
@@ -334,11 +324,8 @@ internal object LamaEraser {
                     val right = (((text.right - crop.left) * SIZE + crop.width() - 1) / crop.width()).coerceIn(0, SIZE)
                     val top = ((text.top - crop.top) * SIZE / crop.height()).coerceIn(0, SIZE)
                     val bottom = (((text.bottom - crop.top) * SIZE + crop.height() - 1) / crop.height()).coerceIn(0, SIZE)
-                    val halo = 3
-                    for (y in (top - halo).coerceAtLeast(0) until (bottom + halo).coerceAtMost(SIZE)) {
-                        val l = (left - halo).coerceAtLeast(0)
-                        val r = (right + halo).coerceAtMost(SIZE)
-                        if (r > l) mask.fill(1f, y * SIZE + l, y * SIZE + r)
+                    for (y in top until bottom) {
+                        if (right > left) mask.fill(1f, y * SIZE + left, y * SIZE + right)
                     }
                 }
                 // KMK -->
