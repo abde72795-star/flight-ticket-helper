@@ -6,24 +6,21 @@ import org.junit.jupiter.api.Test
 class InpaintModelTest {
 
     @Test
-    fun `only LaMa and OpenCV are available in the restoration cycle`() {
-        InpaintModel.LAMA.next(1) shouldBe InpaintModel.OPENCV
-        InpaintModel.OPENCV.next(1) shouldBe InpaintModel.LAMA
-        InpaintModel.OPENCV.next(-1) shouldBe InpaintModel.LAMA
+    fun `only Hayai Nano and OpenCV are available in the restoration cycle`() {
+        InpaintModel.entries.size shouldBe 2
+        InpaintModel.HAYAI_NANO.next(1) shouldBe InpaintModel.OPENCV
+        InpaintModel.OPENCV.next(1) shouldBe InpaintModel.HAYAI_NANO
+        InpaintModel.OPENCV.next(-1) shouldBe InpaintModel.HAYAI_NANO
     }
 
     @Test
-    fun `legacy experimental restoration preferences migrate safely to LaMa`() {
-        InpaintModel.fromId("hayai") shouldBe InpaintModel.LAMA
-        InpaintModel.fromId("mat") shouldBe InpaintModel.LAMA
-        InpaintModel.fromId("aot_gan") shouldBe InpaintModel.LAMA
-        InpaintModel.fromId("manga_lama") shouldBe InpaintModel.LAMA
-    }
-
-    @Test
-    fun `LaMa model has a pinned SHA256 and downloadable ONNX artifact`() {
-        InpaintModel.LAMA.sha256.length shouldBe 64
-        InpaintModel.LAMA.url.endsWith(".onnx") shouldBe true
-        InpaintModel.OPENCV.sha256 shouldBe ""
+    fun `old LaMa and experimental selections move to Hayai Nano`() {
+        InpaintModel.fromId("lama") shouldBe InpaintModel.HAYAI_NANO
+        InpaintModel.fromId("manga_lama") shouldBe InpaintModel.HAYAI_NANO
+        InpaintModel.fromId("hayai") shouldBe InpaintModel.HAYAI_NANO
+        InpaintModel.fromId("mat") shouldBe InpaintModel.HAYAI_NANO
+        InpaintModel.fromId("hayai_nano") shouldBe InpaintModel.HAYAI_NANO
+        InpaintModel.fromId("opencv") shouldBe InpaintModel.OPENCV
+        InpaintModel.fromId("unknown") shouldBe InpaintModel.OPENCV
     }
 }

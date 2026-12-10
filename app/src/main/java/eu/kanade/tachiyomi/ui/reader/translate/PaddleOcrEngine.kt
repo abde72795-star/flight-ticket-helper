@@ -155,7 +155,12 @@ class PaddleOcrEngine(
     private fun detect(session: OrtSession, bitmap: Bitmap, detectorConfidenceThreshold: Float): List<PaddleOcrMath.Box> {
         // Preserve the page aspect ratio. Pad only the tensor to a multiple of 32; never
         // stretch the source page to independent rounded width/height dimensions.
-        val maxSide = if (profile == PaddleOcrModelProfile.MANGA_V6) MANGA_DET_MAX_SIDE else DET_MAX_SIDE
+        // KMK -->
+        // Pages arrive as strips of at most ~1700 px, so they are read at their own resolution: shrinking a
+        // strip to 1280 px made the lines of dense paragraphs touch and most of them were never found.
+        val profileSide = if (profile == PaddleOcrModelProfile.MANGA_V6) MANGA_DET_MAX_SIDE else DET_MAX_SIDE
+        val maxSide = max(DET_NATIVE_MAX_SIDE, profileSide)
+        // KMK <--
         val scale = min(1f, maxSide.toFloat() / max(bitmap.width, bitmap.height))
         val resizedWidth = max(32, (bitmap.width * scale).roundToInt())
         val resizedHeight = max(32, (bitmap.height * scale).roundToInt())
@@ -358,9 +363,12 @@ class PaddleOcrEngine(
     private companion object {
         const val DET_MAX_SIDE = 1280
         const val MANGA_DET_MAX_SIDE = 960
+
+        // KMK: longest side read without shrinking; one tall-page strip (1500 + 200 overlap) fits.
+        const val DET_NATIVE_MAX_SIDE = 2048
         const val REC_HEIGHT = 48
         const val REC_MAX_WIDTH = 1600
-        const val MAX_LINES = 80
+        const val MAX_LINES = 160 // KMK: a strip of a dense notice page holds well over 80 lines
         val DET_MEAN = floatArrayOf(0.406f, 0.456f, 0.485f)
         val DET_STD = floatArrayOf(0.225f, 0.224f, 0.229f)
         val REC_MEAN = floatArrayOf(0.5f, 0.5f, 0.5f)

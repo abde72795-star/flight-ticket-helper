@@ -77,9 +77,9 @@ class TextStylePreferences(
     fun autoOutline() = preferenceStore.getBoolean("pref_tstyle_auto_outline", true)
 
     /** Selected background restoration engine. */
-    fun inpaintModel() = preferenceStore.getString("pref_tstyle_inpaint_model", InpaintModel.LAMA.id)
+    fun inpaintModel() = preferenceStore.getString("pref_tstyle_inpaint_model", InpaintModel.HAYAI_NANO.id)
 
-    /** Real master switch: when off, neither LaMa nor OpenCV is invoked. */
+    /** Real master switch: when off, neither Hayai Nano nor OpenCV is invoked. */
     fun restoreBackgroundEnabled() = preferenceStore.getBoolean("pref_tstyle_restore_background_enabled", true)
 
     /** Bumped when a download ends or a new measurement is asked for, so open pages are drawn again. */
@@ -147,7 +147,7 @@ class TextStylePreferences(
             constrainTextToBubble = constrainTextToBubble().get(),
             restoreBackground = true, // KMK: background restoration is always on
             inpaint = InpaintModel.fromId(inpaintModel().get())
-                .takeIf { it == InpaintModel.OPENCV || LamaEraser.isDownloaded(it) }?.id ?: InpaintModel.OPENCV.id, // KMK
+                .takeIf { HayaiEraser.isAvailable(it) }?.id ?: InpaintModel.OPENCV.id, // KMK
         )
     }
 

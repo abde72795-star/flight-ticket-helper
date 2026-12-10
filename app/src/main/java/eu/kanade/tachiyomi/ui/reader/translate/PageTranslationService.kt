@@ -19,7 +19,11 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.ui.reader.translate.ai.AiProfileStore
 import eu.kanade.tachiyomi.ui.reader.translate.font.FontStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -135,6 +139,11 @@ object PageTranslationService {
 
     // KMK -->
     private val cleanBackground by lazy { CleanBackground(File(application.cacheDir, "translated_clean")) }
+
+    // KMK -->
+    /** Runs the page analysis beside OCR. */
+    private val analysisScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // KMK <--
 
     /** Bubbles the reader circled by hand, kept per page image and target language. */
     private val manualCache by lazy {
@@ -568,6 +577,7 @@ object PageTranslationService {
                 gateHeld = true
             }
             var decoded: Bitmap? = null
+            var pageAnalysis: Deferred<CaptionRegion.Page>? = null
             // KMK <--
             try {
                 val bitmap = decode(bytes).also { decoded = it }
@@ -581,6 +591,10 @@ object PageTranslationService {
                     if (publishStatus) _status.value = Status.Idle
                     return@withLock null
                 }
+                // KMK -->
+                // OpenCV-side page analysis runs beside OCR instead of after it; the renderer matches
+                // every OCR outline to its bubble from this map, so nothing is analysed twice.
+                pageAnalysis = analysisScope.async { CaptionRegion.page(bitmap) }
                 // KMK <--
                 var complete = true
                 val translatedBlocks: List<TranslatedBlock>
@@ -822,11 +836,13 @@ object PageTranslationService {
                 var restored = 0
                 var openCvNanos = 0L
                 var openCvRestored = 0
+                val analysedPage = pageAnalysis?.let { runCatching { it.await() }.getOrNull() } // KMK
                 val rendered = PageRenderer.render(
                     bitmap,
                     withManual(translatedBlocks, manual),
                     style,
                     targetLanguage = target,
+                    analysedPage = analysedPage, // KMK
                     modelErase = { page, area, texts, outlines -> // KMK: exact OCR outlines
                         val modelRestored = if (inpaint == InpaintModel.OPENCV) {
                             false
@@ -834,7 +850,7 @@ object PageTranslationService {
                             cleanBackground.erase(modelPatches, page, area) { missing -> // KMK
                                 runBlocking { renderGate.yieldTo(priority) }
                                 val started = System.nanoTime()
-                                LamaEraser.erase(inpaint, page, missing, texts, outlines).also { // KMK
+                                HayaiEraser.erase(page, missing, texts, outlines).also { // KMK
                                     if (it) {
                                         restoreNanos += System.nanoTime() - started
                                         restored++
@@ -866,9 +882,9 @@ object PageTranslationService {
                     },
                     onModelFailed = { modelFailed = true },
                 )
-                LamaEraser.recordTime(inpaint, restoreNanos / 1_000_000, restored)
+                HayaiEraser.recordTime(inpaint, restoreNanos / 1_000_000, restored)
                 if (inpaint != InpaintModel.OPENCV) {
-                    LamaEraser.recordTime(InpaintModel.OPENCV, openCvNanos / 1_000_000, openCvRestored)
+                    HayaiEraser.recordTime(InpaintModel.OPENCV, openCvNanos / 1_000_000, openCvRestored)
                 }
                 val out = encode(rendered)
                 if (complete && !modelFailed) {
@@ -878,6 +894,8 @@ object PageTranslationService {
                 if (publishStatus) _status.value = Status.Done(cached = false)
                 out
             } finally {
+                // KMK: the page analysis reads the bitmap, so it must finish before the bitmap is freed.
+                pageAnalysis?.let { job -> withContext(NonCancellable) { runCatching { job.await() } } }
                 decoded?.recycle()
                 if (gateHeld) gate.release()
                 if (renderHeld) renderGate.release()
@@ -1327,5 +1345,5 @@ object PageTranslationService {
     private const val DETECTOR_CROP_MARGIN = 0.28f
     private const val OCR_DESKEW_MIN_DEGREES = 1.5f
     private const val EXHAUSTIVE_SCALE = 1.6f // KMK
-    private const val CLEAN_PATCH_VERSION = "outline-v1" // KMK
+    private const val CLEAN_PATCH_VERSION = "hayai-v1" // KMK: Hayai Nano replaced LaMa; strokes-only flat fill
 }

@@ -289,6 +289,96 @@ internal object TextEraser {
         }
     }
 
+    // KMK -->
+    /**
+     * Flat bubble: repaints the OCR outline with the bubble colour, except the bubble's own border when
+     * the outline reaches it. Works on the outline anchored by OCR only, never on a guessed region.
+     * False when the area is empty, so the caller paints the plain outline.
+     */
+    fun fillFlat(bitmap: Bitmap, area: Rect, outline: List<Float>, background: Int): Boolean {
+        val box = Rect(area)
+        if (outline.size != 8 || !box.intersect(0, 0, bitmap.width, bitmap.height) || box.width() < 2 || box.height() < 2) {
+            return false
+        }
+        val width = box.width()
+        val height = box.height()
+        val inside = BooleanArray(width * height)
+        val shape = Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8)
+        try {
+            val canvas = android.graphics.Canvas(shape)
+            canvas.translate(-box.left.toFloat(), -box.top.toFloat())
+            canvas.drawPath(PageRenderer.outlinePath(outline), android.graphics.Paint().apply { color = Color.WHITE })
+            val alpha = IntArray(width * height)
+            shape.getPixels(alpha, 0, width, 0, 0, width, height)
+            for (i in alpha.indices) inside[i] = (alpha[i] ushr 24) != 0
+        } finally {
+            shape.recycle()
+        }
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, box.left, box.top, width, height)
+        val paint = flatFillMask(pixels, width, height, inside, background)
+        var changed = false
+        for (i in pixels.indices) {
+            if (paint[i]) {
+                pixels[i] = background or (0xFF shl 24)
+                changed = true
+            }
+        }
+        if (changed) bitmap.setPixels(pixels, 0, width, box.left, box.top, width, height)
+        return changed
+    }
+
+    /**
+     * Which pixels of a flat bubble to repaint: everything inside the outline except long dark strokes
+     * that touch the edge of the area and cross most of it, which are the bubble border, not letters.
+     */
+    internal fun flatFillMask(pixels: IntArray, width: Int, height: Int, inside: BooleanArray, background: Int): BooleanArray {
+        val ink = BooleanArray(pixels.size) { inside[it] && colourGap(pixels[it], background) > BORDER_INK_GAP }
+        val keep = BooleanArray(pixels.size)
+        val seen = BooleanArray(pixels.size)
+        val stack = IntArray(pixels.size)
+        val members = IntArray(pixels.size)
+        for (start in pixels.indices) {
+            if (!ink[start] || seen[start]) continue
+            var top = 0
+            var count = 0
+            stack[top++] = start
+            seen[start] = true
+            var minX = width
+            var maxX = -1
+            var minY = height
+            var maxY = -1
+            while (top > 0) {
+                val p = stack[--top]
+                members[count++] = p
+                val x = p % width
+                val y = p / width
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+                for (dy in -1..1) for (dx in -1..1) {
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx !in 0 until width || ny !in 0 until height) continue
+                    val q = ny * width + nx
+                    if (ink[q] && !seen[q]) {
+                        seen[q] = true
+                        stack[top++] = q
+                    }
+                }
+            }
+            val touches = minX <= 0 || minY <= 0 || maxX >= width - 1 || maxY >= height - 1
+            val long = maxX - minX + 1 >= width * OUTLINE_SPAN || maxY - minY + 1 >= height * OUTLINE_SPAN
+            if (touches && long) for (k in 0 until count) keep[members[k]] = true
+        }
+        return BooleanArray(pixels.size) { inside[it] && !keep[it] }
+    }
+
+    private fun colourGap(a: Int, b: Int) =
+        abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))
+    // KMK <--
+
     /**
      * Clears the long strokes that touch the block's edge in [strokes]: they are the bubble outline,
      * not lettering, and rebuilding them is what smeared dark patches outside small bubbles.
@@ -327,5 +417,6 @@ internal object TextEraser {
     private const val SMALL_BLOCK_PX = 56
     private const val LIMIT_MARGIN = 5
     private const val OUTLINE_SPAN = 0.55
+    private const val BORDER_INK_GAP = 150 // KMK
 }
 // KMK <--

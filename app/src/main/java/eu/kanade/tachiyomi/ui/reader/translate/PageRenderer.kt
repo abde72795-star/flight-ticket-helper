@@ -50,7 +50,7 @@ data class RenderStyle(
 object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
-    const val VERSION = 32 // KMK: OCR outline erase, stored angle, readable Arabic floor
+    const val VERSION = 33 // KMK: Hayai Nano feathered erase, strokes-only flat fill, page analysed beside OCR
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
@@ -73,6 +73,8 @@ object PageRenderer {
         modelErase: (Bitmap, Rect, List<Rect>, List<List<Float>>) -> Boolean = { _, _, _, _ -> false },
         onOpenCv: (nanoseconds: Long) -> Unit = {},
         onModelFailed: () -> Unit = {},
+        // KMK: bubble map of the untouched page, made beside OCR; worked out here when absent.
+        analysedPage: CaptionRegion.Page? = null,
     ): Bitmap {
         val out = if (source.isMutable && source.config == Bitmap.Config.ARGB_8888) {
             source
@@ -118,7 +120,7 @@ object PageRenderer {
         // Text may use the inside of a flat bubble; on artwork it stays on the block it replaces.
         // Two texts found in one bubble must not both take the whole of it.
         // The room comes from the cleaned bubble around the text, never from the shape of the OCR lines.
-        val page = if (written.isEmpty()) null else CaptionRegion.page(out)
+        val page = if (written.isEmpty()) null else analysedPage?.takeIf { it.matches(out) } ?: CaptionRegion.page(out)
         val separated = separateAreas(
             written.map { room(page!!, it.area.toArea(), it.background, it.block.verticalSource, out.width) },
             written.map { it.block.box.toArea() },
@@ -157,7 +159,12 @@ object PageRenderer {
             fill.color = p.background
             // KMK -->
             // Flat bubble: paint over exactly the OCR outline of the text (turned with it), not the bubble.
-            if (p.silhouette != null) canvas.drawPath(p.silhouette, fill) else canvas.drawPath(outlinePath(p.eraseOutline), fill)
+            // The bubble border is spared where the grown outline reaches it.
+            if (p.silhouette != null) {
+                canvas.drawPath(p.silhouette, fill)
+            } else if (!TextEraser.fillFlat(out, p.area, p.eraseOutline, p.background)) {
+                canvas.drawPath(outlinePath(p.eraseOutline), fill)
+            }
             // KMK <--
         }
         for (p in written) {

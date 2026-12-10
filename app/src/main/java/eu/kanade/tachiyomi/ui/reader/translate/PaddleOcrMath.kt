@@ -151,6 +151,13 @@ object PaddleOcrMath {
         val seen = BooleanArray(w * h)
         val stack = IntArray(w * h)
         val boxes = ArrayList<Box>()
+        // KMK -->
+        // Per-row extent of the current component, so lines of a dense paragraph that touch in the
+        // probability map can be cut apart again at the rows where almost no text pixel is left.
+        val rowHits = IntArray(h)
+        val rowMinX = IntArray(h) { w }
+        val rowMaxX = IntArray(h) { -1 }
+        // KMK <--
         for (start in 0 until w * h) {
             if (seen[start] || prob[start] <= threshold) continue
             var sp = 0
@@ -181,6 +188,9 @@ object PaddleOcrMath {
                 momentXX += x.toDouble() * x
                 momentYY += y.toDouble() * y
                 momentXY += x.toDouble() * y
+                rowHits[y]++
+                if (x < rowMinX[y]) rowMinX[y] = x
+                if (x > rowMaxX[y]) rowMaxX[y] = x
                 // KMK <--
                 if (x < minX) minX = x
                 if (x > maxX) maxX = x
@@ -209,19 +219,86 @@ object PaddleOcrMath {
             val aspect = bw.toFloat() / bh.coerceAtLeast(1)
             // Reject isolated specks, huge illustration regions and sparse decorative contours
             // before unclip. The limits still admit long horizontal and vertical manga lines.
+            // KMK -->
+            val bands = splitRows(rowHits, rowMinX, rowMaxX, minY, maxY, minSize)
+            for (row in minY..maxY) {
+                rowHits[row] = 0
+                rowMinX[row] = w
+                rowMaxX[row] = -1
+            }
+            // KMK <--
             if (n < minComponentPixels || min(bw, bh) < minSize ||
                 sum / n < minScore || density < minDensity ||
                 boundsArea.toDouble() / pageArea > maxAreaRatio ||
                 aspect !in 0.025f..40f
             ) continue
-            val d = (bw * bh * unclip / (2f * (bw + bh))).roundToInt()
             // KMK -->
             val angle = TextGeometry.principalAngle(n.toLong(), momentX, momentY, momentXX, momentYY, momentXY)
+            if (bands.size > 1) {
+                // A dense paragraph merged into one region: every line gets its own box, so the
+                // single-line recogniser reads each of them instead of failing on the whole block.
+                for (band in bands) {
+                    val lw = band[2] - band[0] + 1
+                    val lh = band[3] - band[1] + 1
+                    val ld = (lw * lh * unclip / (2f * (lw + lh))).roundToInt()
+                    boxes.add(
+                        Box(max(0, band[0] - ld), max(0, band[1] - ld), min(w, band[2] + 1 + ld), min(h, band[3] + 1 + ld), 0f),
+                    )
+                }
+                continue
+            }
+            val d = (bw * bh * unclip / (2f * (bw + bh))).roundToInt()
             boxes.add(Box(max(0, minX - d), max(0, minY - d), min(w, maxX + 1 + d), min(h, maxY + 1 + d), angle))
             // KMK <--
         }
         return boxes
     }
+
+    // KMK -->
+    /**
+     * Cuts one detected region into text lines at the rows where it nearly vanishes.
+     * Returns left, top, right, bottom of each line, or a single entry when the region is one line.
+     * Only horizontal paragraphs are split: every line must be clearly wider than it is tall, and
+     * the lines must have similar heights, so a tall vertical column or a drawing is never cut.
+     */
+    internal fun splitRows(
+        rowHits: IntArray,
+        rowMinX: IntArray,
+        rowMaxX: IntArray,
+        top: Int,
+        bottom: Int,
+        minSize: Int = 2,
+    ): List<IntArray> {
+        val whole = listOf(intArrayOf((top..bottom).minOf { rowMinX[it] }, top, (top..bottom).maxOf { rowMaxX[it] }, bottom))
+        val height = bottom - top + 1
+        if (height < 2 * max(minSize, 3)) return whole
+        val peak = (top..bottom).maxOf { rowHits[it] }
+        if (peak <= 0) return whole
+        val floor = max(1, (peak * SPLIT_VALLEY_SHARE).toInt())
+        val runs = ArrayList<IntArray>()
+        var start = -1
+        for (row in top..bottom + 1) {
+            val inside = row <= bottom && rowHits[row] > floor
+            if (inside && start < 0) start = row
+            if (!inside && start >= 0) {
+                if (row - start >= max(minSize, 2)) runs += intArrayOf(start, row - 1)
+                start = -1
+            }
+        }
+        if (runs.size < 2) return whole
+        val heights = runs.map { it[1] - it[0] + 1 }.sorted()
+        val median = heights[heights.size / 2]
+        if (heights.first() < median * 0.45f || heights.last() > median * 2.2f) return whole
+        val lines = runs.map { (from, to) ->
+            // The thin valley rows are left out; the unclip margin of each line covers them again.
+            intArrayOf((from..to).minOf { rowMinX[it] }, from, (from..to).maxOf { rowMaxX[it] }, to)
+        }
+        if (lines.any { (it[2] - it[0] + 1) < (it[3] - it[1] + 1) * 1.5f }) return whole
+        return lines
+    }
+
+    private const val SPLIT_VALLEY_SHARE = 0.06f
+    // KMK <--
 
     /**
      * Groups recognised text lines into speech bubbles / captions: lines that overlap horizontally,

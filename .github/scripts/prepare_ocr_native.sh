@@ -29,9 +29,17 @@ curl -fL --retry 3 "https://raw.githubusercontent.com/nihui/ncnn-android-ppocrv5
 curl -fL --retry 3 "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/main/inference.onnx" -o "$PADDLE_ASSET_DIR/v5det/inference.onnx"
 curl -fL --retry 3 "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx" -o "$PADDLE_ASSET_DIR/v5rec/inference.onnx"
 curl -fL --retry 3 "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml" -o "$PADDLE_ASSET_DIR/v5rec/inference.yml"
+# Hayai Inpaint Nano (Apache-2.0) is built into the APK, so restoring the background never needs a download.
+HAYAI_DIR="app/src/main/ocrAssets/hayai"
+HAYAI_BASE="https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano/resolve"
+mkdir -p "$HAYAI_DIR"
+curl -fL --retry 3 "$HAYAI_BASE/85164ed9a23febf7d17ac8a303b89acf78262764/hayai_inpaint_nano_512.onnx" -o "$HAYAI_DIR/hayai_inpaint_nano_512.onnx" \
+  || curl -fL --retry 3 "$HAYAI_BASE/main/hayai_inpaint_nano_512.onnx" -o "$HAYAI_DIR/hayai_inpaint_nano_512.onnx"
+test -s "$HAYAI_DIR/hayai_inpaint_nano_512.onnx"
+sha256sum "$HAYAI_DIR/hayai_inpaint_nano_512.onnx"
 test -s "$PADDLE_ASSET_DIR/v5det/inference.onnx"
 test -s "$PADDLE_ASSET_DIR/v5rec/inference.onnx"
 test -s "$ASSET_DIR/PP_OCRv5_mobile_det.ncnn.bin"
 test -s "$ASSET_DIR/PP_OCRv5_mobile_rec.ncnn.bin"
 test -s "$JNI_DIR/ppocrv5_dict.h"
-echo "NCNN/OpenCV and PP-OCRv5 Mobile models ready."
+echo "NCNN/OpenCV, PP-OCRv5 Mobile and Hayai Inpaint Nano models ready."

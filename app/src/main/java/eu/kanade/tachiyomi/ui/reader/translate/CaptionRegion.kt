@@ -15,7 +15,13 @@ internal object CaptionRegion {
     private const val MAX_PAGE_SHARE = 0.45
     private const val MIN_FILL = 0.4
 
-    class Page(val pixels: IntArray, val width: Int, val height: Int, val factor: Int)
+    class Page(val pixels: IntArray, val width: Int, val height: Int, val factor: Int) {
+        // KMK: true when this map was made from a page of the size of [bitmap].
+        fun matches(bitmap: Bitmap): Boolean {
+            val f = max(1, bitmap.width / WORK_WIDTH)
+            return f == factor && max(1, bitmap.width / f) == width && max(1, bitmap.height / f) == height
+        }
+    }
 
     fun page(bitmap: Bitmap): Page {
         val factor = max(1, bitmap.width / WORK_WIDTH)

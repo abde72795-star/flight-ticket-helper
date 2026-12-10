@@ -71,8 +71,8 @@ import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.domain.ui.model.AppTheme
 import eu.kanade.presentation.util.Screen
+import eu.kanade.tachiyomi.ui.reader.translate.HayaiEraser
 import eu.kanade.tachiyomi.ui.reader.translate.InpaintModel
-import eu.kanade.tachiyomi.ui.reader.translate.LamaEraser
 import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
 import eu.kanade.tachiyomi.ui.reader.translate.OcrScheduleMode
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
@@ -382,18 +382,15 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
 private fun InpaintChooser(textStyle: TextStylePreferences) {
     val preference = remember { textStyle.inpaintModel() }
     val saved by preference.collectAsState()
-    val status by LamaEraser.status.collectAsState()
-    val failed by LamaEraser.failed.collectAsState()
+    val failed by HayaiEraser.failed.collectAsState()
     var shown by remember { mutableStateOf(InpaintModel.fromId(saved)) }
     fun redraw() = textStyle.inpaintRevision().let { it.set(it.get() + 1) }
     fun apply(model: InpaintModel) {
         if (preference.get() != model.id) {
             preference.set(model.id)
-            LamaEraser.retry(model)
-            if (model == InpaintModel.OPENCV) LamaEraser.release()
-        }
-        if (model == InpaintModel.LAMA && !LamaEraser.isDownloaded(model)) {
-            LamaEraser.prepare(model) { redraw() }
+            HayaiEraser.retry()
+            if (model == InpaintModel.OPENCV) HayaiEraser.release()
+            redraw()
         }
     }
     LaunchedEffect(shown) {
@@ -402,41 +399,32 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     }
     // Closing the popup keeps the last choice shown.
     DisposableEffect(Unit) { onDispose { apply(shown) } }
+    val hayaiFailed = shown == InpaintModel.HAYAI_NANO && (failed || !HayaiEraser.isAvailable())
 
     Text("محرك ترميم الخلفية", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         PopupButton("‹") { shown = shown.next(-1) }
         Text(
-            // Keep the selected model visible so the user can compare every restoration engine.
             text = shown.label,
-            color = if (shown in failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            color = if (hayaiFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             fontSize = 14.sp,
             textAlign = TextAlign.Center,
             modifier = Modifier.weight(1f),
         )
         PopupButton("›") { shown = shown.next(1) }
     }
-    // Reading the status here also refreshes the download state.
-    if (shown in failed) {
-        Text(
-            "تعذر تشغيل ${shown.label}؛ استُخدم OpenCV تلقائياً لهذه الصفحة",
-            color = MaterialTheme.colorScheme.error,
-            fontSize = 10.sp,
-        )
-    }
-    val message = status[shown].orEmpty()
-    if (shown == InpaintModel.OPENCV) {
-        Text("OpenCV يعمل محلياً ولا يحتاج تنزيل نموذج", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
-    }
-    if (!LamaEraser.isDownloaded(shown)) {
-        PopupButton("تنزيل ${shown.label} (نحو ${shown.megabytes}MB)") { LamaEraser.prepare(shown) { redraw() } }
-        Text("حتى ينزل يستعمل OpenCV", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
-    }
-    if (message.isNotEmpty()) {
-        Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+    when {
+        shown == InpaintModel.OPENCV ->
+            Text("OpenCV يعمل محلياً بلا نموذج", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+        !HayaiEraser.isAvailable() ->
+            Text("هذه النسخة بُنيت بدون نموذج Hayai؛ يُستعمل OpenCV", color = MaterialTheme.colorScheme.error, fontSize = 10.sp)
+        failed ->
+            Text("تعذر تشغيل Hayai Nano؛ استُخدم OpenCV تلقائياً لهذه الصفحة", color = MaterialTheme.colorScheme.error, fontSize = 10.sp)
+        else ->
+            Text("Hayai Nano مدمج في التطبيق، يعمل بلا إنترنت", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
     }
     PopupButton("أعد القياس") {
-        LamaEraser.retry(shown)
+        HayaiEraser.retry()
         PageTranslationService.clearRestorations()
         redraw()
     }
