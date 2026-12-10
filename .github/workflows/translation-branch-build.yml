@@ -14,6 +14,7 @@ on:
       - experiment/lama
       - exp/ai-tools
       - truth/ascent-pipeline-cleanup
+      - fix/hayai-nano-feather-erase
     paths:
       - 'app/**'
       - 'i18n-kmk/**'
