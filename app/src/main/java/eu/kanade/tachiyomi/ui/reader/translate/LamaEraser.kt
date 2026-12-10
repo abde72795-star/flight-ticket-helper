@@ -42,6 +42,19 @@ internal object LamaEraser {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val application: Application by lazy { Injekt.get<Application>() }
+
+    init {
+        // Remove only the obsolete LaMa model payload left by the previous backend.
+        // User translation data, OCR caches and all other app files are untouched.
+        scope.launch {
+            runCatching {
+                val legacy = File(application.filesDir, "lama")
+                File(legacy, "lama-manga.onnx").delete()
+                File(legacy, "lama-manga.onnx.sha256").delete()
+                legacy.delete()
+            }.onFailure { logcat(LogPriority.DEBUG, it) { "Could not remove obsolete LaMa model payload" } }
+        }
+    }
     private fun fileOf(model: InpaintModel) = File(application.filesDir, "hayai/${model.file}")
 
     private var session: Pair<InpaintModel, OrtSession>? = null
@@ -154,9 +167,9 @@ internal object LamaEraser {
         // Hugging Face exposes the immutable LFS object digest on the resolved model response.
         val value = client.newCall(Request.Builder().url(model.url).head().build()).execute().use { response ->
             check(response.isSuccessful) { "تعذر التحقق من نموذج Hayai: HTTP ${response.code}" }
-            (response.header("X-Linked-ETag") ?: response.header("ETag"))
-                ?.trim()?.trim('"')?.substringBefore('-')
+            val etag = response.header("X-Linked-ETag") ?: response.header("ETag")
                 ?: error("لم يقدم مستضيف Hayai بصمة SHA-256")
+            etag.trim().trim('"').let { it.substringAfter("sha256:", it).substringBefore('-') }
         }
         check(value.matches(Regex("[a-fA-F0-9]{64}"))) { "بصمة نموذج Hayai غير صالحة" }
         return value.lowercase(Locale.ROOT)
