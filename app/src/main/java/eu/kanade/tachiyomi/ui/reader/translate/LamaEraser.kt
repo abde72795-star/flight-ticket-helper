@@ -4,7 +4,6 @@ package eu.kanade.tachiyomi.ui.reader.translate
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
-import ai.onnxruntime.TensorInfo
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -34,7 +33,7 @@ import kotlin.math.min
 
 /**
  * Rebuilds the art under lettering with the selected on-device [InpaintModel].
- * The full LaMa ONNX model is downloaded only after the user taps its in-app download button.
+ * Hayai Nano is downloaded only after the user taps its in-app download button.
  * Only one inference session is held in memory at a time.
  */
 internal object LamaEraser {
@@ -43,7 +42,7 @@ internal object LamaEraser {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val application: Application by lazy { Injekt.get<Application>() }
-    private fun fileOf(model: InpaintModel) = File(application.filesDir, "lama/${model.file}")
+    private fun fileOf(model: InpaintModel) = File(application.filesDir, "hayai/${model.file}")
 
     private var session: Pair<InpaintModel, OrtSession>? = null
 
@@ -154,7 +153,7 @@ internal object LamaEraser {
         val client = OkHttpClient.Builder().readTimeout(30, TimeUnit.SECONDS).build()
         val sidecarUrl = model.url + ".sha256"
         val value = client.newCall(Request.Builder().url(sidecarUrl).build()).execute().use { response ->
-            check(response.isSuccessful) { "تعذر جلب بصمة LaMa: HTTP ${response.code}" }
+            check(response.isSuccessful) { "تعذر جلب بصمة Hayai: HTTP ${response.code}" }
             checkNotNull(response.body).string().trim().substringBefore(' ')
         }
         check(value.matches(Regex("[a-fA-F0-9]{64}"))) { "بصمة LaMa غير صالحة" }
@@ -254,7 +253,7 @@ internal object LamaEraser {
             _failed.update { it - model }
             true
         } catch (error: Throwable) {
-            logcat(LogPriority.WARN, error) { "The model could not restore a text block; OpenCV will take over" }
+            logcat(LogPriority.WARN, error) { "Hayai Nano could not restore a text block; OpenCV will take over" }
             session?.takeIf { it.first == model }?.second?.close()
             if (session?.first == model) session = null
             _failed.update { it + model }
@@ -277,6 +276,7 @@ internal object LamaEraser {
             Canvas(small).drawBitmap(bitmap, crop, Rect(0, 0, SIZE, SIZE), Paint(Paint.FILTER_BITMAP_FLAG))
             val pixels = IntArray(SIZE * SIZE)
             small.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
+            val originalPixels = pixels.clone()
 
             val plane = SIZE * SIZE
             val image = FloatArray(plane * 3)
@@ -289,11 +289,26 @@ internal object LamaEraser {
                     val maskCanvas = Canvas(maskBitmap)
                     maskCanvas.scale(SIZE.toFloat() / crop.width(), SIZE.toFloat() / crop.height())
                     maskCanvas.translate(-crop.left.toFloat(), -crop.top.toFloat())
-                    val ink = Paint().apply { color = android.graphics.Color.WHITE }
-                    outlines.forEach { maskCanvas.drawPath(PageRenderer.outlinePath(it), ink) }
+                    val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = android.graphics.Color.WHITE
+                        style = Paint.Style.FILL
+                    }
+                    // A 3 px model-space halo removes anti-aliased outlines without expanding to the bubble.
+                    val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = android.graphics.Color.WHITE
+                        style = Paint.Style.STROKE
+                        strokeWidth = 6f
+                        strokeJoin = Paint.Join.ROUND
+                        strokeCap = Paint.Cap.ROUND
+                    }
+                    outlines.forEach {
+                        val path = PageRenderer.outlinePath(it)
+                        maskCanvas.drawPath(path, fill)
+                        maskCanvas.drawPath(path, halo)
+                    }
                     val maskPixels = IntArray(plane)
                     maskBitmap.getPixels(maskPixels, 0, SIZE, 0, 0, SIZE, SIZE)
-                    for (i in 0 until plane) if ((maskPixels[i] ushr 24) != 0) mask[i] = 1f
+                    for (i in 0 until plane) if ((maskPixels[i] ushr 24) > 8) mask[i] = 1f
                 } finally {
                     maskBitmap.recycle()
                 }
@@ -304,22 +319,26 @@ internal object LamaEraser {
                     val right = (((text.right - crop.left) * SIZE + crop.width() - 1) / crop.width()).coerceIn(0, SIZE)
                     val top = ((text.top - crop.top) * SIZE / crop.height()).coerceIn(0, SIZE)
                     val bottom = (((text.bottom - crop.top) * SIZE + crop.height() - 1) / crop.height()).coerceIn(0, SIZE)
-                    for (y in top until bottom) mask.fill(1f, y * SIZE + left, y * SIZE + right.coerceAtLeast(left))
+                    val halo = 3
+                    for (y in (top - halo).coerceAtLeast(0) until (bottom + halo).coerceAtMost(SIZE)) {
+                        val l = (left - halo).coerceAtLeast(0)
+                        val r = (right + halo).coerceAtMost(SIZE)
+                        if (r > l) mask.fill(1f, y * SIZE + l, y * SIZE + r)
+                    }
                 }
                 // KMK -->
             }
             // KMK <--
+            val feather = featherAlpha(mask, (min(area.width(), area.height()) * 0.08f).coerceIn(2f, 6f))
             for (i in 0 until plane) {
                 val p = pixels[i]
                 val red = (p shr 16 and 0xFF) / 255f
                 val green = (p shr 8 and 0xFF) / 255f
                 val blue = (p and 0xFF) / 255f
-                // LaMa ONNX expects RGB in [0,1] and a separate binary mask; masked pixels stay zero.
-                if (mask[i] == 0f) {
-                    image[i] = red
-                    image[plane + i] = green
-                    image[plane * 2 + i] = blue
-                }
+                // Hayai Nano expects the original RGB image in [0,1]; it applies the binary hole mask internally.
+                image[i] = red
+                image[plane + i] = green
+                image[plane * 2 + i] = blue
             }
 
             val environment = OrtEnvironment.getEnvironment()
@@ -327,14 +346,11 @@ internal object LamaEraser {
             fun tensor(data: FloatArray, channels: Long) =
                 OnnxTensor.createTensor(environment, FloatBuffer.wrap(data), longArrayOf(1, channels, size, size))
 
-            // The int8 export takes one tensor of colour and mask together; the others take them apart.
-            val tensors = if (session.inputNames.size == 1) {
-                mapOf(session.inputNames.first() to tensor(image + mask, 4))
-            } else {
-                val maskName = session.inputInfo.entries.first { (it.value.info as TensorInfo).shape[1] == 1L }.key
-                val imageName = session.inputNames.first { it != maskName }
-                mapOf(imageName to tensor(image, 3), maskName to tensor(mask, 1))
-            }
+            // Hayai Nano's documented ONNX contract is exactly (img, hole_mask).
+            val tensors = mapOf(
+                "img" to tensor(image, 3),
+                "hole_mask" to tensor(mask, 1),
+            )
             try {
                 session.run(tensors).use { result ->
                     val buffer = (result[0] as OnnxTensor).floatBuffer
@@ -360,25 +376,74 @@ internal object LamaEraser {
             } finally {
                 tensors.values.forEach { it.close() }
             }
+            // Blend with a smoothstep alpha that rises from the OCR-outline edge toward its centre.
+            // Pixels outside the feathered text mask remain bit-identical to the source artwork.
+            for (i in 0 until plane) {
+                val a = feather[i]
+                if (a <= 0f) continue
+                val inv = 1f - a
+                val src = originalPixels[i]
+                val gen = pixels[i]
+                val r = (((src shr 16) and 0xFF) * inv + ((gen shr 16) and 0xFF) * a).toInt().coerceIn(0, 255)
+                val g = (((src shr 8) and 0xFF) * inv + ((gen shr 8) and 0xFF) * a).toInt().coerceIn(0, 255)
+                val b = ((src and 0xFF) * inv + (gen and 0xFF) * a).toInt().coerceIn(0, 255)
+                pixels[i] = -0x1000000 or (r shl 16) or (g shl 8) or b
+            }
             small.setPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
 
-            // Only the text area is pasted back; the art around it keeps its original sharpness.
+            // The generated patch is still clipped to the renderer's OCR block bounds.
+            // Its own per-pixel alpha prevents a rectangular blur or hard-edged fill.
             val canvas = Canvas(bitmap)
             canvas.save()
             canvas.clipRect(area)
-            // KMK -->
-            // Only the inside of the text outlines is replaced; nothing outside the text changes.
-            if (outlines.isNotEmpty()) {
-                val shape = android.graphics.Path()
-                outlines.forEach { shape.addPath(PageRenderer.outlinePath(it)) }
-                canvas.clipPath(shape)
-            }
-            // KMK <--
-            canvas.drawBitmap(small, null, crop, Paint(Paint.FILTER_BITMAP_FLAG))
+            canvas.drawBitmap(small, null, crop, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
             canvas.restore()
         } finally {
             if (!small.isRecycled) small.recycle()
         }
     }
+
+    /**
+     * Creates a feathered alpha ramp inside the binary OCR outline. The centre is fully restored;
+     * the last few pixels fade smoothly to the original artwork instead of producing a foggy box.
+     */
+    internal fun featherAlpha(mask: FloatArray, radius: Float): FloatArray {
+        val width = SIZE
+        val height = SIZE
+        require(mask.size == width * height)
+        val distance = FloatArray(mask.size) { i -> if (mask[i] > 0f) 1.0e6f else 0f }
+        val diagonal = 1.41421356f
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val i = y * width + x
+                if (distance[i] == 0f) continue
+                var d = distance[i]
+                if (x > 0) d = min(d, distance[i - 1] + 1f)
+                if (y > 0) d = min(d, distance[i - width] + 1f)
+                if (x > 0 && y > 0) d = min(d, distance[i - width - 1] + diagonal)
+                if (x + 1 < width && y > 0) d = min(d, distance[i - width + 1] + diagonal)
+                distance[i] = d
+            }
+        }
+        for (y in height - 1 downTo 0) {
+            for (x in width - 1 downTo 0) {
+                val i = y * width + x
+                if (distance[i] == 0f) continue
+                var d = distance[i]
+                if (x + 1 < width) d = min(d, distance[i + 1] + 1f)
+                if (y + 1 < height) d = min(d, distance[i + width] + 1f)
+                if (x + 1 < width && y + 1 < height) d = min(d, distance[i + width + 1] + diagonal)
+                if (x > 0 && y + 1 < height) d = min(d, distance[i + width - 1] + diagonal)
+                distance[i] = d
+            }
+        }
+        val safeRadius = radius.coerceAtLeast(1f)
+        return FloatArray(mask.size) { i ->
+            if (mask[i] <= 0f) 0f else {
+                val t = ((distance[i] - 0.5f) / safeRadius).coerceIn(0f, 1f)
+                t * t * (3f - 2f * t)
+            }
+        }
+    }
 }
-// KMK <--
+ // KMK <--
