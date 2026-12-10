@@ -1,7 +1,5 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
-import io.kotest.matchers.floats.shouldBeGreaterThan
-import io.kotest.matchers.floats.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 
@@ -16,8 +14,8 @@ class HayaiFeatherTest {
 
         alpha[0] shouldBe 0f
         alpha[250 * 512 + 250] shouldBe 1f
-        alpha[100 * 512 + 250] shouldBeGreaterThan 0f
-        alpha[100 * 512 + 250] shouldBeLessThan 1f
+        (alpha[100 * 512 + 250] > 0f) shouldBe true
+        (alpha[100 * 512 + 250] < 1f) shouldBe true
     }
 
     @Test
