@@ -623,7 +623,7 @@ object PageTranslationService {
                     val orientations = paddle?.orientationLog?.toString().orEmpty()
                     paddle?.orientationLog = null
                     // The report is made before grouping, which may change the blocks it is given.
-                    val rawReport = if (diagnose) {
+                    var diagnosticReport = if (diagnose) {
                         "engine=${scanOcr.id} lang=$ocrLanguage level=${ocrLevel()} ${bitmap.width}x${bitmap.height} " +
                             "${diagnosticMs}ms\n== RAW (${recognisedLines.size}) ==\n" + describeBlocks(recognisedLines) +
                             if (orientations.isEmpty()) "" else "== ORIENTATIONS ==\n$orientations"
@@ -672,10 +672,11 @@ object PageTranslationService {
                         mergedLines
                     }
                     val sentenceBlocks = PaddleOcrMath.orderBlocks(groupedLines)
-                    if (diagnose) copyDiagnostics("$rawReport== GROUPED (${sentenceBlocks.size}) ==\n${describeBlocks(sentenceBlocks)}") // KMK
+                    if (diagnose) diagnosticReport += "\n== GROUPED (${sentenceBlocks.size}) ==\n${describeBlocks(sentenceBlocks)}" // KMK
                     // Apply shared quality heuristics only after OCR candidates have been grouped.
                     // This lets short/narrow/vertical fragments contribute to their final text block.
                     val selectedBlocks = joinCaptionColumns(bitmap, joinTightColumns(filterOcr(bitmap, sentenceBlocks))) // KMK
+                    if (diagnose) diagnosticReport += "\n== FILTERED (${selectedBlocks.size}) ==\n${describeBlocks(selectedBlocks)}"
                     val candidateBlocks = selectedBlocks.mapIndexed { index, block ->
                         val box = block.box
                         block.copy(
@@ -693,9 +694,14 @@ object PageTranslationService {
                     // Non-selected languages remain in the OCR candidate set, but are not sent to
                     // any translation provider and therefore are not painted over the source page.
                     val allowedIndexes = languageAssignments.keys.sorted()
+                    if (diagnose) {
+                        diagnosticReport += "\n== LANGUAGE GATE (${allowedIndexes.size}/${candidateBlocks.size}) ==\n" +
+                            allowedIndexes.joinToString("\n") { index -> "[${index + 1}] ${candidateBlocks[index].text}" }
+                    }
                     val blocks = allowedIndexes.map { candidateBlocks[it] }
                     val blockSources = allowedIndexes.map { languageAssignments.getValue(it) }
                     if (blocks.isEmpty() && manual.isEmpty()) {
+                        if (diagnose) copyDiagnostics(diagnosticReport)
                         // Report a confirmed empty page immediately. A positive result is reported
                         // only after translation and rendering finish in pretranslate(); reporting
                         // it here would hide provider/render failures from the lookahead retry path.
@@ -763,6 +769,13 @@ object PageTranslationService {
                             }
                         }
                         complete = translatedTexts.none { it.isBlank() }
+                        if (diagnose) {
+                            val missing = translatedTexts.indices.filter { translatedTexts[it].isBlank() }
+                            diagnosticReport += "\n== TRANSLATION RESULT (${translatedTexts.size - missing.size}/${translatedTexts.size}) ==\n" +
+                                if (missing.isEmpty()) "All selected blocks received non-empty translations." else
+                                    "Missing indexes: ${missing.joinToString { (it + 1).toString() }}"
+                            copyDiagnostics(diagnosticReport)
+                        }
                         if (titleMemory != null) {
                             blocks.forEachIndexed { index, block ->
                                 val centerX = block.box.exactCenterX() / bitmap.width.toFloat()
