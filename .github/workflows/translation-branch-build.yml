@@ -33,38 +33,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify-lama-model:
+  verify-hayai-model:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - name: Check the model file, its tensors and one restoration
+      - name: Check Hayai Nano ONNX contract and run one restoration
         shell: bash
         run: |
           set -euo pipefail
           python -m pip install --disable-pip-version-check onnxruntime numpy
-          curl -fsSL -o lama.onnx https://huggingface.co/mayocream/lama-manga-onnx/resolve/main/lama-manga.onnx
-          ls -l lama.onnx
-          echo "4512adab295ee5a5e02ccd1bdf8d45dccbac88309d9cff1532ffd5de876f02a4  lama.onnx" | sha256sum -c -
+          curl -fsSL -o hayai_inpaint_nano_512.onnx https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano/resolve/main/hayai_inpaint_nano_512.onnx
+          ls -lh hayai_inpaint_nano_512.onnx
           python - <<'PY'
-          import time, numpy as np, onnxruntime as ort
-          s = ort.InferenceSession("lama.onnx", providers=["CPUExecutionProvider"])
-          for t in s.get_inputs() + s.get_outputs():
-              print("TENSOR", t.name, t.shape, t.type)
-          mask = np.zeros((1, 1, 512, 512), np.float32)
-          mask[..., 200:300, 150:350] = 1
-          image = np.full((1, 3, 512, 512), 0.5, np.float32) * (1 - mask)
-          names = {t.shape[1]: t.name for t in s.get_inputs()}
-          started = time.time()
-          out = s.run(None, {names[3]: image, names[1]: mask})[0]
-          hole = out[..., 200:300, 150:350]
-          print("RESULT seconds", time.time() - started, "min", out.min(), "max", out.max(), "hole mean", hole.mean())
-          scale = 255 if out.max() <= 1.5 else 1
-          assert abs(hole.mean() * scale - 127.5) < 20, "grey hole was not rebuilt as grey"
+          import numpy as np
+          import onnxruntime as ort
+          opts = ort.SessionOptions()
+          opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+          opts.intra_op_num_threads = 4
+          opts.inter_op_num_threads = 1
+          session = ort.InferenceSession("hayai_inpaint_nano_512.onnx", sess_options=opts, providers=["CPUExecutionProvider"])
+          inputs = {item.name: item for item in session.get_inputs()}
+          outputs = {item.name: item for item in session.get_outputs()}
+          assert set(inputs) == {"img", "hole_mask"}, list(inputs)
+          assert "rgb_comp" in outputs, list(outputs)
+          image = np.full((1, 3, 512, 512), 0.5, dtype=np.float32)
+          mask = np.zeros((1, 1, 512, 512), dtype=np.float32)
+          mask[..., 200:300, 150:350] = 1.0
+          result = session.run(["rgb_comp"], {"img": image, "hole_mask": mask})[0]
+          assert result.shape == image.shape, result.shape
+          assert np.isfinite(result).all(), "Hayai output contains NaN/Inf"
+          assert result.min() >= -0.01 and result.max() <= 1.01, (result.min(), result.max())
+          outside = np.broadcast_to(mask == 0, image.shape)
+          assert np.array_equal(result[outside], image[outside]), "Hayai changed pixels outside hole_mask"
+          print("HAYAI_NANO_OK", "inputs", list(inputs), "output", result.shape, "range", float(result.min()), float(result.max()))
           PY
 
   validate-and-build:
     needs:
-      - verify-lama-model
+      - verify-hayai-model
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
