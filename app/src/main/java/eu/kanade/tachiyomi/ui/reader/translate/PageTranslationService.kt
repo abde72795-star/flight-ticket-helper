@@ -510,6 +510,9 @@ object PageTranslationService {
             "translation-language-secondary=${preferences.translationSecondaryLanguage().get()}",
             "translation-language-tertiary=${preferences.translationTertiaryLanguage().get()}",
             "ocr-pipeline=multiscript-union-post-group-filter-per-row-direction-v6-thin-stroke-confidence-retry",
+            // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
+            // from their stored (incomplete) text.
+            "ocr-reading=det2048-line-split-latin-fix-v2",
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK

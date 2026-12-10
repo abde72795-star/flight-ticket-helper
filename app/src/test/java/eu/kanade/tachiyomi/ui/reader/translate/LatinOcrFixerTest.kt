@@ -12,6 +12,7 @@ class LatinOcrFixerTest {
         "escape", "access", "early", "people", "million", "approach", "everyone", "happy", "same", "game",
         "seem", "also", "is", "it", "website", "despite", "everything", "was", "once", "now", "who", "like",
         "statistic", "myself", "transition", "its", "the", "of", "raw", "price", "recent", "they", "many", "from",
+        "pas", "timey",
     )
 
     private fun fix(text: String) = LatinOcrFixer.fixWith(text, words)
@@ -28,6 +29,12 @@ class LatinOcrFixerTest {
         fix("WHO I9 BEHIND") shouldBe "WHO IS BEHIND"
         fix("STATISTICG MUGELF") shouldBe "STATISTICS MYSELF"
         fix("TRANSITIDNED") shouldBe "TRANSITIONED"
+    }
+
+    @Test
+    fun `the more common word wins when two repairs are English`() {
+        fix("TO PAB") shouldBe "TO PAY"
+        fix("TIMEB") shouldBe "TIMES"
     }
 
     @Test

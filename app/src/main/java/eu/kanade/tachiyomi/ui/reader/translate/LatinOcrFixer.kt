@@ -49,14 +49,18 @@ internal object LatinOcrFixer {
             Injekt.get<Application>().assets.open(ASSET).bufferedReader().useLines { lines ->
                 lines.map { it.trim().lowercase() }
                     .filter { it.isNotEmpty() && it.all(Char::isLetter) && (it.length > 2 || it in TWO_LETTER) }
-                    .toHashSet()
+                    .toCollection(LinkedHashSet()) // most frequent first, the order of the list
             }
         }.getOrDefault(emptySet())
     }
 
-    /** Fixes [text] when its source language is English; any other text is returned unchanged. */
+    /**
+     * Fixes [text] when it is English lettering. The chosen source language is not trusted for this:
+     * a reader set to Chinese still meets English scanlator notes, which must be repaired too.
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun fix(text: String, sourceLanguage: String): String {
-        if (!sourceLanguage.startsWith("en") && sourceLanguage != "auto") return text
+        if (ScriptDetector.detect(text) != Script.LATIN) return text
         val dictionary = words
         if (dictionary.isEmpty()) return text
         // Only text that is already mostly English is repaired, so other Latin languages are left alone.
@@ -88,29 +92,73 @@ internal object LatinOcrFixer {
         return token
     }
 
-    /** Every way of changing exactly [limit] look-alike places; the first English word found. */
+    /**
+     * Every way of changing exactly [limit] look-alike places; of the English words found, the most
+     * common one (PAB is PAY, not PAS).
+     */
     private fun searchLimited(chars: CharArray, places: List<Int>, dictionary: Set<String>, limit: Int): String? {
+        val ranks = ranksOf(dictionary)
         var tried = 0
-        fun go(from: Int, left: Int): String? {
-            if (tried >= MAX_CANDIDATES) return null
+        var best: String? = null
+        var bestRank = Int.MAX_VALUE
+        fun go(from: Int, left: Int) {
+            if (tried >= MAX_CANDIDATES) return
             if (left == 0) {
                 tried++
                 val candidate = String(chars)
-                return candidate.takeIf { it.all(Char::isLetter) && isWord(it.lowercase(), dictionary) }
+                if (!candidate.all(Char::isLetter)) return
+                val rank = rankOf(candidate.lowercase(), ranks) ?: return
+                if (rank < bestRank) {
+                    best = candidate
+                    bestRank = rank
+                }
+                return
             }
             for (k in from until places.size) {
                 val position = places[k]
                 val original = chars[position]
                 for (replacement in LOOKALIKES.getValue(original)) {
                     chars[position] = replacement
-                    val found = go(k + 1, left - 1)
+                    go(k + 1, left - 1)
                     chars[position] = original
-                    if (found != null) return found
                 }
             }
-            return null
         }
-        return go(0, limit)
+        go(0, limit)
+        return best
+    }
+
+    @Volatile
+    private var rankCache: Pair<Set<String>, Map<String, Int>>? = null
+
+    /** Place of each word in [dictionary], whose order is most frequent first. */
+    private fun ranksOf(dictionary: Set<String>): Map<String, Int> {
+        rankCache?.takeIf { it.first === dictionary }?.let { return it.second }
+        val ranks = HashMap<String, Int>(dictionary.size * 2)
+        dictionary.forEachIndexed { index, word -> ranks[word] = index }
+        rankCache = dictionary to ranks
+        return ranks
+    }
+
+    /** How common [word] is (lower is more common), through its stem for plural, past, -ing or -ly forms. */
+    private fun rankOf(word: String, ranks: Map<String, Int>): Int? {
+        ranks[word]?.let { return it }
+        if (word.length < 4) return null
+        fun stem(value: String) = value.takeIf { it.length >= 2 }?.let { ranks[it] }
+        return when {
+            word.endsWith("ies") -> stem(word.dropLast(3) + "y")
+            word.endsWith("ied") -> stem(word.dropLast(3) + "y")
+            else -> null
+        } ?: when {
+            word.endsWith("es") -> stem(word.dropLast(2))
+            else -> null
+        } ?: when {
+            word.endsWith("s") && !word.endsWith("ss") -> stem(word.dropLast(1))
+            word.endsWith("ed") -> stem(word.dropLast(2)) ?: stem(word.dropLast(1))
+            word.endsWith("ing") -> stem(word.dropLast(3)) ?: stem(word.dropLast(3) + "e")
+            word.endsWith("ly") -> stem(word.dropLast(2))
+            else -> null
+        }
     }
 
     /** An English word, also in its plural, past, -ing or -ly form. */
