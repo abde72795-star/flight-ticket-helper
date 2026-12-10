@@ -545,13 +545,13 @@ private fun PopupPower() {
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 PopupControl("حجم مجموعة النصوص", batch.toString()) {
                     val batchIndex = when {
-                        batch <= 8 -> 0
+                        batch <= 10 -> 0
                         batch <= 20 -> 1
                         batch <= 60 -> 2
                         else -> 3
                     }
                     PlanetSlider(batchIndex.toFloat(), {
-                        prefs.batchSize().set(listOf(8, 20, 60, 90)[it.roundToInt().coerceIn(0, 3)])
+                        prefs.batchSize().set(listOf(10, 20, 60, 90)[it.roundToInt().coerceIn(0, 3)])
                     }, valueRange = 0f..3f, steps = 2)
                 }
                 PopupControl("مستوى القراءة", speedNames[speed.coerceIn(0, 2)]) {
