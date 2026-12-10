@@ -627,19 +627,34 @@ object PageTranslationService {
                     // KMK <--
                     var accurateFallbackAttempted = false
                     // KMK: the retranslate button reads with the full engine at the most accurate level, exhaustively.
-                    var recognisedLines = recogniseWithRetry(
-                        bitmap,
-                        ocrLanguage,
-                        if (accurateRetranslate) OCR_LEVEL_ACCURATE else scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel(),
-                        if (accurateRetranslate) ocr else scanOcr,
-                        exhaustive = accurateRetranslate,
-                    ) {
-                        // Between the strips of a long page, a page nearer to the reader may go first.
+                    // KMK -->
+                    val readLevel = if (accurateRetranslate) OCR_LEVEL_ACCURATE else scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel()
+                    val readEngine = if (accurateRetranslate) ocr else scanOcr
+                    val yieldGate: suspend () -> Unit = {
+                        // Between the strips or regions of a long page, a page nearer to the reader may go first.
                         gateHeld = false
                         gate.release()
                         gate.acquire(priority)
                         gateHeld = true
                     }
+                    // Region-first: a quick detector finds where lettering is, then each region is cropped,
+                    // enlarged and read alone, as a hand-drawn selection is. The whole-page pass is kept for
+                    // the exhaustive retranslate button and for when the locator finds nothing.
+                    var regionCount = 0
+                    val byRegions = if (accurateRetranslate) {
+                        null
+                    } else {
+                        recogniseByRegions(bitmap, ocrLanguage, readLevel, readEngine, yieldGate)?.also { regionCount = it.second }?.first
+                    }
+                    var recognisedLines = byRegions ?: recogniseWithRetry(
+                        bitmap,
+                        ocrLanguage,
+                        readLevel,
+                        readEngine,
+                        exhaustive = accurateRetranslate,
+                        betweenStrips = yieldGate,
+                    )
+                    // KMK <--
                     if (!accurateRetranslate && scan == null && quickPage && filterOcr(bitmap, recognisedLines).isEmpty()) { // KMK
                         accurateFallbackAttempted = true
                         recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr) {}
@@ -650,7 +665,7 @@ object PageTranslationService {
                     paddle?.orientationLog = null
                     // The report is made before grouping, which may change the blocks it is given.
                     val rawReport = if (diagnose) {
-                        "engine=${scanOcr.id} lang=$ocrLanguage level=${ocrLevel()} ${bitmap.width}x${bitmap.height} " +
+                        "engine=${scanOcr.id} lang=$ocrLanguage level=${ocrLevel()} regions=$regionCount ${bitmap.width}x${bitmap.height} " +
                             "${diagnosticMs}ms\n== RAW (${recognisedLines.size}) ==\n" + describeBlocks(recognisedLines) +
                             if (orientations.isEmpty()) "" else "== ORIENTATIONS ==\n$orientations"
                     } else {
@@ -1302,6 +1317,84 @@ object PageTranslationService {
     }
 
     /** OCR in vertical strips so very long webtoon pages stay within ML Kit and memory limits. */
+    // KMK -->
+    /**
+     * Region-first reading. The bundled detector locates the lines of the whole page (in strips, at native
+     * resolution); [RegionPlanner] joins them into regions; each region is cropped with a margin, enlarged
+     * for small lettering and read by [engine] at [level]. Lines are kept only when their centre is inside
+     * their region, so overlapping crops never read a line twice. Null when the locator cannot run or
+     * finds nothing, so the caller reads the whole page instead. Returns the lines and the region count.
+     */
+    private suspend fun recogniseByRegions(
+        bitmap: Bitmap,
+        source: String,
+        level: Int,
+        engine: OcrEngine,
+        betweenRegions: suspend () -> Unit,
+    ): Pair<List<TextBlock>, Int>? {
+        val located = ArrayList<Rect>()
+        var y = 0
+        while (y < bitmap.height) {
+            val last = y + STRIP_HEIGHT + STRIP_OVERLAP >= bitmap.height
+            val h = if (last) bitmap.height - y else STRIP_HEIGHT + STRIP_OVERLAP
+            val strip = if (y == 0 && last) bitmap else Bitmap.createBitmap(bitmap, 0, y, bitmap.width, h)
+            try {
+                val boxes = paddleOcr.locate(strip) ?: return null
+                val keepFrom = if (y > 0) STRIP_OVERLAP / 2 else 0
+                val keepTo = if (last) h else h - STRIP_OVERLAP / 2
+                boxes.filter { it.centerY() in keepFrom until keepTo }.forEach { located.add(Rect(it).apply { offset(0, y) }) }
+            } finally {
+                if (strip !== bitmap) strip.recycle()
+            }
+            if (last) break
+            y += STRIP_HEIGHT
+        }
+        val regions = RegionPlanner.regions(located, bitmap.width, bitmap.height)
+        if (regions.isEmpty() || regions.size > MAX_READ_REGIONS) return null
+        val lines = ArrayList<TextBlock>()
+        for ((index, region) in regions.withIndex()) {
+            if (index > 0) betweenRegions()
+            val base = Bitmap.createBitmap(bitmap, region.left, region.top, region.width(), region.height())
+            val longest = max(region.width(), region.height()).toFloat()
+            // Small lettering is enlarged up to 3x, never past the pixel budget of one region.
+            val budget = kotlin.math.sqrt(MAX_REGION_PIXELS.toDouble() / (region.width().toLong() * region.height())).toFloat()
+            val factor = min(min(REGION_TARGET_SIDE / longest, REGION_MAX_ENLARGE), budget).coerceAtLeast(1f)
+            val input = if (factor > 1.01f) {
+                Bitmap.createScaledBitmap(base, (region.width() * factor).toInt(), (region.height() * factor).toInt(), true)
+            } else {
+                base
+            }
+            try {
+                val read = recogniseWithRetry(input, source, level, engine) {}
+                for (line in read) {
+                    if (line.text.isBlank()) continue
+                    val back = line.fromCrop(factor, region.left, region.top)
+                    if (region.contains(back.box.centerX(), back.box.centerY())) lines.add(back)
+                }
+            } finally {
+                if (input !== base) input.recycle()
+                base.recycle()
+            }
+        }
+        return PaddleOcrMath.orderBlocks(lines) to regions.size
+    }
+
+    /** A line read in a crop enlarged by [factor] whose corner is at ([x], [y]) on the page, in page pixels. */
+    private fun TextBlock.fromCrop(factor: Float, x: Int, y: Int): TextBlock = copy(
+        box = Rect(
+            (box.left / factor).toInt() + x,
+            (box.top / factor).toInt() + y,
+            (box.right / factor).toInt() + x,
+            (box.bottom / factor).toInt() + y,
+        ),
+        corners = if (corners.size == 8) {
+            corners.mapIndexed { i, v -> v / factor + (if (i % 2 == 0) x else y) }
+        } else {
+            corners
+        },
+    )
+    // KMK <--
+
     private suspend fun recogniseTall(
         bitmap: Bitmap,
         source: String,
@@ -1369,5 +1462,11 @@ object PageTranslationService {
     private const val OCR_DESKEW_MIN_DEGREES = 1.5f
     private const val EXHAUSTIVE_SCALE = 1.6f // KMK
     private const val MAX_AHEAD_REPORTS = 12 // KMK
+    // KMK -->
+    private const val MAX_READ_REGIONS = 90
+    private const val REGION_TARGET_SIDE = 900f
+    private const val REGION_MAX_ENLARGE = 3f
+    private const val MAX_REGION_PIXELS = 4_000_000L
+    // KMK <--
     private const val CLEAN_PATCH_VERSION = "hayai-v2" // KMK: OpenCV threshold fix, dominant-colour flat fill
 }

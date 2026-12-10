@@ -123,6 +123,24 @@ class PaddleOcrEngine(
     }
 
     // KMK -->
+    /**
+     * Where lettering is, from the detector alone (no recognition): the quick locator of region-first
+     * reading. Always uses the bundled PP-OCRv6 detector. Null when it cannot run.
+     */
+    suspend fun locate(bitmap: Bitmap): List<Rect>? = try {
+        lock.withLock {
+            withIOContext {
+                detect(session(PaddleOcrMath.DET_REPO, "inference.onnx"), bitmap, 0f)
+                    .map { Rect(it.left, it.top, it.right, it.bottom) }
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        logcat(LogPriority.WARN, e) { "Text locator failed" }
+        null
+    }
+
     @Volatile
     var orientationLog: StringBuilder? = null
 
