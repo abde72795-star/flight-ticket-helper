@@ -67,7 +67,7 @@ class TranslationPreferences(
     fun cacheMaxMb() = preferenceStore.getInt("pref_page_translation_cache_mb", 64)
 
     /** Number of OCR blocks sent together to the translation provider. */
-    fun batchSize() = preferenceStore.getInt("pref_page_translation_batch_size", 90)
+    fun batchSize() = preferenceStore.getInt("pref_page_translation_batch_size", 10)
 
     /** Delay between consecutive translation batches, independent from batch size. */
     fun translationSpeed() = preferenceStore.getInt("pref_page_translation_speed", 1)
