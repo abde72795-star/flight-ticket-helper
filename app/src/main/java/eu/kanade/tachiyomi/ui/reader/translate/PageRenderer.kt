@@ -68,7 +68,7 @@ object PageRenderer {
     private const val MIN_INK_SAMPLES = 8
     private const val INK_GRID = 200
 
-    fun render(source: Bitmap, blocks: List<TranslatedBlock>, style: RenderStyle, targetLanguage: String = "",
+    internal fun render(source: Bitmap, blocks: List<TranslatedBlock>, style: RenderStyle, targetLanguage: String = "", // KMK: internal, takes the internal page map
         // KMK: (page, area, OCR boxes, exact OCR outlines grown by the erase margin)
         modelErase: (Bitmap, Rect, List<Rect>, List<List<Float>>) -> Boolean = { _, _, _, _ -> false },
         onOpenCv: (nanoseconds: Long) -> Unit = {},
