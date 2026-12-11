@@ -119,42 +119,92 @@ class AscentAutoOcrEngine(
         }
 
         optionalModuleRetryAtMs = 0L
-        val quick = runQuickPass(bitmap, sourceLanguage, mlKitBlocks, failures)
-        val coveredByPrimary = PaddleOcrMath.orderBlocks(mlKitBlocks + quick.first)
-        val residual = try {
-            paddleV5.recogniseUncovered(bitmap, sourceLanguage, coveredByPrimary)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: OutOfMemoryError) {
-            throw error
-        } catch (error: LinkageError) {
-            failures += "PP-OCR residual runtime failure: ${error.message ?: error.javaClass.simpleName}"
-            if (coveredByPrimary.isEmpty()) throw IllegalStateException(failures.joinToString("; "), error)
-            emptyList()
-        } catch (error: Exception) {
-            failures += "PP-OCR residual pass failed: ${error.message ?: error.javaClass.simpleName}"
-            if (coveredByPrimary.isEmpty()) throw IllegalStateException(failures.joinToString("; "), error)
-            emptyList()
+        if (sourceLanguage == TranslationLanguages.AUTO && mlKitBlocks.isEmpty()) {
+            return requireLanguageSelection(
+                started,
+                "The page language could not be identified from ML Kit. Select the OCR recognition language in Translate.",
+                failures,
+            )
+        }
+        val languageRoutes = resolveLanguageRoutes(sourceLanguage, mlKitBlocks, failures)
+        if (languageRoutes.isEmpty()) {
+            return if (mlKitBlocks.isNotEmpty()) {
+                recordDecision(
+                    Decision(
+                        engineId = mlKit.id,
+                        reason = "ML Kit returned text but no supported PP-OCR script could be inferred; select the OCR language for complete residual coverage.",
+                        elapsedMs = SystemClock.elapsedRealtime() - started,
+                        mlKitBlocks = mlKitBlocks.size,
+                        paddleResidualBlocks = 0,
+                        totalBlocks = mlKitBlocks.size,
+                        failures = failures.toList(),
+                        modelId = null,
+                        modelStatus = "language-selection-required",
+                    ),
+                )
+                PaddleOcrMath.orderBlocks(mlKitBlocks)
+            } else {
+                requireLanguageSelection(started, "Choose the OCR language in Translate to select its recogniser.", failures)
+            }
         }
 
-        val merged = PaddleOcrMath.orderBlocks(coveredByPrimary + residual)
+        val quick = if (sourceLanguage.substringBefore('-').equals("en", ignoreCase = true)) {
+            runQuickPass(bitmap, sourceLanguage, mlKitBlocks, failures)
+        } else {
+            emptyList<TextBlock>() to null
+        }
+        val covered = PaddleOcrMath.orderBlocks(mlKitBlocks + quick.first)
+        val recovered = ArrayList<TextBlock>()
+        for ((script, languageTag) in languageRoutes) {
+            val alreadyRead = PaddleOcrMath.orderBlocks(covered + recovered)
+            try {
+                val candidates = paddleV5.recogniseUncovered(bitmap, languageTag, alreadyRead)
+                val accepted = candidates.filter { candidate ->
+                    val detected = ScriptDetector.detect(candidate.text)
+                    detected == Script.OTHER || detected == script
+                }
+                if (accepted.size < candidates.size) {
+                    failures += "$languageTag recogniser returned ${candidates.size - accepted.size} lines outside the expected $script script; those regions remain eligible for another script pass."
+                }
+                recovered += accepted
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: OutOfMemoryError) {
+                throw error
+            } catch (error: LinkageError) {
+                failures += "$languageTag residual runtime failure: ${error.message ?: error.javaClass.simpleName}"
+            } catch (error: Exception) {
+                failures += "$languageTag residual pass failed: ${error.message ?: error.javaClass.simpleName}"
+            }
+        }
+
+        val residual = PaddleOcrMath.orderBlocks(recovered)
+        if (covered.isEmpty() && residual.isEmpty()) {
+            throw PageTranslationException(
+                failures.takeIf { it.isNotEmpty() }?.joinToString("; ")
+                    ?: "No OCR recogniser returned usable text for the selected language.",
+            )
+        }
+        val merged = PaddleOcrMath.orderBlocks(covered + residual)
         recordDecision(
             Decision(
                 engineId = when {
-                    quick.first.isNotEmpty() && residual.isNotEmpty() -> "${mlKit.id}+${quickPaddle?.id}+${paddleV5.id}(quick+residual)"
+                    quick.first.isNotEmpty() && residual.isNotEmpty() -> "${mlKit.id}+${quickPaddle?.id}+${paddleV5.id}(quick+script-residual)"
+                    residual.isNotEmpty() -> "${mlKit.id}+${paddleV5.id}(script-residual)"
                     quick.first.isNotEmpty() -> "${mlKit.id}+${quickPaddle?.id}(quick)"
-                    residual.isNotEmpty() -> "${mlKit.id}+${paddleV5.id}(residual)"
                     mlKitBlocks.isNotEmpty() -> mlKit.id
                     else -> "none"
                 },
                 reason = when {
-                    quick.first.isNotEmpty() && residual.isNotEmpty() ->
-                        "ML Kit ran first; the quick recogniser recovered missed English boxes and the main language recogniser completed remaining residual boxes."
+                    residual.isNotEmpty() && languageRoutes.size > 1 ->
+                        "ML Kit readings retained; PP-OCR used the recogniser for each detected page script and read only uncovered boxes."
+                    residual.isNotEmpty() ->
+                        "ML Kit readings retained; the language-specific PP-OCR recogniser read only uncovered detector boxes."
                     quick.first.isNotEmpty() ->
-                        "ML Kit ran first; the quick recogniser recovered uncovered boxes. No additional main-model residuals remained."
-                    residual.isNotEmpty() -> "ML Kit readings retained; PP-OCR read only detector boxes not covered by ML Kit."
-                    mlKitBlocks.isNotEmpty() -> "ML Kit completed; PP-OCR found no uncovered detector boxes."
-                    else -> "Neither recogniser returned usable text."
+                        "ML Kit ran first; the quick recogniser recovered uncovered English boxes."
+                    mlKitBlocks.isNotEmpty() ->
+                        "ML Kit completed; no supported uncovered script regions required PP-OCR."
+                    else -> "No OCR result."
                 },
                 elapsedMs = SystemClock.elapsedRealtime() - started,
                 mlKitBlocks = mlKitBlocks.size,
@@ -177,6 +227,13 @@ class AscentAutoOcrEngine(
         reason: String,
         failures: MutableList<String>,
     ): List<TextBlock> {
+        if (language == TranslationLanguages.AUTO || !OcrLanguageProfiles.isSupportedLanguage(language)) {
+            return requireLanguageSelection(
+                started,
+                "The text language or script is not supported by the selected OCR model. Choose a supported OCR recognition language in Translate.",
+                failures,
+            )
+        }
         val quick = runQuickPass(bitmap, language, emptyList(), failures)
         val main = try {
             if (quick.first.isEmpty()) paddleV5.recognise(bitmap, language)
@@ -224,6 +281,56 @@ class AscentAutoOcrEngine(
             ),
         )
         return result
+    }
+
+    private fun resolveLanguageRoutes(
+        sourceLanguage: String,
+        mlKitBlocks: List<TextBlock>,
+        failures: MutableList<String>,
+    ): List<Pair<Script, String>> {
+        if (sourceLanguage != TranslationLanguages.AUTO) {
+            if (!OcrLanguageProfiles.isSupportedLanguage(sourceLanguage)) {
+                failures += "No PP-OCRv5 recogniser is catalogued for language/script $sourceLanguage."
+                return emptyList()
+            }
+            return listOf(ScriptDetector.forLanguage(sourceLanguage) to sourceLanguage)
+        }
+        val detected = mlKitBlocks
+            .map { ScriptDetector.detect(it.text) }
+            .filter { it != Script.OTHER }
+            .distinct()
+        val routes = detected.mapNotNull { script ->
+            OcrLanguageProfiles.languageForScript(script)?.let { script to it }
+        }
+        val unsupported = detected.filter { OcrLanguageProfiles.languageForScript(it) == null }
+        if (unsupported.isNotEmpty()) {
+            failures += "No bundled PP-OCRv5 recogniser is catalogued for detected script(s): ${unsupported.joinToString()}."
+        }
+        return routes.distinctBy { it.second }
+    }
+
+    private fun requireLanguageSelection(
+        started: Long,
+        reason: String,
+        failures: MutableList<String>,
+    ): Nothing {
+        val message = reason + " Supported OCR languages: " +
+            OcrLanguageProfiles.supportedLanguageCodes.filter { it != TranslationLanguages.AUTO }.joinToString(", ")
+        failures += "OCR language selection is required."
+        recordDecision(
+            Decision(
+                engineId = "none",
+                reason = reason,
+                elapsedMs = SystemClock.elapsedRealtime() - started,
+                mlKitBlocks = 0,
+                paddleResidualBlocks = 0,
+                totalBlocks = 0,
+                failures = failures.toList(),
+                modelId = null,
+                modelStatus = "language-selection-required",
+            ),
+        )
+        throw PageTranslationException(message)
     }
 
     /**
