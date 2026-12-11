@@ -666,11 +666,19 @@ object PageTranslationService {
                     val diagnosticMs = SystemClock.elapsedRealtime() - diagnosticStarted
                     val orientations = paddle?.orientationLog?.toString().orEmpty()
                     paddle?.orientationLog = null
+                    val autoDecision = (scanOcr as? AscentAutoOcrEngine)?.lastDecision
+                    val autoReport = autoDecision?.let {
+                        "\n== AUTO ROUTE ==\nengine=${it.engineId} elapsed=${it.elapsedMs}ms " +
+                            "mlkit_blocks=${it.mlKitBlocks} ppocr_blocks=${it.ppOcrBlocks} " +
+                            "reason=${it.reason}\nfailures=${it.failures.joinToString(" | ")}"
+                    }.orEmpty()
+                    val retryReport = if (accurateFallbackAttempted) "\naccurate_retry=performed" else ""
                     // The report is made before grouping, which may change the blocks it is given.
                     val rawReport = if (diagnose) {
                         "engine=${scanOcr.id} lang=$ocrLanguage level=${ocrLevel()} regions=$regionCount ${bitmap.width}x${bitmap.height} " +
                             "${diagnosticMs}ms\n== RAW (${recognisedLines.size}) ==\n" + describeBlocks(recognisedLines) +
-                            if (orientations.isEmpty()) "" else "== ORIENTATIONS ==\n$orientations"
+                            autoReport + retryReport +
+                            if (orientations.isEmpty()) "" else "\n== ORIENTATIONS ==\n$orientations"
                     } else {
                         ""
                     }
