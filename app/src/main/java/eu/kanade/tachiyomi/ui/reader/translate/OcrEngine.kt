@@ -24,6 +24,19 @@ interface OcrEngine {
 }
 
 /**
+ * Optional second pass used by mixed-engine OCR: recognise only detected regions not already
+ * covered by [alreadyRead]. A null result means the partial pass could not run; an empty list
+ * means it ran and there was no additional text to read.
+ */
+interface UncoveredOcrEngine : OcrEngine {
+    suspend fun recogniseUncovered(
+        bitmap: Bitmap,
+        sourceLanguage: String,
+        alreadyRead: List<TextBlock>,
+    ): List<TextBlock>?
+}
+
+/**
  * OCR using the bundled Google ML Kit text recognisers
  * (Latin, Japanese, Chinese and Korean models are packaged in the APK, no download needed).
  */
