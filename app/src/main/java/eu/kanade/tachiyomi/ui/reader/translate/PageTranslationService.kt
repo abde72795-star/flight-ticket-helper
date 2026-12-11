@@ -826,7 +826,7 @@ object PageTranslationService {
                         // it here would hide provider/render failures from the lookahead retry path.
                         scan?.onRecognised?.invoke(false)
                         // A quick look ahead may miss text: only a full reading marks the page as empty.
-                        if ((!quickPage && scan == null) || scan?.final == true || (scan == null && accurateFallbackAttempted)) {
+                        if ((!quickPage && scan == null) || scan?.final == true || (scan == null && accurateFullPageRetryAttempted)) {
                             noTextPages.add(blocksKey)
                         }
                         if (publishStatus) _status.value = Status.Idle
