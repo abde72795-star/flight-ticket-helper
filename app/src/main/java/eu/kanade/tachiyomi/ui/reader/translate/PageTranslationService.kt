@@ -326,7 +326,6 @@ object PageTranslationService {
         AscentAutoOcrEngine(
             mlKitOcr,
             paddleOcrV5,
-            quickPaddle = paddleTinyQuickOcr,
             quickFirstEnabled = { preferences.ocrAutoQuickFirst().get() },
         )
     }
