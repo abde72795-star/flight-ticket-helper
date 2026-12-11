@@ -32,6 +32,9 @@ class TranslationPreferences(
     /** OCR selection: smart, PP-OCRv6 ONNX, PP-OCRv5 ONNX/NCNN, or ML Kit. */
     fun ocrEngine() = preferenceStore.getString("pref_page_translation_ocr_engine", OcrEngineMode.PADDLE.id)
 
+    /** Use the available small recogniser first, then let the main language model read missed boxes. */
+    fun ocrAutoQuickFirst() = preferenceStore.getBoolean("pref_page_translation_auto_quick_first", false)
+
     /** Selects how accurate visible-page OCR and quick background lookahead cooperate. */
     fun ocrScheduleMode() = preferenceStore.getString("pref_page_translation_ocr_schedule_mode", OcrScheduleMode.SEQUENTIAL.id)
 
@@ -122,6 +125,7 @@ class TranslationPreferences(
         ocrRecognitionLanguage().changes(),
         targetLanguage().changes(),
         ocrEngine().changes(),
+        ocrAutoQuickFirst().changes(),
         ocrScheduleMode().changes(),
         batchSize().changes(),
         visionEnabled().changes(),
