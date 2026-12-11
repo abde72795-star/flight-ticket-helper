@@ -53,6 +53,18 @@ class OcrLanguageProfilesTest {
     }
 
     @Test
+    fun `Manga profile is selected for Japanese and Chinese language tags or detected CJK text`() {
+        OcrLanguageProfiles.prefersManga("ja") shouldBe true
+        OcrLanguageProfiles.prefersManga("ja-JP") shouldBe true
+        OcrLanguageProfiles.prefersManga("zh-Hant") shouldBe true
+        OcrLanguageProfiles.prefersManga("japan") shouldBe true
+        OcrLanguageProfiles.prefersManga("auto", listOf(TextBlock(android.graphics.Rect(0, 0, 10, 10), "こんにちは"))) shouldBe true
+        OcrLanguageProfiles.prefersManga("auto", listOf(TextBlock(android.graphics.Rect(0, 0, 10, 10), "漢字"))) shouldBe true
+        OcrLanguageProfiles.prefersManga("ar", listOf(TextBlock(android.graphics.Rect(0, 0, 10, 10), "سلام"))) shouldBe false
+        OcrLanguageProfiles.prefersManga("en", listOf(TextBlock(android.graphics.Rect(0, 0, 10, 10), "Hello"))) shouldBe false
+    }
+
+    @Test
     fun `Latin family follows the published language list`() {
         val expected = prefix + "latin_PP-OCRv5_mobile_rec_onnx"
         listOf(
