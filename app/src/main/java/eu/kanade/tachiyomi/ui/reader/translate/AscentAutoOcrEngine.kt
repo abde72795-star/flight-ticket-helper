@@ -3,6 +3,8 @@ package eu.kanade.tachiyomi.ui.reader.translate
 import android.graphics.Bitmap
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Ascent-style OCR orchestration based on the observed controller and recogniser manager:
@@ -30,15 +32,21 @@ class AscentAutoOcrEngine(
         val paddleResidualBlocks: Int,
         val totalBlocks: Int,
         val failures: List<String>,
+        val modelId: String? = null,
+        val modelStatus: String = "not-loaded",
     ) {
         fun diagnostic(): String =
-            "autoEngine=$engineId reason=$reason mlkit=$mlKitBlocks ppResidual=$paddleResidualBlocks total=$totalBlocks elapsed=${elapsedMs}ms" +
+            "autoEngine=$engineId model=${modelId ?: "n/a"} modelState=$modelStatus reason=$reason mlkit=$mlKitBlocks ppResidual=$paddleResidualBlocks total=$totalBlocks elapsed=${elapsedMs}ms" +
                 if (failures.isEmpty()) "" else " failures=${failures.joinToString(" | ")}"
     }
 
-    @Volatile
-    var lastDecision: Decision? = null
-        private set
+    private val _decisions = MutableStateFlow<Decision?>(null)
+    val decisions: StateFlow<Decision?> = _decisions
+    val lastDecision: Decision? get() = _decisions.value
+
+    private fun recordDecision(decision: Decision) {
+        _decisions.value = decision
+    }
 
     @Volatile
     private var mlKitMarkedUnavailable = false
@@ -49,6 +57,19 @@ class AscentAutoOcrEngine(
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         val started = SystemClock.elapsedRealtime()
         val failures = mutableListOf<String>()
+        recordDecision(
+            Decision(
+                engineId = "auto",
+                reason = "OCR is running; engine/model selection is being resolved.",
+                elapsedMs = 0,
+                mlKitBlocks = 0,
+                paddleResidualBlocks = 0,
+                totalBlocks = 0,
+                failures = emptyList(),
+                modelId = paddleV5.activeRecognizerRepository,
+                modelStatus = paddleV5.modelAvailability,
+            ),
+        )
 
         val mlKitAllowed = ScriptDetector.isMlKitCompatible(sourceLanguage)
         val now = SystemClock.elapsedRealtime()
@@ -111,22 +132,26 @@ class AscentAutoOcrEngine(
         }
 
         val merged = PaddleOcrMath.orderBlocks(mlKitBlocks + residual)
-        lastDecision = Decision(
-            engineId = when {
-                residual.isNotEmpty() -> "${mlKit.id}+${paddleV5.id}(residual)"
-                mlKitBlocks.isNotEmpty() -> mlKit.id
-                else -> "none"
-            },
-            reason = when {
-                residual.isNotEmpty() -> "ML Kit readings retained; PP-OCR read only detector boxes not covered by ML Kit."
-                mlKitBlocks.isNotEmpty() -> "ML Kit completed; PP-OCR found no uncovered detector boxes."
-                else -> "Neither recogniser returned usable text."
-            },
-            elapsedMs = SystemClock.elapsedRealtime() - started,
-            mlKitBlocks = mlKitBlocks.size,
-            paddleResidualBlocks = residual.size,
-            totalBlocks = merged.size,
-            failures = failures.toList(),
+        recordDecision(
+            Decision(
+                engineId = when {
+                    residual.isNotEmpty() -> "${mlKit.id}+${paddleV5.id}(residual)"
+                    mlKitBlocks.isNotEmpty() -> mlKit.id
+                    else -> "none"
+                },
+                reason = when {
+                    residual.isNotEmpty() -> "ML Kit readings retained; PP-OCR read only detector boxes not covered by ML Kit."
+                    mlKitBlocks.isNotEmpty() -> "ML Kit completed; PP-OCR found no uncovered detector boxes."
+                    else -> "Neither recogniser returned usable text."
+                },
+                elapsedMs = SystemClock.elapsedRealtime() - started,
+                mlKitBlocks = mlKitBlocks.size,
+                paddleResidualBlocks = residual.size,
+                totalBlocks = merged.size,
+                failures = failures.toList(),
+                modelId = paddleV5.activeRecognizerRepository,
+                modelStatus = paddleV5.modelAvailability,
+            ),
         )
         return merged
     }
@@ -146,19 +171,26 @@ class AscentAutoOcrEngine(
             throw error
         } catch (error: Exception) {
             failures += "PP-OCR full-page pass failed: ${error.message ?: error.javaClass.simpleName}"
-            lastDecision = Decision(
-                "none", reason, SystemClock.elapsedRealtime() - started, 0, 0, 0, failures.toList(),
+            recordDecision(
+                Decision(
+                    "none", reason, SystemClock.elapsedRealtime() - started, 0, 0, 0, failures.toList(),
+                    paddleV5.activeRecognizerRepository, paddleV5.modelAvailability,
+                ),
             )
             throw IllegalStateException(failures.joinToString("; "), error)
         }
-        lastDecision = Decision(
-            engineId = if (result.isEmpty()) "none" else paddleV5.id,
-            reason = if (result.isEmpty()) "$reason PP-OCR found no valid text." else reason,
-            elapsedMs = SystemClock.elapsedRealtime() - started,
-            mlKitBlocks = 0,
-            paddleResidualBlocks = result.size,
-            totalBlocks = result.size,
-            failures = failures.toList(),
+        recordDecision(
+            Decision(
+                engineId = if (result.isEmpty()) "none" else paddleV5.id,
+                reason = if (result.isEmpty()) "$reason PP-OCR found no valid text." else reason,
+                elapsedMs = SystemClock.elapsedRealtime() - started,
+                mlKitBlocks = 0,
+                paddleResidualBlocks = result.size,
+                totalBlocks = result.size,
+                failures = failures.toList(),
+                modelId = paddleV5.activeRecognizerRepository,
+                modelStatus = paddleV5.modelAvailability,
+            ),
         )
         return result
     }
