@@ -17,7 +17,9 @@ Reviewed against the model cards and the Android implementation used by this bra
 - ONNX models are loaded by `com.microsoft.onnxruntime:onnxruntime-android:1.32.0`.
 - Current ONNX sessions set two intra-op CPU threads. This implementation does not configure NNAPI or a GPU execution provider.
 - NCNN is built for the app native Android target. Current JNI initialisation passes `use_fp16=false` and `use_gpu=false`; this path is CPU inference, not Vulkan GPU inference.
-- The build workflow downloads NCNN/OpenCV dependencies and PP-OCRv5 NCNN assets. The ONNX model loader stores downloaded model files under app-private storage and reuses them.
+- The build workflow downloads only native NCNN/OpenCV runtime dependencies and the NCNN character dictionary. It does not package OCR detector or recogniser weight files.
+- PP-OCRv5 NCNN model files are fetched on first use into `files/ocr-models/ppocrv5-ncnn`; ONNX models are fetched on first use into their engine-specific `files/paddle_ocr_*` directories. Both paths download to `.part`, verify a minimum file size, and publish only after a successful download.
+- Model weights are not embedded in the APK. Once downloaded, they are reused from app-private storage for offline inference.
 - The manga model is pinned to `v0.3`; other Hugging Face model URLs currently resolve `main`, so upstream weights can change independently of app source. Pinning every revision should be a separate verified change, not guessed from a model name.
 
 ## Licensing and attribution
@@ -29,7 +31,7 @@ Reviewed against the model cards and the Android implementation used by this bra
 
 ## Selection decision
 
-No additional model weights are added in this pass. The existing set already covers multilingual mobile OCR, Arabic recognition, manga-specific Japanese/Chinese recognition, NCNN local inference, and ML Kit. Adding another large recognizer before measuring it on actual manga pages would increase download/APK/storage/RAM cost without evidence of improved accuracy.
+No OCR model weights are packaged in the APK. The existing set provides multilingual mobile OCR, Arabic recognition, manga-specific Japanese/Chinese recognition, NCNN local inference, and ML Kit; weights are downloaded on demand by the corresponding engine. Adding another large recognizer before measuring it on actual manga pages would increase download/APK/storage/RAM cost without evidence of improved accuracy.
 
 The accuracy work in this pass is selective same-engine recovery for empty or weak-confidence results, plus detector connected-component changes that preserve thin diagonal strokes. It does not silently override manual OCR engine selection or run every model on every page.
 
