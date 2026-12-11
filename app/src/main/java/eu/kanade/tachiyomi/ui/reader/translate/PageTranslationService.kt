@@ -218,9 +218,18 @@ object PageTranslationService {
                 val areaW = (x + width + padX).coerceAtMost(bitmap.width) - areaX
                 val areaH = (y + height + padY).coerceAtMost(bitmap.height) - areaY
                 val base = Bitmap.createBitmap(bitmap, areaX, areaY, areaW, areaH)
-                val factor = if (enlarge) (900f / maxOf(areaW, areaH)).coerceIn(1f, 3f) else 1f
-                val input = if (factor > 1.01f) {
-                    Bitmap.createScaledBitmap(base, (areaW * factor).toInt(), (areaH * factor).toInt(), true)
+                val targetScale = if (enlarge) (900f / maxOf(areaW, areaH)).coerceIn(1f, 3f) else 1f
+                val areaPixels = areaW.toLong() * areaH.toLong()
+                val budgetScale = kotlin.math.sqrt(maxOcrRegionPixels.toDouble() / areaPixels).toFloat()
+                // The same cap also downscales a huge hand selection; it is not only an enlargement cap.
+                val factor = min(targetScale, budgetScale).coerceAtLeast(0.05f)
+                val input = if (kotlin.math.abs(factor - 1f) > 0.01f) {
+                    Bitmap.createScaledBitmap(
+                        base,
+                        max(16, (areaW * factor).roundToInt()),
+                        max(16, (areaH * factor).roundToInt()),
+                        true,
+                    )
                 } else {
                     base
                 }
@@ -1394,9 +1403,14 @@ object PageTranslationService {
             val longest = max(region.width(), region.height()).toFloat()
             // Small lettering is enlarged up to 3x, never past the pixel budget of one region.
             val budget = kotlin.math.sqrt(maxOcrRegionPixels.toDouble() / (region.width().toLong() * region.height())).toFloat()
-            val factor = min(min(REGION_TARGET_SIDE / longest, REGION_MAX_ENLARGE), budget).coerceAtLeast(1f)
-            val input = if (factor > 1.01f) {
-                Bitmap.createScaledBitmap(base, (region.width() * factor).toInt(), (region.height() * factor).toInt(), true)
+            val factor = min(min(REGION_TARGET_SIDE / longest, REGION_MAX_ENLARGE), budget).coerceAtLeast(0.05f)
+            val input = if (kotlin.math.abs(factor - 1f) > 0.01f) {
+                Bitmap.createScaledBitmap(
+                    base,
+                    max(16, (region.width() * factor).roundToInt()),
+                    max(16, (region.height() * factor).roundToInt()),
+                    true,
+                )
             } else {
                 base
             }
