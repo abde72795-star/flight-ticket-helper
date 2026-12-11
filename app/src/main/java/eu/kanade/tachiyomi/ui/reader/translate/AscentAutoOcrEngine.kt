@@ -18,7 +18,7 @@ import kotlinx.coroutines.CancellationException
  */
 class AscentAutoOcrEngine(
     private val mlKit: OcrEngine,
-    private val paddleV5: PaddleOcrEngine,
+    private val paddleV5: ResidualOcrEngine,
 ) : OcrEngine {
     override val id = "ascent-residual-mlkit-first-ppocr-script-r2"
 
