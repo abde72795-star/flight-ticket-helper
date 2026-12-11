@@ -1407,7 +1407,7 @@ object PageTranslationService {
             val h = if (last) bitmap.height - y else STRIP_HEIGHT + STRIP_OVERLAP
             val strip = if (y == 0 && last) bitmap else Bitmap.createBitmap(bitmap, 0, y, bitmap.width, h)
             try {
-                val boxes = paddleOcr.locate(strip) ?: return null
+                val boxes = paddleOcr.locate(strip, source) ?: return null
                 val keepFrom = if (y > 0) STRIP_OVERLAP / 2 else 0
                 val keepTo = if (last) h else h - STRIP_OVERLAP / 2
                 boxes.filter { it.centerY() in keepFrom until keepTo }.forEach { located.add(Rect(it).apply { offset(0, y) }) }
