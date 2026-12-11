@@ -33,6 +33,7 @@ class AscentAutoOcrEngine(
         val mlKitBlocks: Int,
         val ppOcrBlocks: Int,
         val calls: Int,
+        val ppOcrDetails: String?,
         val failures: List<String>,
     )
 
@@ -67,6 +68,7 @@ class AscentAutoOcrEngine(
                 mlKitBlocks = decisions.sumOf { it.mlKitBlocks },
                 ppOcrBlocks = decisions.sumOf { it.ppOcrBlocks },
                 calls = decisions.sumOf { it.calls },
+                ppOcrDetails = decisions.mapNotNull { it.ppOcrDetails }.distinct().joinToString(" || ").ifEmpty { null },
                 failures = decisions.flatMap { it.failures }.distinct(),
             )
         }
@@ -133,6 +135,7 @@ class AscentAutoOcrEngine(
                                     mlKitBlocks = 0,
                                     ppOcrBlocks = 0,
                                     calls = 1,
+                                    ppOcrDetails = paddleV5.latestOcrDiagnostics?.asReportLine(),
                                     failures = failures.toList(),
                                 ),
                             )
@@ -154,6 +157,7 @@ class AscentAutoOcrEngine(
                     mlKitBlocks = mlKitBlocks.size,
                     ppOcrBlocks = ppBlocks.size,
                     calls = 1,
+                    ppOcrDetails = paddleV5.latestOcrDiagnostics?.asReportLine(),
                     failures = failures.toList(),
                 ))
                 return combined
@@ -175,6 +179,7 @@ class AscentAutoOcrEngine(
                 mlKitBlocks = 0,
                 ppOcrBlocks = 0,
                 calls = 1,
+                ppOcrDetails = paddleV5.latestOcrDiagnostics?.asReportLine(),
                 failures = failures.toList(),
             ))
             throw PageTranslationException(failures.joinToString("; "), error)
@@ -191,6 +196,7 @@ class AscentAutoOcrEngine(
             mlKitBlocks = 0,
             ppOcrBlocks = ppBlocks.size,
             calls = 1,
+            ppOcrDetails = paddleV5.latestOcrDiagnostics?.asReportLine(),
             failures = failures.toList(),
         ))
         return ppBlocks
