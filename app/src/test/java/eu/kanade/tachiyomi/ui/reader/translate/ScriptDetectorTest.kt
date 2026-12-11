@@ -19,8 +19,11 @@ class ScriptDetectorTest {
     @Test
     fun `language aliases resolve supported bundled script recognisers`() {
         ScriptDetector.forLanguage("ja-JP") shouldBe Script.JAPANESE
+        ScriptDetector.forLanguage("japan") shouldBe Script.JAPANESE
         ScriptDetector.forLanguage("ko-KR") shouldBe Script.KOREAN
+        ScriptDetector.forLanguage("korean") shouldBe Script.KOREAN
         ScriptDetector.forLanguage("zh-Hant") shouldBe Script.CHINESE
+        ScriptDetector.forLanguage("ch") shouldBe Script.CHINESE
         ScriptDetector.forLanguage("ar-SA") shouldBe Script.ARABIC
         ScriptDetector.forLanguage("en-US") shouldBe Script.LATIN
     }
