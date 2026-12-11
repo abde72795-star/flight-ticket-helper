@@ -489,14 +489,6 @@ class PaddleOcrEngine(
         cause: Throwable? = null,
     ) : Exception("OCR model $repo could not be loaded; retry in ${retryInMs / 1000}s", cause)
 
-    private companion object {
-        const val MAX_RESIDENT_RECOGNISERS = 2
-        const val MAX_RESIDENT_SESSIONS = MAX_RESIDENT_RECOGNISERS + 1
-        const val MODEL_RETRY_INITIAL_MS = 30_000L
-        const val MODEL_RETRY_MAX_MS = 600_000L
-        const val MEMORY_RELEASE_INTERVAL_MS = 60_000L
-    }
-
     /** Uses bundled assets when present; otherwise downloads each model once into app storage. */
     private fun file(repo: String, name: String): File {
         val target = File(directory, "${repo.substringAfter('/')}/$name")
@@ -546,6 +538,11 @@ class PaddleOcrEngine(
 
     private companion object {
         const val MIN_MODEL_FILE_BYTES = 64L
+        const val MAX_RESIDENT_RECOGNISERS = 2
+        const val MAX_RESIDENT_SESSIONS = MAX_RESIDENT_RECOGNISERS + 1
+        const val MODEL_RETRY_INITIAL_MS = 30_000L
+        const val MODEL_RETRY_MAX_MS = 600_000L
+        const val MEMORY_RELEASE_INTERVAL_MS = 60_000L
         const val DET_MAX_SIDE = 1280
         const val MANGA_DET_MAX_SIDE = 960
 
