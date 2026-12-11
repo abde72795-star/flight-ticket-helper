@@ -15,8 +15,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
@@ -25,9 +25,9 @@ import okhttp3.Request
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
+import java.nio.FloatBuffer
 import java.util.LinkedHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.nio.FloatBuffer
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -743,7 +743,7 @@ class PaddleOcrEngine(
         internal fun shouldReleaseForTrimMemory(): Boolean =
             SystemClock.elapsedRealtime() - lastSessionUseAtMs > 30_000L
 
-        const val MIN_MODEL_BYTES = 32L
+        const val MIN_MODEL_BYTES = 1_024L
         const val MIN_DICTIONARY_ENTRIES = 16
         const val DET_MAX_SIDE = 1280
         const val MANGA_DET_MAX_SIDE = 960
