@@ -199,6 +199,7 @@ enum class OcrScheduleMode(val id: String) {
 }
 
 enum class OcrEngineMode(val id: String) {
+    ASCENT_AUTO("ascent-auto"),
     PADDLE("paddle"),
     PADDLE_V6_TINY_QUICK("paddle-v6-tiny-quick"),
     PADDLE_V6_TINY_DETECTOR("paddle-v6-tiny-detector"),

@@ -15,6 +15,7 @@ import okhttp3.Request
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
+import java.util.LinkedHashMap
 import java.nio.FloatBuffer
 import kotlin.math.ceil
 import kotlin.math.max
@@ -46,7 +47,10 @@ class PaddleOcrEngine(
     }
 
     private val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
-    private val sessions = HashMap<String, OrtSession>()
+    // Keep the detector plus only the active script recogniser resident.
+    // Ascent's decompiled manager caps cached recognisers at two and closes evicted sessions.
+    private val sessions = LinkedHashMap<String, OrtSession>(4, 0.75f, true)
+    private var detectorSessionKey: String? = null
     private val dictionaries = HashMap<String, List<String>>()
     private val lock = Mutex()
 
@@ -325,18 +329,39 @@ class PaddleOcrEngine(
 
     private fun session(repo: String, modelPath: String = "inference.onnx"): OrtSession {
         val key = "$repo/$modelPath"
-        return sessions.getOrPut(key) {
-            OrtSession.SessionOptions().use { options ->
-                // Mobile pages are processed as many small recognition crops. Two ORT
-                // workers under-utilise modern multi-core phones; cap the pool to avoid
-                // thermal/battery spikes while allowing the detector and CTC recogniser
-                // to use the available big/little CPU cores.
-                val cpuThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-                options.setIntraOpNumThreads(cpuThreads)
-                options.setInterOpNumThreads(1)
-                options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                env.createSession(file(repo, modelPath).absolutePath, options)
-            }
+        sessions[key]?.let { return it }
+        val created = OrtSession.SessionOptions().use { options ->
+            val cpuThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+            options.setIntraOpNumThreads(cpuThreads)
+            options.setInterOpNumThreads(1)
+            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            env.createSession(file(repo, modelPath).absolutePath, options)
+        }
+        val detectorRepo = when (profile) {
+            PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
+            PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
+            PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
+            else -> PaddleOcrMath.DET_REPO
+        }
+        val isDetector = modelPath.startsWith("det/") || repo == detectorRepo
+        if (isDetector) detectorSessionKey = key
+        sessions[key] = created
+        while (sessions.size > 2) {
+            val victim = sessions.keys.firstOrNull { it != detectorSessionKey && it != key }
+                ?: sessions.keys.firstOrNull { it != detectorSessionKey }
+                ?: break
+            sessions.remove(victim)?.close()
+        }
+        return created
+    }
+
+    /** Release ONNX sessions after severe memory pressure or when this engine is retired. */
+    suspend fun releaseSessions() {
+        lock.withLock {
+            sessions.values.forEach { runCatching { it.close() } }
+            sessions.clear()
+            dictionaries.clear()
+            detectorSessionKey = null
         }
     }
 

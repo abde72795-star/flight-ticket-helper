@@ -1,0 +1,59 @@
+package eu.kanade.tachiyomi.ui.reader.translate
+
+import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Test
+
+class OcrLanguageProfilesTest {
+    @Test
+    fun `Arabic script languages use the Arabic family recogniser`() {
+        val expected = "PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx"
+        listOf("ar", "fa", "ug", "ur", "ps", "ku", "sd", "bal", "ar-SA").forEach {
+            OcrLanguageProfiles.recognitionRepository(it, false) shouldBe expected
+        }
+    }
+
+    @Test
+    fun `East Slavic languages use their dedicated recogniser`() {
+        val expected = "PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx"
+        listOf("ru", "uk", "be").forEach {
+            OcrLanguageProfiles.recognitionRepository(it, false) shouldBe expected
+        }
+    }
+
+    @Test
+    fun `other script families select their specialised recognisers`() {
+        OcrLanguageProfiles.recognitionRepository("ko", false) shouldBe "PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("bg", false) shouldBe "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("el", false) shouldBe "PaddlePaddle/el_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("th", false) shouldBe "PaddlePaddle/th_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("hi", false) shouldBe "PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("ta", false) shouldBe "PaddlePaddle/ta_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("te", false) shouldBe "PaddlePaddle/te_PP-OCRv5_mobile_rec_onnx"
+    }
+
+    @Test
+    fun `Latin languages share the Latin recogniser`() {
+        val expected = "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
+        listOf("fr", "de", "es", "pt", "it", "tr", "id", "vi", "nl", "pl", "af", "ca", "uz", "rs_latin").forEach {
+            OcrLanguageProfiles.recognitionRepository(it, false) shouldBe expected
+        }
+    }
+
+    @Test
+    fun `English has a dedicated V5 head while CJK uses the selected default`() {
+        OcrLanguageProfiles.recognitionRepository("en", true) shouldBe "PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("ja", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
+        OcrLanguageProfiles.recognitionRepository("zh", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
+        OcrLanguageProfiles.recognitionRepository("auto", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
+        OcrLanguageProfiles.recognitionRepository("ja", true) shouldBe PaddleOcrMath.V5_DEFAULT_REC_REPO
+    }
+
+    @Test
+    fun `explicit script subtags override ambiguous language defaults`() {
+        OcrLanguageProfiles.recognitionRepository("ku-Arab", false) shouldBe "PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("ku-Latn", false) shouldBe "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("sr-Latn", false) shouldBe "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("sr-Cyrl", false) shouldBe "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("uz-Cyrl", false) shouldBe "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
+    }
+}
