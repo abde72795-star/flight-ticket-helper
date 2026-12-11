@@ -20,18 +20,27 @@ static std::mutex g_mutex;
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "KodomoPP-OCRv5-NCNN", __VA_ARGS__)
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_eu_kanade_tachiyomi_ui_reader_translate_NcnnPaddleOcrEngine_nativeInit(JNIEnv* env, jobject, jobject assetManager)
+Java_eu_kanade_tachiyomi_ui_reader_translate_NcnnPaddleOcrEngine_nativeInit(JNIEnv* env, jobject, jstring modelDirectory)
 {
     std::lock_guard<std::mutex> guard(g_mutex);
     if (g_ocr) return JNI_TRUE;
-    AAssetManager* manager = AAssetManager_fromJava(env, assetManager);
-    if (!manager) return JNI_FALSE;
+    if (!modelDirectory) return JNI_FALSE;
+
+    const char* rawDirectory = env->GetStringUTFChars(modelDirectory, nullptr);
+    if (!rawDirectory) return JNI_FALSE;
+    const std::string directory(rawDirectory);
+    env->ReleaseStringUTFChars(modelDirectory, rawDirectory);
+
+    const std::string detParam = directory + "/PP_OCRv5_mobile_det.ncnn.param";
+    const std::string detModel = directory + "/PP_OCRv5_mobile_det.ncnn.bin";
+    const std::string recParam = directory + "/PP_OCRv5_mobile_rec.ncnn.param";
+    const std::string recModel = directory + "/PP_OCRv5_mobile_rec.ncnn.bin";
+
     std::unique_ptr<PPOCRv5> candidate(new PPOCRv5());
-    int rc = candidate->load(manager,
-        "ppocrv5_ncnn/PP_OCRv5_mobile_det.ncnn.param",
-        "ppocrv5_ncnn/PP_OCRv5_mobile_det.ncnn.bin",
-        "ppocrv5_ncnn/PP_OCRv5_mobile_rec.ncnn.param",
-        "ppocrv5_ncnn/PP_OCRv5_mobile_rec.ncnn.bin", false, false);
+    // The C++ path-based loader keeps model files outside the APK, in app-private storage.
+    int rc = candidate->load(
+        detParam.c_str(), detModel.c_str(),
+        recParam.c_str(), recModel.c_str(), false, false);
     if (rc != 0) { LOGE("model load failed: %d", rc); return JNI_FALSE; }
     // KMK: strips are read at their own resolution (up to 2048 px), like the ONNX engine.
     candidate->set_target_size(2048);
