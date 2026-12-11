@@ -35,7 +35,7 @@ class PaddleOcrEngine(
     private val profile: PaddleOcrModelProfile = PaddleOcrModelProfile.V6,
     private val fallbackOnEmpty: Boolean = true,
     private val confidenceThresholdPercent: () -> Int = { 0 },
-) : OcrEngine {
+) : UncoveredOcrEngine {
 
     override val id = when (profile) {
         PaddleOcrModelProfile.V5_MOBILE -> "pp-ocrv5-mobile-onnx-r3"
