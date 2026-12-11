@@ -649,7 +649,7 @@ object PageTranslationService {
                     paddle?.orientationLog = StringBuilder()
                     val diagnosticStarted = SystemClock.elapsedRealtime()
                     // KMK <--
-                    var quickSmallAttempted = false
+                    var quickAccurateAttempted = false
                     var accurateFullPageRetryAttempted = false
                     // KMK: the retranslate button reads with the full engine at the most accurate level, exhaustively.
                     // KMK -->
@@ -692,8 +692,13 @@ object PageTranslationService {
                         if (!accurateRetranslate && quickPage) {
                             // Ascent-style quick → accurate recovery: retain Tiny Quick's good boxes,
                             // then let the larger recogniser read only the regions it did not cover.
-                            quickSmallAttempted = true
-                            val accurateMisses = paddleSmallOcr.recogniseUncovered(bitmap, ocrLanguage, lines)
+                            quickAccurateAttempted = true
+                            val quickAccurateEngine = if (OcrLanguageProfiles.prefersManga(ocrLanguage, lines)) {
+                                paddleMangaOcr
+                            } else {
+                                paddleSmallOcr
+                            }
+                            val accurateMisses = quickAccurateEngine.recogniseUncovered(bitmap, ocrLanguage, lines)
                             if (accurateMisses != null) {
                                 lines = PaddleOcrMath.orderBlocks(lines + accurateMisses)
                             } else {
@@ -727,7 +732,7 @@ object PageTranslationService {
                         "\n== OCR MODEL DETAILS ==\n" + modelReports.joinToString("\n")
                     }
                     val retryReport = buildString {
-                        if (quickSmallAttempted) append("\nquick_to_small=performed")
+                        if (quickAccurateAttempted) append("\nquick_to_accurate=performed")
                         if (accurateFullPageRetryAttempted) append("\naccurate_full_page_retry=performed")
                     }
                     // The report is made before grouping, which may change the blocks it is given.
