@@ -105,18 +105,36 @@ class PaddleOcrEngine(
         alreadyRead: List<TextBlock>,
     ): List<TextBlock> = execute(bitmap, sourceLanguage, alreadyRead, useFallback = false)
 
+    /**
+     * Run the PP-OCRv6 Tiny recognition head with this engine's detector, environment,
+     * LRU and memory lifecycle. Auto uses it only for English, then the V5 head reads
+     * any detector regions still uncovered.
+     */
+    override suspend fun recogniseQuickUncovered(
+        bitmap: Bitmap,
+        sourceLanguage: String,
+        alreadyRead: List<TextBlock>,
+    ): List<TextBlock> = execute(
+        bitmap,
+        sourceLanguage,
+        alreadyRead,
+        useFallback = false,
+        recognizerOverride = PaddleOcrMath.DEFAULT_REC_REPO,
+    )
+
     private suspend fun execute(
         bitmap: Bitmap,
         sourceLanguage: String,
         alreadyRead: List<TextBlock>?,
         useFallback: Boolean,
+        recognizerOverride: String? = null,
     ): List<TextBlock> {
         if (runtimeUnavailable) {
             val error = IllegalStateException("ONNX Runtime is unavailable in this process")
             return if (useFallback) fallback.recognise(bitmap, sourceLanguage) else throw error
         }
         return try {
-            lock.withLock { withIOContext { run(bitmap, sourceLanguage, alreadyRead) } }
+            lock.withLock { withIOContext { run(bitmap, sourceLanguage, alreadyRead, recognizerOverride) } }
         } catch (error: CancellationException) {
             throw error
         } catch (error: OutOfMemoryError) {
@@ -151,6 +169,7 @@ class PaddleOcrEngine(
         bitmap: Bitmap,
         language: String,
         alreadyRead: List<TextBlock>? = null,
+        recognizerOverride: String? = null,
     ): List<TextBlock> {
         val detRepo = when (profile) {
             PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
@@ -158,7 +177,7 @@ class PaddleOcrEngine(
             PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
             else -> PaddleOcrMath.DET_REPO
         }
-        val recRepo = when (profile) {
+        val recRepo = recognizerOverride ?: when (profile) {
             PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
             PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_REC_REPO
             PaddleOcrModelProfile.V6_TINY_DETECTOR -> PaddleOcrMath.DEFAULT_REC_REPO.replace("tiny", "small")
