@@ -23,7 +23,7 @@ internal object OcrLanguageProfiles {
     private val eastSlavicLanguages = setOf("ru", "uk", "be")
 
     private val cyrillicLanguages = setOf(
-        "rs_cyrillic", "bg", "mn", "ab", "ady", "kbd", "av", "dar", "inh", "ce", "lki", "lez",
+        "rs_cyrillic", "sr", "bg", "mn", "ab", "ady", "kbd", "av", "dar", "inh", "ce", "lki", "lez",
         "tab", "kk", "ky", "tg", "mk", "tt", "cv", "ba", "mhr", "mo", "udm", "kv", "os", "bua",
         "xal", "tyv", "sah", "kaa",
     )
