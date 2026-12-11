@@ -42,7 +42,7 @@ class PaddleOcrEngine(
     private val profile: PaddleOcrModelProfile = PaddleOcrModelProfile.V6,
     private val fallbackOnEmpty: Boolean = true,
     private val confidenceThresholdPercent: () -> Int = { 0 },
-) : OcrEngine {
+) : ResidualOcrEngine {
 
     override val id = when (profile) {
         PaddleOcrModelProfile.V5_MOBILE -> "pp-ocrv5-mobile-onnx-r3"
@@ -90,7 +90,7 @@ class PaddleOcrEngine(
      * the page but only runs its script recogniser on boxes not covered by those readings.
      * Empty ML Kit output deliberately means all valid PP detector boxes are residual.
      */
-    suspend fun recogniseUncovered(
+    override suspend fun recogniseUncovered(
         bitmap: Bitmap,
         sourceLanguage: String,
         alreadyRead: List<TextBlock>,
