@@ -73,6 +73,8 @@ object ScriptDetector {
     /** Resolve the OCR script from a BCP-47 language tag; explicit script subtags win. */
     fun forLanguage(languageTag: String): Script {
         val normalized = languageTag.trim().lowercase().replace('_', '-')
+        if (normalized in setOf("rs-latin", "rs-latn", "sr-latn")) return Script.LATIN
+        if (normalized in setOf("rs-cyrillic", "rs-cyrl", "sr-cyrl", "sr")) return Script.CYRILLIC
         val parts = normalized.split('-').filter { it.isNotBlank() }
         val language = parts.firstOrNull().orEmpty()
         when (parts.firstOrNull { it.length == 4 }) {
@@ -102,7 +104,7 @@ object ScriptDetector {
             "te" -> Script.TELUGU
             "he", "yi" -> Script.HEBREW
             "auto" -> Script.OTHER
-            else -> Script.LATIN
+            else -> Script.OTHER
         }
     }
 
