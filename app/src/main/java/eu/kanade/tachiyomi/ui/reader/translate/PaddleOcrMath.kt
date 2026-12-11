@@ -18,6 +18,17 @@ object PaddleOcrMath {
     const val MANGA_REPO = "neavo/PP-OCRv6-Manga"
     const val MANGA_REVISION = "851eb0e"
 
+    /**
+     * Distinguish Manga's detector and recogniser even though both live in one repository.
+     * Other profiles use the repository identity because both model filenames are inference.onnx.
+     */
+    internal fun isDetectorSession(repository: String, detectorRepository: String, modelPath: String): Boolean =
+        when {
+            modelPath.startsWith("det/") -> true
+            modelPath.startsWith("rec/") -> false
+            else -> repository == detectorRepository
+        }
+
     /** Language-to-recogniser routing is centralised and unit-tested; it never changes the user's engine choice. */
     fun recognitionRepo(language: String, mobileV5: Boolean = false): String =
         OcrLanguageProfiles.recognitionRepository(language, mobileV5)
