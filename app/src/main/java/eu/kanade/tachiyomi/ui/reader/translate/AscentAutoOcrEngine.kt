@@ -148,7 +148,7 @@ class AscentAutoOcrEngine(
 
                 val combined = mergeWithoutDuplicates(mlKitBlocks, ppBlocks)
                 recordDecision(Decision(
-                    engineId = if (ppBlocks.isEmpty()) mlKit.id else "${mlKit.id}+${paddleV5.id}",
+                    engineId = if (ppBlocks.isEmpty()) mlKit.id else "${mlKit.id}+${ppEngine.id}",
                     reason = when {
                         failures.isNotEmpty() -> "ML Kit results retained; PP-OCR attempted missing-region recovery with fallback."
                         ppBlocks.isEmpty() -> "ML Kit completed; PP-OCR found no additional uncovered text."
@@ -166,8 +166,9 @@ class AscentAutoOcrEngine(
             failures += "ML Kit was previously marked unavailable for this process."
         }
 
+        val ppEngine = selectPaddleEngine(sourceLanguage, emptyList())
         val ppBlocks = try {
-            paddleV5.recognise(bitmap, sourceLanguage)
+            ppEngine.recognise(bitmap, sourceLanguage)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
@@ -187,9 +188,9 @@ class AscentAutoOcrEngine(
         recordDecision(Decision(
             engineId = if (ppBlocks.isEmpty()) "none" else ppEngine.id,
             reason = if (ppBlocks.isEmpty()) {
-                "ML Kit unavailable; PP-OCRv5 completed but returned no text."
+                "ML Kit unavailable; ${ppEngine.id} completed but returned no text."
             } else {
-                "ML Kit unavailable; PP-OCRv5 read the complete page using the language-specific recogniser."
+                "ML Kit unavailable; ${ppEngine.id} read the complete page using the language/script-specific recogniser."
             },
             elapsedMs = SystemClock.elapsedRealtime() - started,
             mlKitBlocks = 0,
