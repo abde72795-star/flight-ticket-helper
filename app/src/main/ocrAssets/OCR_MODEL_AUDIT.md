@@ -8,7 +8,7 @@ Reviewed against the model cards and the Android implementation used by this bra
 |---|---|---|---|
 | PP-OCRv6 Tiny (ONNX) | PP-OCRv6 tiny detector + language-selected recognizer | Lightweight general printed text; language-specific recognition is selected by source language | Not the manga-specialised profile; tiny is not the preferred Japanese vertical-text path |
 | PP-OCRv5 Mobile (ONNX) | PP-OCRv5 mobile detector + language-selected recognizer | Multilingual text, handwriting, rotated/vertical lines; includes an Arabic/Persian/Urdu-family recognizer | General mobile model, not a guarantee for heavily distorted or decorative lettering |
-| PP-OCRv6 Manga (ONNX) | Kellenok PP-OCRv6 Manga detector + recognizer, revision v0.3 | Japanese and Chinese manga/manhua/webtoon text, including vertical columns | Not an Arabic recognizer; published SFX results remain materially weaker than ordinary text |
+| PP-OCRv6 Manga (ONNX FP32) | `neavo/PP-OCRv6-Manga` pinned revision `851eb0e`; `det/manga_det.onnx` + `rec/manga_rec.onnx` + dictionary | Japanese and Chinese manga/manhua/webtoon text, including vertical columns | CPU-compatible FP32; not an Arabic recognizer; published SFX results remain materially weaker than ordinary text |
 | PP-OCRv5 Mobile (NCNN) | nihui Android NCNN detector/recognizer assets | Local CPU inference on supported native ABI | Current native dictionary/model package is not the language-specific Arabic ONNX recognizer |
 | Google ML Kit | Latin, Chinese, Japanese and Korean recognizers | Existing bundled manual engine | Not manga-specialised; retry preprocessing is heuristic, not a trained style model |
 
@@ -20,12 +20,12 @@ Reviewed against the model cards and the Android implementation used by this bra
 - The build workflow downloads only native NCNN/OpenCV runtime dependencies and the NCNN character dictionary. It does not package OCR detector or recogniser weight files.
 - PP-OCRv5 NCNN model files are fetched on first use into `files/ocr-models/ppocrv5-ncnn`; ONNX models are fetched on first use into their engine-specific `files/paddle_ocr_*` directories. Both paths download to `.part`, verify a minimum file size, and publish only after a successful download.
 - Model weights are not embedded in the APK. Once downloaded, they are reused from app-private storage for offline inference.
-- The manga model is pinned to `v0.3`; other Hugging Face model URLs currently resolve `main`, so upstream weights can change independently of app source. Pinning every revision should be a separate verified change, not guessed from a model name.
+- The Manga model is pinned to the verified FP32 mirror commit `851eb0e`, synced from Kellenok PP-OCRv6 Manga v0.3. The PP-OCRv5/v6 Tiny/Small repositories currently resolve `main`; their actual repo/file presence has been checked, but the content can change upstream until per-file SHA-256 pins are added.
 
 ## Licensing and attribution
 
 - PaddlePaddle PP-OCRv5 and PP-OCRv6 model cards declare Apache-2.0.
-- Kellenok PP-OCRv6 Manga declares Apache-2.0.
+- The `neavo/PP-OCRv6-Manga` mirror declares Apache-2.0 and identifies its pinned Kellenok v0.3 source commit.
 - The PP-OCRv5 NCNN adaptation is attributed to `nihui/ncnn-android-ppocrv5`; its README identifies the model family as Apache-2.0, NCNN as BSD-3-Clause, and opencv-mobile as Apache-2.0.
 - Preserve upstream attribution and license notices when redistributing the APK.
 
@@ -42,5 +42,5 @@ The accuracy work in this pass is selective same-engine recovery for empty or we
 - https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx
 - https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx
 - https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx
-- https://huggingface.co/Kellenok/PP-OCRv6_manga
+- https://huggingface.co/neavo/PP-OCRv6-Manga/tree/851eb0e
 - https://github.com/nihui/ncnn-android-ppocrv5
