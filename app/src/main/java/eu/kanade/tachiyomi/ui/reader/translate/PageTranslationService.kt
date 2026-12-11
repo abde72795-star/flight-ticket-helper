@@ -649,7 +649,8 @@ object PageTranslationService {
                     paddle?.orientationLog = StringBuilder()
                     val diagnosticStarted = SystemClock.elapsedRealtime()
                     // KMK <--
-                    var accurateFallbackAttempted = false
+                    var quickSmallAttempted = false
+                    var accurateFullPageRetryAttempted = false
                     // KMK: the retranslate button reads with the full engine at the most accurate level, exhaustively.
                     // KMK -->
                     val readLevel = if (accurateRetranslate) OCR_LEVEL_ACCURATE else scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel()
@@ -661,52 +662,64 @@ object PageTranslationService {
                         gate.acquire(priority)
                         gateHeld = true
                     }
-                    // Region-first: a quick detector finds where lettering is, then each region is cropped,
-                    // enlarged and read alone, as a hand-drawn selection is. The whole-page pass is kept for
-                    // the exhaustive retranslate button and for when the locator finds nothing.
+                    // Each page owns its diagnostics collector. OCR may yield between regions while
+                    // another prefetched page runs, so counters must not live on the shared engine.
+                    val autoDiagnostics = AscentAutoOcrEngine.DiagnosticCollector()
                     var regionCount = 0
-                    val byRegions = if (accurateRetranslate) {
-                        null
-                    } else {
-                        recogniseByRegions(bitmap, ocrLanguage, readLevel, readEngine, yieldGate)?.also { regionCount = it.second }?.first
-                    }
-                    var recognisedLines = byRegions ?: recogniseWithRetry(
-                        bitmap,
-                        ocrLanguage,
-                        readLevel,
-                        readEngine,
-                        exhaustive = accurateRetranslate,
-                        betweenStrips = yieldGate,
-                    )
-                    // KMK <--
-                    if (!accurateRetranslate && quickPage) {
-                        // Ascent-style quick → accurate recovery: retain Tiny Quick's good boxes,
-                        // then let the larger recogniser read only the regions it did not cover.
-                        accurateFallbackAttempted = true
-                        val quickBlocks = recognisedLines
-                        val accurateMisses = paddleSmallOcr.recogniseUncovered(bitmap, ocrLanguage, quickBlocks)
-                        if (accurateMisses != null) {
-                            recognisedLines = PaddleOcrMath.orderBlocks(quickBlocks + accurateMisses)
+                    val recognisedLines = withContext(autoDiagnostics) {
+                        // Region-first: a quick detector finds where lettering is, then each region is cropped,
+                        // enlarged and read alone, as a hand-drawn selection is. The whole-page pass is kept for
+                        // the exhaustive retranslate button and for when the locator finds nothing.
+                        val byRegions = if (accurateRetranslate) {
+                            null
                         } else {
-                            // A missing/corrupt Small model must not turn a quick partial read into a
-                            // silently incomplete page. Retry the selected Auto engine on the whole page.
-                            recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr) {}
+                            recogniseByRegions(bitmap, ocrLanguage, readLevel, readEngine, yieldGate)
+                                ?.also { regionCount = it.second }
+                                ?.first
                         }
-                        if (filterOcr(bitmap, recognisedLines).isEmpty()) {
-                            recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr) {}
+                        var lines = byRegions ?: recogniseWithRetry(
+                            bitmap,
+                            ocrLanguage,
+                            readLevel,
+                            readEngine,
+                            exhaustive = accurateRetranslate,
+                            betweenStrips = yieldGate,
+                        )
+                        if (!accurateRetranslate && quickPage) {
+                            // Ascent-style quick → accurate recovery: retain Tiny Quick's good boxes,
+                            // then let the larger recogniser read only the regions it did not cover.
+                            quickSmallAttempted = true
+                            val accurateMisses = paddleSmallOcr.recogniseUncovered(bitmap, ocrLanguage, lines)
+                            if (accurateMisses != null) {
+                                lines = PaddleOcrMath.orderBlocks(lines + accurateMisses)
+                            } else {
+                                // A missing/corrupt Small model must not turn a quick partial read into a
+                                // silently incomplete page. Retry the selected Auto engine on the whole page.
+                                accurateFullPageRetryAttempted = true
+                                lines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr) {}
+                            }
+                            if (filterOcr(bitmap, lines).isEmpty()) {
+                                accurateFullPageRetryAttempted = true
+                                lines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr) {}
+                            }
                         }
+                        lines
                     }
+                    // KMK <--
                     // KMK -->
                     val diagnosticMs = SystemClock.elapsedRealtime() - diagnosticStarted
                     val orientations = paddle?.orientationLog?.toString().orEmpty()
                     paddle?.orientationLog = null
-                    val autoDecision = (scanOcr as? AscentAutoOcrEngine)?.lastDecision
+                    val autoDecision = autoDiagnostics.summary()
                     val autoReport = autoDecision?.let {
-                        "\n== AUTO ROUTE ==\nengine=${it.engineId} elapsed=${it.elapsedMs}ms " +
+                        "\n== AUTO ROUTE ==\nengine=${it.engineId} calls=${it.calls} elapsed=${it.elapsedMs}ms " +
                             "mlkit_blocks=${it.mlKitBlocks} ppocr_blocks=${it.ppOcrBlocks} " +
                             "reason=${it.reason}\nfailures=${it.failures.joinToString(" | ")}"
                     }.orEmpty()
-                    val retryReport = if (accurateFallbackAttempted) "\naccurate_retry=performed" else ""
+                    val retryReport = buildString {
+                        if (quickSmallAttempted) append("\nquick_to_small=performed")
+                        if (accurateFullPageRetryAttempted) append("\naccurate_full_page_retry=performed")
+                    }
                     // The report is made before grouping, which may change the blocks it is given.
                     val rawReport = if (diagnose) {
                         "engine=${scanOcr.id} lang=$ocrLanguage level=${ocrLevel()} regions=$regionCount ${bitmap.width}x${bitmap.height} " +
