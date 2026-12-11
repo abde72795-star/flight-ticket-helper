@@ -665,8 +665,9 @@ object PageTranslationService {
                     // Each page owns its diagnostics collector. OCR may yield between regions while
                     // another prefetched page runs, so counters must not live on the shared engine.
                     val autoDiagnostics = AscentAutoOcrEngine.DiagnosticCollector()
+                    val modelDiagnostics = OcrRunDiagnosticsCollector()
                     var regionCount = 0
-                    val recognisedLines = withContext(autoDiagnostics) {
+                    val recognisedLines = withContext(autoDiagnostics + modelDiagnostics) {
                         // Region-first: a quick detector finds where lettering is, then each region is cropped,
                         // enlarged and read alone, as a hand-drawn selection is. The whole-page pass is kept for
                         // the exhaustive retranslate button and for when the locator finds nothing.
@@ -716,11 +717,9 @@ object PageTranslationService {
                             "mlkit_blocks=${it.mlKitBlocks} ppocr_blocks=${it.ppOcrBlocks} " +
                             "reason=${it.reason}\nfailures=${it.failures.joinToString(" | ")}"
                     }.orEmpty()
-                    val modelReports = buildList {
-                        (scanOcr as? PaddleOcrEngine)?.latestOcrDiagnostics?.asReportLine()?.let(::add)
-                        if (quickSmallAttempted) paddleSmallOcr.latestOcrDiagnostics?.asReportLine()?.let(::add)
-                        autoDecision?.ppOcrDetails?.let(::add)
-                    }.distinct()
+                    val modelReports = modelDiagnostics.snapshot()
+                        .map { it.asReportLine() }
+                        .distinct()
                     val modelReport = if (modelReports.isEmpty()) "" else {
                         "\n== OCR MODEL DETAILS ==\n" + modelReports.joinToString("\n")
                     }
