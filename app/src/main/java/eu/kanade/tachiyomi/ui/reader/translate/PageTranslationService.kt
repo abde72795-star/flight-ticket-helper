@@ -323,6 +323,9 @@ object PageTranslationService {
             confidenceThresholdPercent = { 0 })
     }
     private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcrV5) }
+    /** Last actual Auto OCR choice, exposed to the reader settings and diagnostics. */
+    val autoOcrDecisions: kotlinx.coroutines.flow.StateFlow<AscentAutoOcrEngine.Decision?>
+        get() = ascentAutoOcr.decisions
     private val ncnnOcr by lazy {
         // The shared postprocessor applies the user threshold after recognition.
         NcnnPaddleOcrEngine(application) { 0 }
