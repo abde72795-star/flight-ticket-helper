@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.os.Process
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
@@ -63,7 +64,15 @@ class PaddleOcrEngine(
         latestOcrDiagnostics = null
         val blocks = try {
             withMemoryRecovery {
-                lock.withLock { withIOContext { run(bitmap, sourceLanguage) } }
+                lock.withLock {
+                    withIOContext {
+                        run(bitmap, sourceLanguage).also {
+                            latestOcrDiagnostics?.let { diagnostics ->
+                                currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
+                            }
+                        }
+                    }
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -296,6 +305,9 @@ class PaddleOcrEngine(
                         recognisedBlocks = ordered.size,
                         partialPass = true,
                     )
+                    latestOcrDiagnostics?.let { diagnostics ->
+                        currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
+                    }
                     ordered
 
                 }
