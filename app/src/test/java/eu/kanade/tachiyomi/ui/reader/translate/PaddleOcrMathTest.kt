@@ -329,6 +329,30 @@ class PaddleOcrMathTest {
     }
 
     @Test
+    fun `already recognised detector boxes are excluded from residual OCR`() {
+        val candidate = PaddleOcrMath.RegionBounds(10, 10, 110, 40)
+        PaddleOcrMath.isAlreadyRecognised(
+            candidate,
+            listOf(PaddleOcrMath.RegionBounds(12, 12, 108, 38)),
+        ) shouldBe true
+        PaddleOcrMath.isAlreadyRecognised(
+            candidate,
+            listOf(PaddleOcrMath.RegionBounds(200, 200, 240, 240)),
+        ) shouldBe false
+    }
+
+    @Test
+    fun `adjacent recognised lines jointly cover a detector region without double counting`() {
+        val candidate = PaddleOcrMath.RegionBounds(0, 0, 100, 40)
+        val recognised = listOf(
+            PaddleOcrMath.RegionBounds(0, 0, 50, 40),
+            PaddleOcrMath.RegionBounds(50, 0, 100, 40),
+            PaddleOcrMath.RegionBounds(0, 0, 50, 40),
+        )
+        PaddleOcrMath.isAlreadyRecognised(candidate, recognised) shouldBe true
+    }
+
+    @Test
     fun `detection finds two regions and ignores noise`() {
         val w = 40
         val h = 20

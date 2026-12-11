@@ -55,5 +55,7 @@ class OcrLanguageProfilesTest {
         OcrLanguageProfiles.recognitionRepository("sr-Latn", false) shouldBe "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("sr-Cyrl", false) shouldBe "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("uz-Cyrl", false) shouldBe "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("rs_latin", false) shouldBe "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("rs-Latn", false) shouldBe "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
     }
 }

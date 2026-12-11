@@ -100,6 +100,73 @@ object PaddleOcrMath {
         val height get() = bottom - top
     }
 
+    data class RegionBounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        val width get() = (right - left).coerceAtLeast(0)
+        val height get() = (bottom - top).coerceAtLeast(0)
+        val area get() = width.toLong() * height.toLong()
+    }
+
+    /**
+     * Determines whether the ML Kit lines already cover a PP detector box.
+     * One strong line match is sufficient; otherwise calculate the union of all clipped
+     * intersections so two adjacent ML Kit lines can collectively cover one detector box.
+     */
+    fun isAlreadyRecognised(
+        candidate: RegionBounds,
+        recognised: List<RegionBounds>,
+        minimumCandidateCoverage: Float = 0.52f,
+        minimumSingleOverlap: Float = 0.62f,
+    ): Boolean {
+        if (candidate.area == 0L || recognised.isEmpty()) return false
+        val clips = recognised.mapNotNull { existing ->
+            val left = max(candidate.left, existing.left)
+            val top = max(candidate.top, existing.top)
+            val right = min(candidate.right, existing.right)
+            val bottom = min(candidate.bottom, existing.bottom)
+            if (right <= left || bottom <= top) null
+            else {
+                val clip = RegionBounds(left, top, right, bottom)
+                clip to existing.area
+            }
+        }
+        if (clips.isEmpty()) return false
+        if (clips.any { (clip, originalArea) ->
+                val denominator = min(candidate.area, originalArea)
+                denominator > 0L && clip.area.toFloat() / denominator >= minimumSingleOverlap
+            }
+        ) return true
+
+        val xEdges = clips.flatMap { listOf(it.first.left, it.first.right) }.distinct().sorted()
+        var unionArea = 0L
+        for (index in 0 until xEdges.lastIndex) {
+            val left = xEdges[index]
+            val right = xEdges[index + 1]
+            if (right <= left) continue
+            val intervals = clips.mapNotNull { (clip, _) ->
+                if (clip.left < right && clip.right > left) clip.top until clip.bottom else null
+            }.sortedBy { it.first }
+            if (intervals.isEmpty()) continue
+            var intervalStart = intervals.first().first
+            var intervalEnd = intervals.first().last + 1
+            var coveredHeight = 0L
+            for (interval in intervals.drop(1)) {
+                val nextStart = interval.first
+                val nextEnd = interval.last + 1
+                if (nextStart <= intervalEnd) intervalEnd = max(intervalEnd, nextEnd)
+                else {
+                    coveredHeight += (intervalEnd - intervalStart).toLong()
+                    intervalStart = nextStart
+                    intervalEnd = nextEnd
+                }
+            }
+            coveredHeight += (intervalEnd - intervalStart).toLong()
+            unionArea += (right - left).toLong() * coveredHeight
+        }
+        return unionArea.toFloat() / candidate.area >= minimumCandidateCoverage
+    }
+
+
+
     /**
      * Detect a real vertical-text layout without relying only on the number of boxes.
      * A manga page can contain just one or two long vertical columns among many horizontal

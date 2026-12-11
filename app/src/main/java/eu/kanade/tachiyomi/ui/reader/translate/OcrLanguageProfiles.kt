@@ -25,9 +25,13 @@ internal object OcrLanguageProfiles {
     fun recognitionRepository(language: String, mobileV5: Boolean): String {
         // Preserve the BCP-47 script subtag: a language name alone is not enough for
         // multilingual languages such as Kurdish, Serbian, Azerbaijani and Uzbek.
-        val subtags = language.lowercase().split('-', '_')
-        val code = subtags.firstOrNull().orEmpty()
-        val script = subtags.firstOrNull { it.length == 4 }
+        val normalized = language.trim().lowercase().replace('_', '-')
+        // Preserve the historical internal alias while accepting standard BCP-47 tags.
+        val legacyLatinSerbian = normalized == "rs-latin" || normalized == "rs-latn"
+        val subtags = normalized.split('-').filter { it.isNotBlank() }
+        val rawCode = subtags.firstOrNull().orEmpty()
+        val code = if (legacyLatinSerbian) "sr" else rawCode
+        val script = if (legacyLatinSerbian) "latn" else subtags.firstOrNull { it.length == 4 }
         val forcedFamily = when (script) {
             "arab" -> "arabic"
             "latn" -> "latin"
