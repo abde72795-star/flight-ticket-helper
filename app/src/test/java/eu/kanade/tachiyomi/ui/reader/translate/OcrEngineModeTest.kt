@@ -15,6 +15,7 @@ class OcrEngineModeTest {
     @Test
     fun `explicit manual selections remain manual`() {
         assertEquals(OcrEngineMode.PADDLE, OcrEngineMode.fromId("paddle"))
+        assertEquals(OcrEngineMode.PADDLE, OcrEngineMode.fromId("PADDLE"))
         assertEquals(OcrEngineMode.PADDLE_V5, OcrEngineMode.fromId("paddle-v5"))
         assertEquals(OcrEngineMode.MLKIT, OcrEngineMode.fromId("mlkit"))
         assertEquals(OcrEngineMode.NCNN, OcrEngineMode.fromId("ncnn"))
