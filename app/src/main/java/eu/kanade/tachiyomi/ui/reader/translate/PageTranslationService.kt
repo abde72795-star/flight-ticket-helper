@@ -716,6 +716,14 @@ object PageTranslationService {
                             "mlkit_blocks=${it.mlKitBlocks} ppocr_blocks=${it.ppOcrBlocks} " +
                             "reason=${it.reason}\nfailures=${it.failures.joinToString(" | ")}"
                     }.orEmpty()
+                    val modelReports = buildList {
+                        (scanOcr as? PaddleOcrEngine)?.latestOcrDiagnostics?.asReportLine()?.let(::add)
+                        if (quickSmallAttempted) paddleSmallOcr.latestOcrDiagnostics?.asReportLine()?.let(::add)
+                        autoDecision?.ppOcrDetails?.let(::add)
+                    }.distinct()
+                    val modelReport = if (modelReports.isEmpty()) "" else {
+                        "\n== OCR MODEL DETAILS ==\n" + modelReports.joinToString("\n")
+                    }
                     val retryReport = buildString {
                         if (quickSmallAttempted) append("\nquick_to_small=performed")
                         if (accurateFullPageRetryAttempted) append("\naccurate_full_page_retry=performed")
@@ -724,7 +732,7 @@ object PageTranslationService {
                     val rawReport = if (diagnose) {
                         "engine=${scanOcr.id} lang=$ocrLanguage level=${ocrLevel()} regions=$regionCount ${bitmap.width}x${bitmap.height} " +
                             "${diagnosticMs}ms region_pixel_budget=$maxOcrRegionPixels\n== RAW (${recognisedLines.size}) ==\n" + describeBlocks(recognisedLines) +
-                            autoReport + retryReport +
+                            autoReport + modelReport + retryReport +
                             if (orientations.isEmpty()) "" else "\n== ORIENTATIONS ==\n$orientations"
                     } else {
                         ""
