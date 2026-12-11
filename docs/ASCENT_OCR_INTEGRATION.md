@@ -39,6 +39,9 @@ The inspected source is evidence for behaviour, not a complete recoverable speci
 
 - All ONNX Paddle profiles now share one process-wide access-ordered session registry, capped at two resident sessions across Tiny Quick, Small, V5, Manga and other Paddle profiles. Evicted sessions are closed.
 - A native ONNX runtime linkage failure is remembered for the process. Model preparation/load failures release cached sessions and are backed off exponentially.
+- Android `ComponentCallbacks2` pressure events (`onLowMemory`, background and critical `onTrimMemory`) release the process-wide Paddle ONNX cache only after the current OCR call releases its mutex.
+- NCNN native weights are also released on Android memory-pressure events; native inference and `nativeClose()` share a monitor so a page cannot lose its model during inference.
+- Downloaded dictionaries are parsed and checked for a minimum symbol count before being cached; corrupt files are removed and use the same bounded retry schedule.
 - OCR model downloads use a temporary `.part` file, require a non-trivial file length, then publish the final file only after the transfer succeeds.
 - ONNX and NCNN OCR weights are downloaded on first use into app-private storage. The APK build script downloads native NCNN/OpenCV runtimes and the character dictionary, not detector/recogniser weight files.
 - OOM recovery releases the shared recogniser cache, requests GC and retries the page once. A second OOM becomes an explicit page translation exception rather than a false blank page.
@@ -46,8 +49,8 @@ The inspected source is evidence for behaviour, not a complete recoverable speci
 
 ### 4. Language and script routing
 
-- Corrected PP-OCRv5 language-family selection, including explicit script subtags and Paddle's Serbian identifiers (`rs_latin`, `rs_cyrillic`).
-- Added tests for Latin, Arabic, Cyrillic, East Slavic, Devanagari, Greek, Thai, Tamil, Telugu, Korean, English and ambiguous script subtags.
+- Corrected PP-OCRv5 language-family selection against Paddle's published 106-language table, including explicit script subtags and Paddle's legacy labels (`korean`, `japan`, `ch`, `chinese_cht`, `rs_latin`, `rs_cyrillic`).
+- Added tests for Latin, Arabic, Cyrillic, East Slavic, Devanagari, Greek, Thai, Tamil, Telugu, Korean, English, legacy aliases and ambiguous script subtags.
 - Updated ML Kit result selection so unsupported-script hallucinations (for example Arabic or Cyrillic text emitted by the Latin recogniser) do not falsely cover a box and prevent PP-OCR recovery.
 
 ### 5. Diagnostics
@@ -69,6 +72,9 @@ Implemented/committed:
 - [x] OOM release/GC/one-retry policy.
 - [x] RAM-tiered input/crop budgets.
 - [x] Runtime NCNN weight download and path-based native loading.
+- [x] Android memory-pressure release for both ONNX and NCNN model sessions.
+- [x] Dictionary integrity checks and bounded re-download backoff.
+- [x] Paddle legacy language aliases and FP32 pinned Manga mirror.
 - [x] Language/script and mixed-engine unit tests added.
 - [x] Auto routing diagnostics added.
 
