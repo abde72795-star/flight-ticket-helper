@@ -1,0 +1,127 @@
+package eu.kanade.tachiyomi.ui.reader.translate
+
+import android.graphics.Bitmap
+import android.graphics.Rect
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.robolectric.annotation.Config
+import org.robolectric.junit5.RobolectricExtension
+
+@ExtendWith(RobolectricExtension::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class AscentAutoOcrEngineTest {
+
+    private val page = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+
+    private fun block(left: Int, top: Int, text: String) =
+        TextBlock(Rect(left, top, left + 10, top + 10), text)
+
+    private class FakeMlKit(
+        private val action: suspend (Bitmap, String) -> List<TextBlock>,
+    ) : OcrEngine {
+        override val id = "fake-mlkit"
+        var calls = 0
+        override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
+            calls++
+            return action(bitmap, sourceLanguage)
+        }
+    }
+
+    private class FakePaddle(
+        private val fullPage: suspend (Bitmap, String) -> List<TextBlock>,
+        private val uncovered: suspend (Bitmap, String, List<TextBlock>) -> List<TextBlock>?,
+    ) : UncoveredOcrEngine {
+        override val id = "fake-ppocr"
+        var fullPageCalls = 0
+        var uncoveredCalls = 0
+        var lastExisting: List<TextBlock> = emptyList()
+
+        override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
+            fullPageCalls++
+            return fullPage(bitmap, sourceLanguage)
+        }
+
+        override suspend fun recogniseUncovered(
+            bitmap: Bitmap,
+            sourceLanguage: String,
+            alreadyRead: List<TextBlock>,
+        ): List<TextBlock>? {
+            uncoveredCalls++
+            lastExisting = alreadyRead
+            return uncovered(bitmap, sourceLanguage, alreadyRead)
+        }
+    }
+
+    @Test
+    fun `ML Kit blocks are retained and PP OCR contributes only uncovered regions`() = runBlocking {
+        val ml = block(1, 1, "ML text")
+        val missed = block(25, 25, "PP missed text")
+        val mlKit = FakeMlKit { _, _ -> listOf(ml) }
+        val paddle = FakePaddle(
+            fullPage = { _, _ -> error("Full-page fallback must not run on a successful partial pass") },
+            uncovered = { _, _, existing ->
+                assertEquals(listOf(ml), existing)
+                listOf(missed)
+            },
+        )
+        val engine = AscentAutoOcrEngine(mlKit, paddle)
+
+        val result = engine.recognise(page, "en")
+
+        assertEquals(setOf("ML text", "PP missed text"), result.map { it.text }.toSet())
+        assertEquals(1, mlKit.calls)
+        assertEquals(1, paddle.uncoveredCalls)
+        assertEquals(0, paddle.fullPageCalls)
+        assertEquals(1, engine.lastDecision?.mlKitBlocks)
+        assertEquals(1, engine.lastDecision?.ppOcrBlocks)
+        assertTrue(engine.lastDecision?.reason?.contains("only regions ML Kit had not read") == true)
+    }
+
+    @Test
+    fun `optional module failure uses PP OCR for this page and retries ML Kit on next page`() = runBlocking {
+        val mlKit = FakeMlKit { _, _ ->
+            if (mlKitCalls++ == 0) throw IllegalStateException("OCR failed: optional module is missing")
+            listOf(block(1, 1, "recovered ML"))
+        }
+        val paddle = FakePaddle(
+            fullPage = { _, _ -> listOf(block(20, 20, "PP fallback")) },
+            uncovered = { _, _, _ -> emptyList() },
+        )
+        val engine = AscentAutoOcrEngine(mlKit, paddle)
+
+        val first = engine.recognise(page, "fr")
+        val second = engine.recognise(page, "fr")
+
+        assertEquals(listOf("PP fallback"), first.map { it.text })
+        assertEquals(listOf("recovered ML"), second.map { it.text })
+        assertEquals(2, mlKit.calls)
+        assertEquals(1, paddle.fullPageCalls)
+        assertEquals(1, paddle.uncoveredCalls)
+        assertFalse(engine.lastDecision?.failures?.isNotEmpty() == true)
+    }
+
+    @Test
+    fun `permanent ML Kit failure is remembered and full page PP OCR takes over`() = runBlocking {
+        val mlKit = FakeMlKit { _, _ -> throw IllegalStateException("ML Kit runtime failed") }
+        val paddle = FakePaddle(
+            fullPage = { _, _ -> listOf(block(5, 5, "PP OCR")) },
+            uncovered = { _, _, _ -> emptyList() },
+        )
+        val engine = AscentAutoOcrEngine(mlKit, paddle)
+
+        val first = engine.recognise(page, "ar")
+        val second = engine.recognise(page, "ar")
+
+        assertEquals(listOf("PP OCR"), first.map { it.text })
+        assertEquals(listOf("PP OCR"), second.map { it.text })
+        assertEquals(1, mlKit.calls)
+        assertEquals(2, paddle.fullPageCalls)
+        assertTrue(engine.lastDecision?.failures?.any { it.contains("previously marked unavailable") } == true)
+    }
+
+    private var mlKitCalls = 0
+}
