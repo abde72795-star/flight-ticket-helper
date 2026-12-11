@@ -109,4 +109,6 @@ class AscentAutoOcrEngine(
         // but marks ML Kit unavailable for other recognition exceptions (including a
         // missing optional module) and switches subsequent pages to PP-OCR.
         return !error.javaClass.simpleName.contains("RecogniserClosed", ignoreCase = true)
-    }}
+    }
+}
+
