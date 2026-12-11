@@ -56,14 +56,42 @@ class PaddleOcrEngine(
 
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         val blocks = try {
-            lock.withLock { withIOContext { run(bitmap, sourceLanguage) } }
+            withMemoryRecovery {
+                lock.withLock { withIOContext { run(bitmap, sourceLanguage) } }
+            }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: PageTranslationException) {
+            throw e
         } catch (e: Throwable) {
-            logcat(LogPriority.WARN, e) { "PaddleOCR failed, using ML Kit" }
-            null
+            logcat(LogPriority.WARN, e) { "PaddleOCR failed" }
+            if (fallbackOnEmpty) return fallback.recognise(bitmap, sourceLanguage)
+            throw PageTranslationException("PaddleOCR could not recognise this page: ${e.message ?: e.javaClass.simpleName}", e)
         }
-        return if (blocks.isNullOrEmpty() && fallbackOnEmpty) fallback.recognise(bitmap, sourceLanguage) else blocks.orEmpty()
+        return if (blocks.isEmpty() && fallbackOnEmpty) fallback.recognise(bitmap, sourceLanguage) else blocks
+    }
+
+    /**
+     * Mirrors Ascent's low-memory recovery: release every resident recogniser, request GC,
+     * and retry the same page once. The lock is acquired inside [operation], so it is released
+     * before cached sessions are closed and cannot deadlock recovery.
+     */
+    private suspend fun <T> withMemoryRecovery(operation: suspend () -> T): T {
+        try {
+            return operation()
+        } catch (first: OutOfMemoryError) {
+            logcat(LogPriority.WARN, first) { "PaddleOCR ran out of memory; releasing sessions and retrying once" }
+            releaseSessions()
+            runCatching { Runtime.getRuntime().gc() }
+            return try {
+                operation()
+            } catch (second: OutOfMemoryError) {
+                throw PageTranslationException(
+                    "OCR memory is insufficient after releasing cached recognisers; retry with a smaller image or later.",
+                    second,
+                )
+            }
+        }
     }
 
     private fun run(bitmap: Bitmap, language: String): List<TextBlock> {
@@ -141,7 +169,8 @@ class PaddleOcrEngine(
         sourceLanguage: String,
         alreadyRead: List<TextBlock>,
     ): List<TextBlock>? = try {
-        lock.withLock {
+        withMemoryRecovery {
+            lock.withLock {
             withIOContext {
                 val detRepo = when (profile) {
                     PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
@@ -200,6 +229,7 @@ class PaddleOcrEngine(
                     )
                 }
                 PaddleOcrMath.orderBlocks(lines)
+            }
             }
         }
     } catch (e: CancellationException) {
