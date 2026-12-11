@@ -5,27 +5,30 @@ import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 
 /**
- * Hybrid automatic OCR coordinator modelled on the observable Ascent pipeline:
- * keep ML Kit readings, run PP-OCR as a complementary recogniser, then retain Paddle
- * lines only where ML Kit did not already read the same image region.
+ * Automatic OCR routing reconstructed from Ascent's decompiled controller (p000_znh)
+ * and recogniser manager (p000_n9i).
  *
- * This is deliberately not a "first non-empty result wins" fallback. The two engines
- * contribute to one page result. Manual engine modes do not use this coordinator.
+ * Proven Ascent behaviour:
+ * - ML Kit is attempted first when its recogniser is available and configured first.
+ * - PP-OCR is selected when ML Kit is unavailable/has been marked gone, not merely
+ *   because ML Kit returned an empty page.
+ * - PP recognisers are language/script-specific and are managed separately.
+ *
+ * This coordinator implements the ML Kit-first / unavailable-only fallback decision.
+ * The PP engine owns model selection and session lifecycle. This is not a claim that
+ * every Ascent setting/state has already been ported.
  */
 class AscentAutoOcrEngine(
     private val mlKit: OcrEngine,
     private val paddleV5: OcrEngine,
 ) : OcrEngine {
-    override val id = "ascent-hybrid-mlkit-plus-ppocrv5-region-merge-r2"
+    override val id = "ascent-mlkit-first-pp-when-mlkit-unavailable-r1"
 
     data class Decision(
         val engineId: String,
         val reason: String,
         val elapsedMs: Long,
         val blockCount: Int,
-        val mlKitBlocks: Int,
-        val paddleBlocks: Int,
-        val recoveredBlocks: Int,
         val failures: List<String>,
     )
 
@@ -33,73 +36,84 @@ class AscentAutoOcrEngine(
     var lastDecision: Decision? = null
         private set
 
+    @Volatile
+    private var mlKitMarkedUnavailable = false
+
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         val started = SystemClock.elapsedRealtime()
         val failures = mutableListOf<String>()
 
-        val ml = try {
-            mlKit.recognise(bitmap, sourceLanguage)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Throwable) {
-            failures += "ML Kit: ${error.message ?: error.javaClass.simpleName}"
-            emptyList()
+        if (!mlKitMarkedUnavailable) {
+            try {
+                // Ascent's normal path returns ML Kit's result directly, including an empty
+                // result. Empty OCR is not proof that the ML Kit runtime is unavailable.
+                val result = mlKit.recognise(bitmap, sourceLanguage)
+                lastDecision = Decision(
+                    engineId = mlKit.id,
+                    reason = if (result.isEmpty()) {
+                        "ML Kit was available and returned no text; Ascent-compatible routing does not switch engines on empty output."
+                    } else {
+                        "ML Kit first: recogniser completed successfully."
+                    },
+                    elapsedMs = SystemClock.elapsedRealtime() - started,
+                    blockCount = result.size,
+                    failures = emptyList(),
+                )
+                return result
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                if (!isMlKitUnavailable(error)) throw error
+                mlKitMarkedUnavailable = true
+                failures += "ML Kit unavailable: ${error.message ?: error.javaClass.simpleName}"
+            }
+        } else {
+            failures += "ML Kit was previously marked unavailable for this process."
         }
 
-        // Ascent's decompiled residual path does not discard ML Kit output: PP-OCR reads
-        // detector boxes which ML Kit missed. This implementation approximates that
-        // complementary merge with the existing full-page PP engine and spatial filtering.
-        val pp = try {
+        val result = try {
             paddleV5.recognise(bitmap, sourceLanguage)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
-            failures += "PP-OCRv5: ${error.message ?: error.javaClass.simpleName}"
-            emptyList()
+            failures += "PP-OCR fallback: ${error.message ?: error.javaClass.simpleName}"
+            lastDecision = Decision(
+                engineId = "none",
+                reason = "ML Kit unavailable and PP-OCR fallback failed.",
+                elapsedMs = SystemClock.elapsedRealtime() - started,
+                blockCount = 0,
+                failures = failures.toList(),
+            )
+            throw PageTranslationException(failures.joinToString("; "), error)
         }
 
-        val recovered = pp.filter { candidate -> ml.none { existing -> sameRegion(existing, candidate) } }
-        val merged = PaddleOcrMath.orderBlocks(ml + recovered)
-
-        val route = when {
-            ml.isNotEmpty() && recovered.isNotEmpty() -> "ML Kit + PP-OCRv5 complementary region recovery"
-            ml.isNotEmpty() -> "ML Kit supplied all retained regions; PP-OCRv5 added no uncovered region"
-            recovered.isNotEmpty() -> "PP-OCRv5 supplied text because ML Kit returned no usable regions"
-            else -> "Neither recogniser returned usable text"
-        }
         lastDecision = Decision(
-            engineId = when {
-                ml.isNotEmpty() && recovered.isNotEmpty() -> "${mlKit.id}+${paddleV5.id}"
-                ml.isNotEmpty() -> mlKit.id
-                recovered.isNotEmpty() -> paddleV5.id
-                else -> "none"
+            engineId = if (result.isEmpty()) "none" else paddleV5.id,
+            reason = if (result.isEmpty()) {
+                "ML Kit unavailable; PP-OCR was attempted but returned no text. Check model availability and recogniser status."
+            } else {
+                "ML Kit unavailable; PP-OCR selected the recogniser for the requested language/script."
             },
-            reason = route,
             elapsedMs = SystemClock.elapsedRealtime() - started,
-            blockCount = merged.size,
-            mlKitBlocks = ml.size,
-            paddleBlocks = pp.size,
-            recoveredBlocks = recovered.size,
+            blockCount = result.size,
             failures = failures.toList(),
         )
-
-        if (merged.isEmpty() && failures.size == 2) {
-            throw PageTranslationException("Automatic OCR failed. " + failures.joinToString("; "))
-        }
-        return merged
+        return result
     }
 
-    private fun sameRegion(first: TextBlock, second: TextBlock): Boolean {
-        val a = first.box
-        val b = second.box
-        val width = (minOf(a.right, b.right) - maxOf(a.left, b.left)).coerceAtLeast(0)
-        val height = (minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)).coerceAtLeast(0)
-        val intersection = width.toLong() * height
-        val smallerArea = minOf(
-            (a.width()).coerceAtLeast(1).toLong() * a.height().coerceAtLeast(1),
-            (b.width()).coerceAtLeast(1).toLong() * b.height().coerceAtLeast(1),
-        )
-        // At least 60% of the smaller line's area must overlap to be considered read.
-        return intersection * 100 >= smallerArea * 60
+    private fun isMlKitUnavailable(error: Throwable): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            if (current is NoClassDefFoundError || current is LinkageError) return true
+            val message = current.message.orEmpty()
+            if (message.contains("optional module", ignoreCase = true) ||
+                message.contains("MlKitGone", ignoreCase = true) ||
+                message.contains("ML Kit cannot be had", ignoreCase = true) ||
+                message.contains("Google Play services", ignoreCase = true) ||
+                message.contains("com.google.mlkit", ignoreCase = true)
+            ) return true
+            current = current.cause
+        }
+        return false
     }
 }
