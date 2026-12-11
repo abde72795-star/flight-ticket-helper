@@ -29,8 +29,8 @@ class TranslationPreferences(
     /** One of [TranslationEngine.id]: the AI model of the user, or the free online engine. */
     fun engine() = preferenceStore.getString("pref_page_translation_engine", TranslationEngine.AI.id)
 
-    /** OCR selection: smart, PP-OCRv6 ONNX, PP-OCRv5 ONNX/NCNN, or ML Kit. */
-    fun ocrEngine() = preferenceStore.getString("pref_page_translation_ocr_engine", OcrEngineMode.PADDLE.id)
+    /** OCR selection defaults to the Ascent-informed automatic ML Kit + missed-region PP-OCR route. */
+    fun ocrEngine() = preferenceStore.getString("pref_page_translation_ocr_engine", OcrEngineMode.ASCENT_AUTO.id)
 
     /** Selects how accurate visible-page OCR and quick background lookahead cooperate. */
     fun ocrScheduleMode() = preferenceStore.getString("pref_page_translation_ocr_schedule_mode", OcrScheduleMode.SEQUENTIAL.id)
@@ -211,10 +211,12 @@ enum class OcrEngineMode(val id: String) {
     ;
 
     companion object {
-        // Legacy saved "auto" values migrate safely to a manual local engine.
-        // KMK -->
-        // Legacy cloud OCR IDs resolve to the local PP-OCRv6 engine.
-        fun fromId(id: String) = entries.firstOrNull { it.id == id } ?: PADDLE
+        // Preserve the old "auto" preference as the current Ascent-informed automatic route.
+        // Unknown retired engine IDs also fall back to Auto rather than silently choosing a manual model.
+        fun fromId(id: String) = when (id.lowercase()) {
+            "auto", "smart", "automatic" -> ASCENT_AUTO
+            else -> entries.firstOrNull { it.id == id } ?: ASCENT_AUTO
+        }
         // KMK <--
     }
 }
