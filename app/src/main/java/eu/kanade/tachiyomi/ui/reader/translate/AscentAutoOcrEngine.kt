@@ -190,7 +190,7 @@ class AscentAutoOcrEngine(
                 engineId = when {
                     quick.first.isNotEmpty() && residual.isNotEmpty() -> "${mlKit.id}+${paddleV5.id}+${paddleV5.id}(quick+script-residual)"
                     residual.isNotEmpty() -> "${mlKit.id}+${paddleV5.id}(script-residual)"
-                    quick.first.isNotEmpty() -> "${mlKit.id}+${quickPaddle?.id}(quick)"
+                    quick.first.isNotEmpty() -> "${mlKit.id}+${paddleV5.id}(quick)"
                     mlKitBlocks.isNotEmpty() -> mlKit.id
                     else -> "none"
                 },
@@ -247,7 +247,7 @@ class AscentAutoOcrEngine(
                 Decision(
                     "none", reason, SystemClock.elapsedRealtime() - started, 0, 0, 0, failures.toList(),
                     paddleV5.activeRecognizerRepository, paddleV5.modelAvailability,
-                    quick.first.size, if (quick.first.isEmpty()) null else quickPaddle?.activeRecognizerRepository,
+                    quick.first.size, if (quick.first.isEmpty()) null else PaddleOcrMath.DEFAULT_REC_REPO,
                 ),
             )
             throw IllegalStateException(failures.joinToString("; "), error)
@@ -256,7 +256,7 @@ class AscentAutoOcrEngine(
         recordDecision(
             Decision(
                 engineId = when {
-                    quick.first.isNotEmpty() && main.isNotEmpty() -> "${quickPaddle?.id}+${paddleV5.id}(quick+main)"
+                    quick.first.isNotEmpty() && main.isNotEmpty() -> "${paddleV5.id}+${paddleV5.id}(quick+main)"
                     quick.first.isNotEmpty() -> paddleV5.id
                     result.isNotEmpty() -> paddleV5.id
                     else -> "none"
@@ -276,7 +276,7 @@ class AscentAutoOcrEngine(
                 modelId = paddleV5.activeRecognizerRepository,
                 modelStatus = paddleV5.modelAvailability,
                 quickBlocks = quick.first.size,
-                quickModelId = if (quick.first.isEmpty()) null else quickPaddle?.activeRecognizerRepository,
+                quickModelId = if (quick.first.isEmpty()) null else PaddleOcrMath.DEFAULT_REC_REPO,
             ),
         )
         return result
