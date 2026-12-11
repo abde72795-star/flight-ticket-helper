@@ -64,6 +64,10 @@ class PaddleOcrEngine(
     private val retryDelayMs = HashMap<String, Long>()
     @Volatile private var runtimeUnavailable = false
     private var lastMemoryReleaseMs = 0L
+    @Volatile override var activeRecognizerRepository: String? = null
+        private set
+    @Volatile override var modelAvailability: String = "not-loaded"
+        private set
 
     private val lifecycleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val memoryCallbacks = object : ComponentCallbacks2 {
@@ -111,14 +115,19 @@ class PaddleOcrEngine(
         } catch (error: CancellationException) {
             throw error
         } catch (error: OutOfMemoryError) {
+            modelAvailability = "memory-pressure"
             releaseAfterMemoryPressure()
+            modelAvailability = "memory-pressure"
             throw error
         } catch (error: LinkageError) {
             runtimeUnavailable = true
+            modelAvailability = "runtime-unavailable"
             releaseSessions()
+            modelAvailability = "runtime-unavailable"
             logcat(LogPriority.ERROR, error) { "PaddleOCR runtime is unavailable in this build" }
             if (useFallback) fallback.recognise(bitmap, sourceLanguage) else throw error
         } catch (error: Exception) {
+            modelAvailability = if (error is ModelLoadBackoffException) "retry-wait" else "error"
             logcat(LogPriority.WARN, error) { "PaddleOCR inference failed" }
             if (useFallback) fallback.recognise(bitmap, sourceLanguage) else throw error
         }
@@ -151,6 +160,8 @@ class PaddleOcrEngine(
             else -> PaddleOcrMath.recognitionRepo(language, mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE)
         }
         val manga = profile == PaddleOcrModelProfile.MANGA_V6
+        activeRecognizerRepository = recRepo
+        modelAvailability = "loading"
         val det = session(detRepo, if (manga) "det/manga_det.onnx" else "inference.onnx")
         val rec = session(recRepo, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
         val dictionary = dictionaries.getOrPut(recRepo) {
@@ -163,6 +174,7 @@ class PaddleOcrEngine(
         }
 
         val detected = detect(det, bitmap, confidenceThresholdPercent().coerceIn(0, 100) / 100f)
+        modelAvailability = "ready"
         val boxes = if (alreadyRead.isNullOrEmpty()) {
             detected
         } else {
@@ -448,6 +460,7 @@ class PaddleOcrEngine(
             val delay = (retryDelayMs[key] ?: MODEL_RETRY_INITIAL_MS).coerceAtMost(MODEL_RETRY_MAX_MS)
             retryAfterMs[key] = now + delay
             retryDelayMs[key] = (delay * 2).coerceAtMost(MODEL_RETRY_MAX_MS)
+            modelAvailability = "retry-wait"
             // Ascent releases held recognisers after a load failure instead of accumulating stale sessions.
             releaseSessionsLocked()
             throw ModelLoadBackoffException(repo, delay, error)
@@ -475,7 +488,10 @@ class PaddleOcrEngine(
 
     /** Release ONNX sessions after severe memory pressure or when this engine is retired. */
     suspend fun releaseSessions() {
-        lock.withLock { releaseSessionsLocked() }
+        lock.withLock {
+            releaseSessionsLocked()
+            if (!runtimeUnavailable) modelAvailability = "not-loaded"
+        }
     }
 
     fun close() {
