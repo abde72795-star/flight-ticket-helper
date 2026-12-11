@@ -55,16 +55,6 @@ class PaddleOcrEngine(
         context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memory)
         if (!Process.is64Bit() || memory.totalMem < 5L * 1024L * 1024L * 1024L) 700_000L else 2_000_000L
     }
-    // Keep the detector plus only the active script recogniser resident.
-    // Ascent's decompiled manager caps cached recognisers at two and closes evicted sessions.
-    private val sessions = LinkedHashMap<String, OrtSession>(4, 0.75f, true)
-    private var detectorSessionKey: String? = null
-    private val dictionaries = HashMap<String, List<String>>()
-    private data class ModelFailure(val retryAtMs: Long, val retryDelayMs: Long)
-    private val failedModelDownloads = HashMap<String, ModelFailure>()
-    @Volatile private var runtimeUnavailableReason: String? = null
-    private val lock = Mutex()
-
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         val blocks = try {
             withMemoryRecovery {
@@ -601,6 +591,16 @@ class PaddleOcrEngine(
     }
 
     private companion object {
+        // One process-wide registry, as in Ascent: at most the current detector and one recogniser
+        // are retained across every Paddle profile (Auto, Tiny Quick, Small, V5 and Manga).
+        private val sessions = LinkedHashMap<String, OrtSession>(4, 0.75f, true)
+        private var detectorSessionKey: String? = null
+        private val dictionaries = HashMap<String, List<String>>()
+        private data class ModelFailure(val retryAtMs: Long, val retryDelayMs: Long)
+        private val failedModelDownloads = HashMap<String, ModelFailure>()
+        @Volatile private var runtimeUnavailableReason: String? = null
+        private val lock = Mutex()
+
         const val MIN_MODEL_BYTES = 32L
         const val DET_MAX_SIDE = 1280
         const val MANGA_DET_MAX_SIDE = 960
