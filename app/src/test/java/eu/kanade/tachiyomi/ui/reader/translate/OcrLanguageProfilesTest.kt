@@ -64,6 +64,15 @@ class OcrLanguageProfilesTest {
     }
 
     @Test
+    fun `Paddle legacy language aliases select the expected script family or default recogniser`() {
+        OcrLanguageProfiles.recognitionRepository("korean", false) shouldBe prefix + "korean_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("japan", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
+        OcrLanguageProfiles.recognitionRepository("ch", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
+        OcrLanguageProfiles.recognitionRepository("chinese_cht", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
+        OcrLanguageProfiles.recognitionRepository("korean", true) shouldBe prefix + "korean_PP-OCRv5_mobile_rec_onnx"
+    }
+
+    @Test
     fun `English has a dedicated V5 head and CJK keeps the configured default`() {
         OcrLanguageProfiles.recognitionRepository("en", true) shouldBe prefix + "en_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("ja", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
