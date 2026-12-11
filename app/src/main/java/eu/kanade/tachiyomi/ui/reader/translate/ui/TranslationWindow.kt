@@ -104,6 +104,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
     val fontList by fonts.fontsFlow().collectAsState(fonts.fonts())
     val status by PageTranslationService.status.collectAsState()
     val recent by PageTranslationService.recent.collectAsState()
+    val autoOcrDecision by PageTranslationService.autoOcrDecisions.collectAsState()
     val active = profiles.firstOrNull { it.id == defaultId } ?: profiles.firstOrNull()
     val autoLabel = stringResource(KMR.strings.pref_page_translation_auto)
     fun languageName(code: String) =
@@ -180,6 +181,14 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                 options = ocrNames,
                 onPick = { prefs.ocrEngine().set(it) },
             )
+            if (ocrEngine == OcrEngineMode.ASCENT_AUTO.id) {
+                Text(
+                    autoOcrDecision?.diagnostic()
+                        ?: "سيظهر المحرك والنموذج الفعليان وسبب الاختيار بعد أول عملية OCR.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp,
+                )
+            }
 
             val scheduleNames = listOf(
                 OcrScheduleMode.SEQUENTIAL.id to "النظام المتتابع · القادمتان سريع، الظاهرة دقيقة",
