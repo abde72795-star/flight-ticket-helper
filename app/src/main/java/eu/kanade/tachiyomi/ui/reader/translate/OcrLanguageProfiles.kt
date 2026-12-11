@@ -93,6 +93,16 @@ internal object OcrLanguageProfiles {
         }
     }
 
+    /** Prefer the manga-trained FP32 recogniser for explicit or observed Japanese/Chinese pages. */
+    fun prefersManga(language: String, blocks: List<TextBlock> = emptyList()): Boolean {
+        val code = parse(language).language
+        val explicitCjk = code in setOf("ja", "jpn", "japan", "zh", "cmn", "yue", "ch", "chinese")
+        val detectedCjk = blocks.any {
+            ScriptDetector.detect(it.text) in setOf(Script.JAPANESE, Script.CHINESE)
+        }
+        return explicitCjk || detectedCjk
+    }
+
     fun profileLabel(language: String, mobileV5: Boolean = false): String {
         val repository = recognitionRepository(language, mobileV5)
         return when {
