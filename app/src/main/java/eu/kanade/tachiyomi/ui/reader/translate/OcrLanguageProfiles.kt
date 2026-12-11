@@ -11,13 +11,13 @@ internal object OcrLanguageProfiles {
     private val latinLanguages = setOf(
         "af", "az", "bs", "ca", "cs", "cy", "da", "de", "et", "eu", "fi", "fr", "ga", "gl",
         "hr", "hu", "id", "is", "it", "la", "lb", "lt", "lv", "mi", "ms", "mt", "nl", "no",
-        "oc", "pl", "pt", "qu", "rm", "ro", "rs_latin", "sk", "sl", "sq", "sr", "sv", "sw",
+        "oc", "pl", "pt", "qu", "rm", "ro", "rs_latin", "sk", "sl", "sq", "sv", "sw",
         "tl", "tr", "uz", "vi",
     )
     private val cyrillicLanguages = setOf(
         "bg", "mn", "ab", "ady", "kbd", "av", "dar", "inh", "ce", "lki", "lez", "tab", "kk",
         "ky", "tg", "mk", "tt", "cv", "ba", "mhr", "mo", "udm", "kv", "os", "bua", "xal",
-        "tyv", "sah", "kaa",
+        "tyv", "sah", "kaa", "sr",
     )
     private val arabicLanguages = setOf("ar", "fa", "ug", "ur", "ps", "ku", "sd", "bal")
     private val devanagariLanguages = setOf("hi", "mr", "ne", "bh", "mai", "ang", "bho", "mah", "sck", "new", "gom", "sa", "bgc")
@@ -36,15 +36,25 @@ internal object OcrLanguageProfiles {
             "arab" -> "arabic"
             "latn" -> "latin"
             "cyrl" -> "cyrillic"
+            "grek" -> "greek"
+            "thai" -> "thai"
+            "deva" -> "devanagari"
+            "taml" -> "tamil"
+            "telu" -> "telugu"
             else -> null
         }
         return when {
-            code == "ko" -> PREFIX + "korean_PP-OCRv5_mobile_rec_onnx"
             forcedFamily == "arabic" -> PREFIX + "arabic_PP-OCRv5_mobile_rec_onnx"
             forcedFamily == "latin" -> PREFIX + "latin_PP-OCRv5_mobile_rec_onnx"
             forcedFamily == "cyrillic" && code in setOf("ru", "uk", "be") ->
                 PREFIX + "eslav_PP-OCRv5_mobile_rec_onnx"
             forcedFamily == "cyrillic" -> PREFIX + "cyrillic_PP-OCRv5_mobile_rec_onnx"
+            forcedFamily == "greek" -> PREFIX + "el_PP-OCRv5_mobile_rec_onnx"
+            forcedFamily == "thai" -> PREFIX + "th_PP-OCRv5_mobile_rec_onnx"
+            forcedFamily == "devanagari" -> PREFIX + "devanagari_PP-OCRv5_mobile_rec_onnx"
+            forcedFamily == "tamil" -> PREFIX + "ta_PP-OCRv5_mobile_rec_onnx"
+            forcedFamily == "telugu" -> PREFIX + "te_PP-OCRv5_mobile_rec_onnx"
+            code == "ko" -> PREFIX + "korean_PP-OCRv5_mobile_rec_onnx"
             code in arabicLanguages -> PREFIX + "arabic_PP-OCRv5_mobile_rec_onnx"
             code == "ru" || code == "uk" || code == "be" -> PREFIX + "eslav_PP-OCRv5_mobile_rec_onnx"
             code in cyrillicLanguages -> PREFIX + "cyrillic_PP-OCRv5_mobile_rec_onnx"
