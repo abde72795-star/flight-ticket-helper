@@ -344,7 +344,7 @@ object PageTranslationService {
             mlKitOcr, profile = PaddleOcrModelProfile.V5_MOBILE, fallbackOnEmpty = false,
             confidenceThresholdPercent = { 0 })
     }
-    private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcrV5) }
+    private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcrV5, paddleMangaOcr) }
     private val ncnnOcr by lazy {
         // NCNN model weights are downloaded once to app-private storage on first use.
         NcnnPaddleOcrEngine(application, Injekt.get<NetworkHelper>().client) { 0 }
