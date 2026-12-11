@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
 import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 class OcrLanguageProfilesTest {
@@ -28,10 +29,10 @@ class OcrLanguageProfilesTest {
     }
 
     @Test
-    fun `Paddle legacy Serbian codes and default Serbian use the Cyrillic family`() {
+    fun `Paddle legacy Serbian codes are explicit and bare Serbian does not guess a script`() {
         OcrLanguageProfiles.recognitionRepository("rs_latin", false) shouldBe prefix + "latin_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("rs_cyrillic", false) shouldBe prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("sr", false) shouldBe prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("sr", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
     }
 
     @Test
@@ -72,8 +73,9 @@ class OcrLanguageProfilesTest {
         listOf(
             "fr", "de", "es", "pt", "it", "tr", "id", "vi", "nl", "pl", "af", "ca",
             "uz", "az", "eu", "gl", "pi", "rs_latin",
-        ).forEach {
-            OcrLanguageProfiles.recognitionRepository(it, false) shouldBe expected
+        ).forEach { language ->
+            val actual = OcrLanguageProfiles.recognitionRepository(language, false)
+            assertEquals(expected, actual, "Unexpected PP-OCR recogniser for language=$language")
         }
     }
 
