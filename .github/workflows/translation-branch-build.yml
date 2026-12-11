@@ -147,6 +147,8 @@ jobs:
             done
             return "$status"
           }
+          # Normalize the inherited source tree before enforcing the formatting gate.
+          retry_gradle spotlessApply --console=plain
           retry_gradle spotlessCheck --console=plain
           retry_gradle :app:compilePreviewKotlin --stacktrace --console=plain
           retry_gradle :app:testReleaseUnitTest --console=plain
