@@ -1,61 +1,106 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
 import android.content.Context
-import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.Rect
 import kotlinx.coroutines.CancellationException
 import logcat.LogPriority
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
+import java.io.File
 
-/** Fully on-device PP-OCRv5 Mobile inference through Tencent NCNN and OpenCV-mobile. */
+/**
+ * Fully on-device PP-OCRv5 Mobile inference through Tencent NCNN and OpenCV-mobile.
+ * Native libraries are part of the APK; OCR weights are downloaded once into app-private storage.
+ */
 class NcnnPaddleOcrEngine(
     context: Context,
+    private val client: OkHttpClient,
     private val confidenceThresholdPercent: () -> Int = { 0 },
 ) : OcrEngine {
-    override val id = "pp-ocrv5-mobile-ncnn-20261020-r2"
-    private val assets = context.applicationContext.assets
+    override val id = "pp-ocrv5-mobile-ncnn-20261211-r3"
+
+    private val modelDirectory = File(context.applicationContext.filesDir, "ocr-models/ppocrv5-ncnn")
     private val ready by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        nativeAvailable && runCatching { nativeInit(assets) }.onFailure {
+        nativeAvailable && runCatching {
+            downloadModels()
+            nativeInit(modelDirectory.absolutePath)
+        }.onFailure {
             logcat(LogPriority.ERROR, it) { "PP-OCRv5 NCNN initialisation failed" }
         }.getOrDefault(false)
     }
 
-    override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
-        if (!ready) return emptyList()
-        return try {
-            withIOContext {
-                val safe = if (bitmap.config == Bitmap.Config.HARDWARE) {
-                    bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@withIOContext emptyList()
-                } else bitmap
-                try {
-                    nativeRecognise(safe, confidenceThresholdPercent().coerceIn(0, 100) / 100f).mapNotNull { row ->
-                        val p = row.split('\t', limit = 6)
-                        if (p.size < 6) return@mapNotNull null
-                        val l = p[0].toIntOrNull() ?: return@mapNotNull null
-                        val t = p[1].toIntOrNull() ?: return@mapNotNull null
-                        val r = p[2].toIntOrNull() ?: return@mapNotNull null
-                        val b = p[3].toIntOrNull() ?: return@mapNotNull null
-                        val confidence = p[4].toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..1f }
-                        p[5].trim().takeIf { it.isNotEmpty() }?.let {
-                            TextBlock(Rect(l, t, r, b), it, confidence = confidence)
-                        }
-                    }.let { blocks -> PaddleOcrMath.orderBlocks(blocks) }
-                } finally { if (safe !== bitmap) safe.recycle() }
+    override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> = try {
+        withIOContext {
+            if (!ready) return@withIOContext emptyList()
+            val safe = if (bitmap.config == Bitmap.Config.HARDWARE) {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@withIOContext emptyList()
+            } else bitmap
+            try {
+                nativeRecognise(safe, confidenceThresholdPercent().coerceIn(0, 100) / 100f).mapNotNull { row ->
+                    val p = row.split('\t', limit = 6)
+                    if (p.size < 6) return@mapNotNull null
+                    val left = p[0].toIntOrNull() ?: return@mapNotNull null
+                    val top = p[1].toIntOrNull() ?: return@mapNotNull null
+                    val right = p[2].toIntOrNull() ?: return@mapNotNull null
+                    val bottom = p[3].toIntOrNull() ?: return@mapNotNull null
+                    val confidence = p[4].toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..1f }
+                    p[5].trim().takeIf { it.isNotEmpty() }?.let {
+                        TextBlock(Rect(left, top, right, bottom), it, confidence = confidence)
+                    }
+                }.let(PaddleOcrMath::orderBlocks)
+            } finally {
+                if (safe !== bitmap) safe.recycle()
             }
-        } catch (e: CancellationException) { throw e }
-        catch (e: Throwable) {
-            logcat(LogPriority.WARN, e) { "PP-OCRv5 NCNN inference failed" }
-            emptyList()
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        logcat(LogPriority.WARN, e) { "PP-OCRv5 NCNN inference failed" }
+        emptyList()
+    }
+
+    /** Download to .part, validate, then atomically publish each model file. */
+    private fun downloadModels() {
+        check(modelDirectory.exists() || modelDirectory.mkdirs()) { "Could not create NCNN model directory" }
+        val base = "https://raw.githubusercontent.com/nihui/ncnn-android-ppocrv5/671ac4a/app/src/main/assets"
+        val names = listOf(
+            "PP_OCRv5_mobile_det.ncnn.param",
+            "PP_OCRv5_mobile_det.ncnn.bin",
+            "PP_OCRv5_mobile_rec.ncnn.param",
+            "PP_OCRv5_mobile_rec.ncnn.bin",
+        )
+        for (name in names) {
+            val target = File(modelDirectory, name)
+            if (target.isFile && target.length() > MIN_MODEL_BYTES) continue
+            val temporary = File(modelDirectory, "$name.part")
+            try {
+                val request = Request.Builder().url("$base/$name").build()
+                client.newCall(request).execute().use { response ->
+                    check(response.isSuccessful) { "NCNN model download failed: HTTP ${response.code} ($name)" }
+                    val body = response.body ?: error("Empty NCNN model response: $name")
+                    temporary.outputStream().use { output ->
+                        body.byteStream().use { input -> input.copyTo(output) }
+                    }
+                }
+                check(temporary.isFile && temporary.length() > MIN_MODEL_BYTES) { "Downloaded NCNN model is empty or truncated: $name" }
+                if (target.exists()) check(target.delete()) { "Could not replace damaged model: $name" }
+                check(temporary.renameTo(target)) { "Could not publish NCNN model: $name" }
+            } catch (error: Throwable) {
+                temporary.delete()
+                throw error
+            }
         }
     }
 
-    private external fun nativeInit(assetManager: AssetManager): Boolean
+    private external fun nativeInit(modelDirectory: String): Boolean
     private external fun nativeRecognise(bitmap: Bitmap, detectorConfidenceThreshold: Float): Array<String>
     private external fun nativeClose()
 
     companion object {
+        private const val MIN_MODEL_BYTES = 1024L
         private val nativeAvailable = runCatching { System.loadLibrary("kodomo_ppocr_ncnn") }.isSuccess
     }
 }
