@@ -551,37 +551,22 @@ class PaddleOcrEngine(
         }
 
         val temporary = File(target.parentFile, "${target.name}.part")
-        val bundledAsset = when {
-            repo == PaddleOcrMath.DET_REPO && name == "inference.onnx" -> "paddle/models/det/inference.onnx"
-            repo == PaddleOcrMath.DEFAULT_REC_REPO -> "paddle/models/rec/$name"
-            repo == PaddleOcrMath.V5_DET_REPO && name == "inference.onnx" -> "paddle/models/v5det/inference.onnx"
-            repo == PaddleOcrMath.V5_DEFAULT_REC_REPO -> "paddle/models/v5rec/$name"
-            else -> null
-        }
 
         try {
+            // OCR weights are deliberately never loaded from APK assets; the app downloads
+            // each model into app-private files on first use, as Ascent does.
             temporary.delete()
-            val copiedFromAssets = bundledAsset?.let { asset ->
-                runCatching {
-                    context.assets.open(asset).use { input ->
-                        temporary.outputStream().use { output -> input.copyTo(output) }
-                    }
-                }.isSuccess
-            } == true
-
-            if (!copiedFromAssets) {
-                val url = if (profile == PaddleOcrModelProfile.MANGA_V6) {
-                    PaddleOcrMath.mangaModelUrl(name)
-                } else {
-                    PaddleOcrMath.modelUrl(repo, name)
-                }
-                val request = Request.Builder().url(url).build()
-                client.newCall(request).execute().use { response ->
-                    check(response.isSuccessful) { "Model download failed: HTTP ${response.code} ($repo)" }
-                    val body = response.body ?: error("Empty model download response ($repo/$name)")
-                    temporary.outputStream().use { output ->
-                        body.byteStream().use { input -> input.copyTo(output) }
-                    }
+            val url = if (profile == PaddleOcrModelProfile.MANGA_V6) {
+                PaddleOcrMath.mangaModelUrl(name)
+            } else {
+                PaddleOcrMath.modelUrl(repo, name)
+            }
+            val request = Request.Builder().url(url).build()
+            client.newCall(request).execute().use { response ->
+                check(response.isSuccessful) { "Model download failed: HTTP ${response.code} ($repo)" }
+                val body = response.body ?: error("Empty model download response ($repo/$name)")
+                temporary.outputStream().use { output ->
+                    body.byteStream().use { input -> input.copyTo(output) }
                 }
             }
 
