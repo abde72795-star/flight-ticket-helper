@@ -5,30 +5,30 @@ import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 
 /**
- * Automatic OCR routing reconstructed from Ascent's decompiled controller (p000_znh)
- * and recogniser manager (p000_n9i).
+ * Ascent-informed mixed OCR coordinator.
  *
- * Proven Ascent behaviour:
- * - ML Kit is attempted first when its recogniser is available and configured first.
- * - PP-OCR is selected when ML Kit is unavailable/has been marked gone, not merely
- *   because ML Kit returned an empty page.
- * - PP recognisers are language/script-specific and are managed separately.
+ * Normal path:
+ * 1. ML Kit reads all bundled script families.
+ * 2. PP-OCRv5 detects page text regions and recognises only regions not covered by ML Kit.
+ * 3. Both sets of original geometries are retained and ordered before the shared translation gate.
  *
- * This coordinator implements the ML Kit-first / unavailable-only fallback decision.
- * The PP engine owns model selection and session lifecycle. This is not a claim that
- * every Ascent setting/state has already been ported.
+ * If ML Kit's runtime is unavailable, PP-OCRv5 reads the complete page. A closed ML Kit
+ * recogniser is a lifecycle/cancellation condition and is deliberately not treated as a
+ * permanent engine failure. Optional-module errors use PP-OCR for the current page only;
+ * subsequent pages may retry ML Kit, matching Ascent's special handling.
  */
 class AscentAutoOcrEngine(
     private val mlKit: OcrEngine,
-    private val paddleV5: OcrEngine,
+    private val paddleV5: PaddleOcrEngine,
 ) : OcrEngine {
-    override val id = "ascent-mlkit-first-pp-when-mlkit-unavailable-r1"
+    override val id = "ascent-mixed-mlkit-plus-uncovered-ppocrv5-r2"
 
     data class Decision(
         val engineId: String,
         val reason: String,
         val elapsedMs: Long,
-        val blockCount: Int,
+        val mlKitBlocks: Int,
+        val ppOcrBlocks: Int,
         val failures: List<String>,
     )
 
@@ -44,71 +44,125 @@ class AscentAutoOcrEngine(
         val failures = mutableListOf<String>()
 
         if (!mlKitMarkedUnavailable) {
-            try {
-                // Ascent's normal path returns ML Kit's result directly, including an empty
-                // result. Empty OCR is not proof that the ML Kit runtime is unavailable.
-                val result = mlKit.recognise(bitmap, sourceLanguage)
-                lastDecision = Decision(
-                    engineId = mlKit.id,
-                    reason = if (result.isEmpty()) {
-                        "ML Kit was available and returned no text; Ascent-compatible routing does not switch engines on empty output."
-                    } else {
-                        "ML Kit first: recogniser completed successfully."
-                    },
-                    elapsedMs = SystemClock.elapsedRealtime() - started,
-                    blockCount = result.size,
-                    failures = emptyList(),
-                )
-                return result
+            val mlKitBlocks = try {
+                mlKit.recognise(bitmap, sourceLanguage)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (!isMlKitUnavailable(error)) throw error
-                mlKitMarkedUnavailable = true
-                failures += "ML Kit unavailable: ${error.message ?: error.javaClass.simpleName}"
+                if (isRecogniserClosed(error)) throw error
+                failures += "ML Kit: ${error.message ?: error.javaClass.simpleName}"
+                if (!isOptionalModuleMissing(error)) {
+                    mlKitMarkedUnavailable = true
+                }
+                null
             } catch (error: LinkageError) {
+                failures += "ML Kit runtime: ${error.message ?: error.javaClass.simpleName}"
                 mlKitMarkedUnavailable = true
-                failures += "ML Kit runtime unavailable: ${error.message ?: error.javaClass.simpleName}"
+                null
+            }
+
+            if (mlKitBlocks != null) {
+                // Keep successful ML Kit regions, and ask PP-OCR only for boxes it did not cover.
+                val missedBlocks = try {
+                    paddleV5.recogniseUncovered(bitmap, sourceLanguage, mlKitBlocks)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    failures += "PP-OCR missed-region pass: ${error.message ?: error.javaClass.simpleName}"
+                    null
+                }
+
+                val ppBlocks = missedBlocks ?: run {
+                    // If the locator/model cannot run, use the conventional PP full-page path
+                    // rather than silently shipping an incomplete ML Kit result.
+                    failures += "PP-OCR could not isolate uncovered regions; using full-page fallback."
+                    try {
+                        paddleV5.recognise(bitmap, sourceLanguage)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Throwable) {
+                        failures += "PP-OCR full-page fallback: ${error.message ?: error.javaClass.simpleName}"
+                        emptyList()
+                    }
+                }
+
+                val combined = mergeWithoutDuplicates(mlKitBlocks, ppBlocks)
+                lastDecision = Decision(
+                    engineId = if (ppBlocks.isEmpty()) mlKit.id else "${mlKit.id}+${paddleV5.id}",
+                    reason = when {
+                        failures.isNotEmpty() -> "ML Kit results retained; PP-OCR attempted missing-region recovery with fallback."
+                        ppBlocks.isEmpty() -> "ML Kit completed; PP-OCR found no additional uncovered text."
+                        else -> "ML Kit completed first; PP-OCRv5 supplied only regions ML Kit had not read."
+                    },
+                    elapsedMs = SystemClock.elapsedRealtime() - started,
+                    mlKitBlocks = mlKitBlocks.size,
+                    ppOcrBlocks = ppBlocks.size,
+                    failures = failures.toList(),
+                )
+                return combined
             }
         } else {
             failures += "ML Kit was previously marked unavailable for this process."
         }
 
-        val result = try {
+        val ppBlocks = try {
             paddleV5.recognise(bitmap, sourceLanguage)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
-            failures += "PP-OCR fallback: ${error.message ?: error.javaClass.simpleName}"
+            failures += "PP-OCR full-page fallback: ${error.message ?: error.javaClass.simpleName}"
             lastDecision = Decision(
                 engineId = "none",
-                reason = "ML Kit unavailable and PP-OCR fallback failed.",
+                reason = "ML Kit unavailable and PP-OCR full-page recognition failed.",
                 elapsedMs = SystemClock.elapsedRealtime() - started,
-                blockCount = 0,
+                mlKitBlocks = 0,
+                ppOcrBlocks = 0,
                 failures = failures.toList(),
             )
             throw PageTranslationException(failures.joinToString("; "), error)
         }
 
         lastDecision = Decision(
-            engineId = if (result.isEmpty()) "none" else paddleV5.id,
-            reason = if (result.isEmpty()) {
-                "ML Kit unavailable; PP-OCR was attempted but returned no text. Check model availability and recogniser status."
+            engineId = if (ppBlocks.isEmpty()) "none" else paddleV5.id,
+            reason = if (ppBlocks.isEmpty()) {
+                "ML Kit unavailable; PP-OCRv5 completed but returned no text."
             } else {
-                "ML Kit unavailable; PP-OCR selected the recogniser for the requested language/script."
+                "ML Kit unavailable; PP-OCRv5 read the complete page using the language-specific recogniser."
             },
             elapsedMs = SystemClock.elapsedRealtime() - started,
-            blockCount = result.size,
+            mlKitBlocks = 0,
+            ppOcrBlocks = ppBlocks.size,
             failures = failures.toList(),
         )
-        return result
+        return ppBlocks
     }
 
-    private fun isMlKitUnavailable(error: Exception): Boolean {
-        // The decompiled controller treats a closed recogniser as a lifecycle event,
-        // but marks ML Kit unavailable for other recognition exceptions (including a
-        // missing optional module) and switches subsequent pages to PP-OCR.
-        return !error.javaClass.simpleName.contains("RecogniserClosed", ignoreCase = true)
+    private fun isRecogniserClosed(error: Exception): Boolean =
+        generateSequence(error as Throwable?) { it.cause }
+            .any { it.javaClass.simpleName.contains("RecogniserClosed", ignoreCase = true) }
+
+    private fun isOptionalModuleMissing(error: Exception): Boolean =
+        generateSequence(error as Throwable?) { it.cause }
+            .any { it.message?.contains("optional module", ignoreCase = true) == true }
+
+    private fun mergeWithoutDuplicates(
+        primary: List<TextBlock>,
+        supplemental: List<TextBlock>,
+    ): List<TextBlock> {
+        if (supplemental.isEmpty()) return PaddleOcrMath.orderBlocks(primary)
+        val merged = ArrayList<TextBlock>(primary.size + supplemental.size)
+        merged.addAll(primary)
+        for (candidate in supplemental) {
+            val overlaps = primary.any { existing ->
+                val a = existing.box
+                val b = candidate.box
+                val width = (minOf(a.right, b.right) - maxOf(a.left, b.left)).coerceAtLeast(0)
+                val height = (minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)).coerceAtLeast(0)
+                val candidateArea = b.width().coerceAtLeast(1).toLong() * b.height().coerceAtLeast(1)
+                width.toLong() * height / candidateArea.toFloat() >= 0.35f
+            }
+            if (!overlaps) merged += candidate
+        }
+        return PaddleOcrMath.orderBlocks(merged)
     }
 }
-
