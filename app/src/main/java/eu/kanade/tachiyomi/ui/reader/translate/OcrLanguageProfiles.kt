@@ -31,15 +31,18 @@ internal object OcrLanguageProfiles {
 
     /** Model-supported identifiers plus useful ISO/BCP-47 aliases for the app's selector. */
     val supportedLanguageCodes: List<String> = listOf(
-        "auto", "en", "ch", "zh", "chinese_cht", "ja", "japan", "ko", "korean", "sr",
-        "af", "ar", "az", "bs", "ca", "cs", "cy", "da", "de", "el", "et", "eu", "fa", "fi",
-        "fr", "ga", "gl", "hi", "hr", "hu", "id", "inh", "is", "it", "kk", "ku", "ky", "la",
-        "lb", "lki", "lez", "lt", "lv", "mai", "mah", "mi", "mk", "mn", "mo", "mr", "ms", "mhr",
-        "mt", "ne", "new", "nl", "no", "oc", "os", "pi", "pl", "ps", "pt", "qu", "rm", "ro",
-        "ru", "sah", "sa", "sck", "sd", "sk", "sl", "sq", "sv", "sw", "tab", "ta", "te", "tg",
-        "th", "tl", "tr", "tt", "tyv", "udm", "ug", "uk", "ur", "uz", "vi", "xal",
-        "rs_latin", "rs_cyrillic",
-    ).distinct()
+        "auto", "ch", "en", "fr", "de", "japan", "ko", "korean", "chinese_cht",
+        "af", "it", "es", "bs", "pt", "cs", "cy", "da", "et", "ga", "hr", "hu",
+        "rs_latin", "id", "oc", "is", "lt", "mi", "ms", "nl", "no", "pl", "sk",
+        "sl", "sq", "sv", "sw", "tl", "tr", "uz", "la", "ru", "be", "uk", "th",
+        "el", "az", "ku", "lv", "mt", "pi", "ro", "vi", "fi", "eu", "gl", "lb",
+        "rm", "ca", "qu", "te", "sr", "rs_cyrillic", "bg", "mn", "ab", "ady", "kbd",
+        "av", "dar", "inh", "ce", "lki", "lez", "tab", "kk", "ky", "tg", "mk",
+        "tt", "cv", "ba", "mhr", "mo", "udm", "kv", "os", "bua", "xal", "tyv",
+        "sah", "kaa", "ar", "fa", "ug", "ur", "ps", "sd", "bal", "hi", "mr",
+        "ne", "bh", "mai", "ang", "bho", "mah", "sck", "new", "gom", "sa", "bgc",
+        "ta",
+    ))
 
     private data class Tag(val code: String, val script: String?)
 
