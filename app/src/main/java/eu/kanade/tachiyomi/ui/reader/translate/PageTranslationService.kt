@@ -644,7 +644,10 @@ object PageTranslationService {
                     // enlarged and read alone, as a hand-drawn selection is. The whole-page pass is kept for
                     // the exhaustive retranslate button and for when the locator finds nothing.
                     var regionCount = 0
-                    val byRegions = if (accurateRetranslate) {
+                    val byRegions = if (accurateRetranslate || readEngine is AscentAutoOcrEngine) {
+                        // Ascent Auto owns the page detector and residual-box pass. Running the
+                        // legacy V6 locator here would detect the same page twice before ML Kit
+                        // and the V5 residual detector analyse it again.
                         null
                     } else {
                         recogniseByRegions(bitmap, ocrLanguage, readLevel, readEngine, yieldGate)?.also { regionCount = it.second }?.first
@@ -667,10 +670,12 @@ object PageTranslationService {
                     val orientations = paddle?.orientationLog?.toString().orEmpty()
                     paddle?.orientationLog = null
                     // The report is made before grouping, which may change the blocks it is given.
+                    val autoDecision = (readEngine as? AscentAutoOcrEngine)?.lastDecision?.diagnostic().orEmpty()
                     val rawReport = if (diagnose) {
-                        "engine=${scanOcr.id} lang=$ocrLanguage level=${ocrLevel()} regions=$regionCount ${bitmap.width}x${bitmap.height} " +
-                            "${diagnosticMs}ms\n== RAW (${recognisedLines.size}) ==\n" + describeBlocks(recognisedLines) +
-                            if (orientations.isEmpty()) "" else "== ORIENTATIONS ==\n$orientations"
+                        "engine=${readEngine.id} lang=$ocrLanguage level=${ocrLevel()} regions=$regionCount ${bitmap.width}x${bitmap.height} " +
+                            "${diagnosticMs}ms" + if (autoDecision.isNotEmpty()) "\n$autoDecision" else "" +
+                            "\n== RAW (${recognisedLines.size}) ==\n" + describeBlocks(recognisedLines) +
+                            if (orientations.isEmpty()) "" else "\n== ORIENTATIONS ==\n$orientations"
                     } else {
                         ""
                     }
@@ -1233,7 +1238,7 @@ object PageTranslationService {
      * ML Kit recognisers each read the page as is, with raised contrast and enlarged; the best reading wins.
      */
     private suspend fun recogniseExhaustive(bitmap: Bitmap, source: String, engine: OcrEngine): List<TextBlock> {
-        val engines = if (engine === mlKitOcr) listOf(engine) else listOf(engine, mlKitOcr)
+        val engines = if (engine === mlKitOcr || engine is AscentAutoOcrEngine) listOf(engine) else listOf(engine, mlKitOcr)
         var bestRaw = emptyList<TextBlock>()
         var bestScore = -Float.MAX_VALUE
         fun consider(raw: List<TextBlock>) {
