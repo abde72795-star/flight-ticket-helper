@@ -40,6 +40,16 @@ The accuracy work in this pass is selective same-engine recovery for empty or we
 - https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx
 - https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx
 - https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx
+- https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx
+- https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx
+- https://huggingface.co/PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx
+- https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx
+- https://huggingface.co/PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx
+- https://huggingface.co/PaddlePaddle/th_PP-OCRv5_mobile_rec_onnx
+- https://huggingface.co/PaddlePaddle/el_PP-OCRv5_mobile_rec_onnx
+- https://huggingface.co/PaddlePaddle/ta_PP-OCRv5_mobile_rec_onnx
+- https://huggingface.co/PaddlePaddle/te_PP-OCRv5_mobile_rec_onnx
+- https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx
 - https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx
 - https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx
 - https://huggingface.co/neavo/PP-OCRv6-Manga/tree/851eb0e
