@@ -83,6 +83,28 @@ class AscentAutoOcrEngineTest {
     }
 
     @Test
+    fun `empty ML Kit output still gives PP OCR the entire uncovered page`() = runBlocking {
+        val recovered = block(18, 18, "PP recovered")
+        val mlKit = FakeMlKit { _, _ -> emptyList() }
+        val paddle = FakePaddle(
+            fullPage = { _, _ -> error("A successful empty ML Kit pass still uses the partial detector path") },
+            uncovered = { _, _, alreadyRead ->
+                assertEquals(emptyList<TextBlock>(), alreadyRead)
+                listOf(recovered)
+            },
+        )
+        val engine = AscentAutoOcrEngine(mlKit, paddle)
+
+        val result = engine.recognise(page(), "ar")
+
+        assertEquals(listOf("PP recovered"), result.map { it.text })
+        assertEquals(1, paddle.uncoveredCalls)
+        assertEquals(0, paddle.fullPageCalls)
+        assertEquals(0, engine.lastDecision?.mlKitBlocks)
+        assertEquals(1, engine.lastDecision?.ppOcrBlocks)
+    }
+
+    @Test
     fun `optional module failure uses PP OCR for this page and retries ML Kit on next page`() = runBlocking {
         val mlKit = FakeMlKit { _, _ ->
             if (mlKitCalls++ == 0) throw IllegalStateException("OCR failed: optional module is missing")
