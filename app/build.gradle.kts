@@ -359,7 +359,7 @@ dependencies {
     implementation(libs.disklrucache)
 
     // KMK -->
-    // Page translation: on-device OCR (models bundled in the APK, arm64-v8a only)
+    // Page translation: on-device OCR runtimes (model weights are downloaded to app-private storage; arm64-v8a only)
     implementation(libs.mlkit.text.latin)
     implementation(libs.mlkit.text.chinese)
     implementation(libs.mlkit.text.japanese)
