@@ -3,6 +3,9 @@ package eu.kanade.tachiyomi.ui.reader.translate
 import android.graphics.Bitmap
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Ascent-informed mixed OCR coordinator.
@@ -37,37 +40,41 @@ class AscentAutoOcrEngine(
     var lastDecision: Decision? = null
         private set
 
-    private val diagnosticsLock = Any()
+    /**
+     * Coroutine-scoped page collector: region OCR can suspend/yield between crops, and multiple
+     * prefetched pages may interleave. A context collector keeps their diagnostics separate.
+     */
+    class DiagnosticCollector : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<DiagnosticCollector>
 
-    /** Start a fresh page-level diagnostic window; calls for each crop/region are aggregated. */
-    fun beginPageDiagnostics() {
-        synchronized(diagnosticsLock) {
-            lastDecision = null
+        private val decisions = ArrayList<Decision>()
+
+        fun add(decision: Decision) {
+            synchronized(decisions) { decisions += decision }
+        }
+
+        fun summary(): Decision? = synchronized(decisions) {
+            if (decisions.isEmpty()) return@synchronized null
+            Decision(
+                engineId = decisions.asSequence()
+                    .flatMap { it.engineId.split("+").asSequence() }
+                    .filter { it.isNotBlank() && it != "none" }
+                    .distinct()
+                    .ifEmpty { sequenceOf("none") }
+                    .joinToString("+"),
+                reason = decisions.map { it.reason }.distinct().joinToString(" | "),
+                elapsedMs = decisions.sumOf { it.elapsedMs },
+                mlKitBlocks = decisions.sumOf { it.mlKitBlocks },
+                ppOcrBlocks = decisions.sumOf { it.ppOcrBlocks },
+                calls = decisions.sumOf { it.calls },
+                failures = decisions.flatMap { it.failures }.distinct(),
+            )
         }
     }
 
-    private fun recordDecision(decision: Decision) {
-        synchronized(diagnosticsLock) {
-            val previous = lastDecision
-            lastDecision = if (previous == null) {
-                decision
-            } else {
-                Decision(
-                    engineId = listOf(previous.engineId, decision.engineId)
-                        .flatMap { it.split("+") }
-                        .filter { it.isNotBlank() && it != "none" }
-                        .distinct()
-                        .ifEmpty { listOf("none") }
-                        .joinToString("+"),
-                    reason = listOf(previous.reason, decision.reason).distinct().joinToString(" | "),
-                    elapsedMs = previous.elapsedMs + decision.elapsedMs,
-                    mlKitBlocks = previous.mlKitBlocks + decision.mlKitBlocks,
-                    ppOcrBlocks = previous.ppOcrBlocks + decision.ppOcrBlocks,
-                    calls = previous.calls + decision.calls,
-                    failures = (previous.failures + decision.failures).distinct(),
-                )
-            }
-        }
+    private suspend fun recordDecision(decision: Decision) {
+        lastDecision = decision
+        currentCoroutineContext()[DiagnosticCollector]?.add(decision)
     }
 
     @Volatile
@@ -118,6 +125,17 @@ class AscentAutoOcrEngine(
                         failures += "PP-OCR full-page fallback: ${error.message ?: error.javaClass.simpleName}"
                         if (mlKitBlocks.isEmpty()) {
                             // Do not turn a failed model download/runtime into a false "blank page".
+                            recordDecision(
+                                Decision(
+                                    engineId = "none",
+                                    reason = "ML Kit returned no text and PP-OCR missed-region/full-page recovery failed.",
+                                    elapsedMs = SystemClock.elapsedRealtime() - started,
+                                    mlKitBlocks = 0,
+                                    ppOcrBlocks = 0,
+                                    calls = 1,
+                                    failures = failures.toList(),
+                                ),
+                            )
                             throw PageTranslationException(failures.joinToString("; "), error)
                         }
                         emptyList()
