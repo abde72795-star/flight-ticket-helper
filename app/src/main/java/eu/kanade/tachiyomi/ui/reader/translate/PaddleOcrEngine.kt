@@ -119,9 +119,9 @@ class PaddleOcrEngine(
         val rec = session(recogniserRepository, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
         val dictionary = dictionaries.getOrPut(recogniserRepository) {
             val entries = if (profile == PaddleOcrModelProfile.MANGA_V6) {
-                file(recRepo, "ppocrv6_dict.txt").readLines()
+                file(recogniserRepository, "ppocrv6_dict.txt").readLines()
             } else {
-                PaddleOcrMath.parseDictionary(file(recRepo, "inference.yml").readText())
+                PaddleOcrMath.parseDictionary(file(recogniserRepository, "inference.yml").readText())
             }
             entries.also { check(it.isNotEmpty()) { "Empty dictionary for $recogniserRepository" } }
         }
