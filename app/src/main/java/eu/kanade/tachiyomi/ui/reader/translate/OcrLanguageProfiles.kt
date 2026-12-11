@@ -60,7 +60,7 @@ internal object OcrLanguageProfiles {
         }
 
         val model = when {
-            code == "ko" -> "korean"
+            code == "ko" || code == "korean" -> "korean"
             family != null -> family
             tag.legacyCode == "rs_latin" -> "latin"
             tag.legacyCode == "rs_cyrillic" -> "cyrillic"
