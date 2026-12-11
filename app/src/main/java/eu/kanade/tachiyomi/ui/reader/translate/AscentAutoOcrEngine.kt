@@ -21,6 +21,8 @@ import kotlinx.coroutines.flow.StateFlow
 class AscentAutoOcrEngine(
     private val mlKit: OcrEngine,
     private val paddleV5: ResidualOcrEngine,
+    private val quickPaddle: ResidualOcrEngine? = null,
+    private val quickFirstEnabled: () -> Boolean = { false },
 ) : OcrEngine {
     override val id = "ascent-residual-mlkit-first-ppocr-script-r2"
 
@@ -34,9 +36,11 @@ class AscentAutoOcrEngine(
         val failures: List<String>,
         val modelId: String? = null,
         val modelStatus: String = "not-loaded",
+        val quickBlocks: Int = 0,
+        val quickModelId: String? = null,
     ) {
         fun diagnostic(): String =
-            "autoEngine=$engineId model=${modelId ?: "n/a"} modelState=$modelStatus reason=$reason mlkit=$mlKitBlocks ppResidual=$paddleResidualBlocks total=$totalBlocks elapsed=${elapsedMs}ms" +
+            "autoEngine=$engineId model=${modelId ?: "n/a"} modelState=$modelStatus quickModel=${quickModelId ?: "off"} quickBlocks=$quickBlocks reason=$reason mlkit=$mlKitBlocks ppResidual=$paddleResidualBlocks total=$totalBlocks elapsed=${elapsedMs}ms" +
                 if (failures.isEmpty()) "" else " failures=${failures.joinToString(" | ")}"
     }
 
@@ -115,23 +119,25 @@ class AscentAutoOcrEngine(
         }
 
         optionalModuleRetryAtMs = 0L
+        val quick = runQuickPass(bitmap, sourceLanguage, mlKitBlocks, failures)
+        val coveredByPrimary = PaddleOcrMath.orderBlocks(mlKitBlocks + quick.first)
         val residual = try {
-            paddleV5.recogniseUncovered(bitmap, sourceLanguage, mlKitBlocks)
+            paddleV5.recogniseUncovered(bitmap, sourceLanguage, coveredByPrimary)
         } catch (error: CancellationException) {
             throw error
         } catch (error: OutOfMemoryError) {
             throw error
         } catch (error: LinkageError) {
             failures += "PP-OCR residual runtime failure: ${error.message ?: error.javaClass.simpleName}"
-            if (mlKitBlocks.isEmpty()) throw IllegalStateException(failures.joinToString("; "), error)
+            if (coveredByPrimary.isEmpty()) throw IllegalStateException(failures.joinToString("; "), error)
             emptyList()
         } catch (error: Exception) {
             failures += "PP-OCR residual pass failed: ${error.message ?: error.javaClass.simpleName}"
-            if (mlKitBlocks.isEmpty()) throw IllegalStateException(failures.joinToString("; "), error)
+            if (coveredByPrimary.isEmpty()) throw IllegalStateException(failures.joinToString("; "), error)
             emptyList()
         }
 
-        val merged = PaddleOcrMath.orderBlocks(mlKitBlocks + residual)
+        val merged = PaddleOcrMath.orderBlocks(coveredByPrimary + residual)
         recordDecision(
             Decision(
                 engineId = when {
@@ -151,6 +157,8 @@ class AscentAutoOcrEngine(
                 failures = failures.toList(),
                 modelId = paddleV5.activeRecognizerRepository,
                 modelStatus = paddleV5.modelAvailability,
+                quickBlocks = quick.first.size,
+                quickModelId = if (quick.first.isEmpty()) null else quickPaddle?.activeRecognizerRepository,
             ),
         )
         return merged
@@ -163,8 +171,10 @@ class AscentAutoOcrEngine(
         reason: String,
         failures: MutableList<String>,
     ): List<TextBlock> {
-        val result = try {
-            paddleV5.recognise(bitmap, language)
+        val quick = runQuickPass(bitmap, language, emptyList(), failures)
+        val main = try {
+            if (quick.first.isEmpty()) paddleV5.recognise(bitmap, language)
+            else paddleV5.recogniseUncovered(bitmap, language, quick.first)
         } catch (error: CancellationException) {
             throw error
         } catch (error: OutOfMemoryError) {
@@ -175,24 +185,68 @@ class AscentAutoOcrEngine(
                 Decision(
                     "none", reason, SystemClock.elapsedRealtime() - started, 0, 0, 0, failures.toList(),
                     paddleV5.activeRecognizerRepository, paddleV5.modelAvailability,
+                    quick.first.size, if (quick.first.isEmpty()) null else quickPaddle?.activeRecognizerRepository,
                 ),
             )
             throw IllegalStateException(failures.joinToString("; "), error)
         }
+        val result = PaddleOcrMath.orderBlocks(quick.first + main)
         recordDecision(
             Decision(
-                engineId = if (result.isEmpty()) "none" else paddleV5.id,
-                reason = if (result.isEmpty()) "$reason PP-OCR found no valid text." else reason,
+                engineId = when {
+                    quick.first.isNotEmpty() && main.isNotEmpty() -> "${quickPaddle?.id}+${paddleV5.id}(quick+main)"
+                    quick.first.isNotEmpty() -> quickPaddle?.id ?: paddleV5.id
+                    result.isNotEmpty() -> paddleV5.id
+                    else -> "none"
+                },
+                reason = if (quick.first.isNotEmpty()) {
+                    "$reason Quick recogniser ran first; the main language recogniser then read uncovered detector boxes."
+                } else if (result.isEmpty()) {
+                    "$reason PP-OCR found no valid text."
+                } else {
+                    reason
+                },
                 elapsedMs = SystemClock.elapsedRealtime() - started,
                 mlKitBlocks = 0,
-                paddleResidualBlocks = result.size,
+                paddleResidualBlocks = main.size,
                 totalBlocks = result.size,
                 failures = failures.toList(),
                 modelId = paddleV5.activeRecognizerRepository,
                 modelStatus = paddleV5.modelAvailability,
+                quickBlocks = quick.first.size,
+                quickModelId = if (quick.first.isEmpty()) null else quickPaddle?.activeRecognizerRepository,
             ),
         )
         return result
+    }
+
+    /**
+     * The app's optional small-first pass mirrors Ascent's "quick" recogniser lifecycle
+     * for the default Latin/English script. The private Ascent default-script map is absent
+     * from Checkmate, so this uses the packaged PP-OCRv6 Tiny profile only for English,
+     * then the language-specific PP-OCRv5 recogniser fills the residual boxes.
+     */
+    private suspend fun runQuickPass(
+        bitmap: Bitmap,
+        language: String,
+        alreadyRead: List<TextBlock>,
+        failures: MutableList<String>,
+    ): Pair<List<TextBlock>, String?> {
+        val quick = quickPaddle ?: return emptyList<TextBlock>() to null
+        if (!quickFirstEnabled() || language.substringBefore('-').lowercase() != "en") {
+            return emptyList<TextBlock>() to null
+        }
+        return try {
+            val result = quick.recogniseUncovered(bitmap, language, alreadyRead)
+            result to null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: OutOfMemoryError) {
+            throw error
+        } catch (error: Exception) {
+            failures += "Quick PP-OCR pass unavailable; main recogniser will handle the page: ${error.message ?: error.javaClass.simpleName}"
+            emptyList<TextBlock>() to (error.message ?: error.javaClass.simpleName)
+        }
     }
 
     private fun isRecogniserClosed(error: Throwable): Boolean = error.cause?.let(::isRecogniserClosed) == true ||
