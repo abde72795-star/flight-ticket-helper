@@ -45,6 +45,7 @@ import androidx.compose.ui.window.DialogProperties
 import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
+import eu.kanade.tachiyomi.ui.reader.translate.OcrLanguageProfiles
 import eu.kanade.tachiyomi.ui.reader.translate.OcrScheduleMode
 import eu.kanade.tachiyomi.ui.reader.translate.PageOrder
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
