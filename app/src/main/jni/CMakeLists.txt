@@ -4,16 +4,25 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(THIRD_PARTY_DIR "${CMAKE_CURRENT_LIST_DIR}/third_party")
 
-# Prebuilt archive layouts may add a wrapper directory. Resolve the package config
-# from the extracted archive instead of assuming an undocumented ZIP root layout.
+# Select OpenCV for the ABI being compiled. Taking the first config can silently
+# select abi-x86 while Gradle is building arm64-v8a.
 file(GLOB_RECURSE OPENCV_CONFIGS
     "${THIRD_PARTY_DIR}/*OpenCVConfig.cmake"
 )
 if(NOT OPENCV_CONFIGS)
     message(FATAL_ERROR "OpenCVConfig.cmake was not found under ${THIRD_PARTY_DIR}/opencv-mobile")
 endif()
-list(GET OPENCV_CONFIGS 0 OPENCV_CONFIG)
-get_filename_component(OpenCV_DIR "${OPENCV_CONFIG}" DIRECTORY)
+set(OPENCV_CONFIG_FOR_ABI "")
+foreach(CONFIG_FILE IN LISTS OPENCV_CONFIGS)
+    if(CONFIG_FILE MATCHES "/abi-${ANDROID_ABI}/OpenCVConfig.cmake$")
+        set(OPENCV_CONFIG_FOR_ABI "${CONFIG_FILE}")
+        break()
+    endif()
+endforeach()
+if(NOT OPENCV_CONFIG_FOR_ABI)
+    message(FATAL_ERROR "OpenCV prebuilt package has no ${ANDROID_ABI} OpenCVConfig.cmake")
+endif()
+get_filename_component(OpenCV_DIR "${OPENCV_CONFIG_FOR_ABI}" DIRECTORY)
 
 file(GLOB_RECURSE NCNN_CONFIGS
     "${THIRD_PARTY_DIR}/*ncnnConfig.cmake"
