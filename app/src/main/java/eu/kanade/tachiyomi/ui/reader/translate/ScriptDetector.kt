@@ -43,15 +43,34 @@ object ScriptDetector {
 
     fun isCjk(text: String): Boolean = detect(text) in setOf(Script.JAPANESE, Script.CHINESE)
 
-    fun forLanguage(code: String): Script = when (code) {
-        "ja" -> Script.JAPANESE
-        "ko" -> Script.KOREAN
-        "zh" -> Script.CHINESE
-        "ar", "fa", "ur", "ps", "he", "yi", "sd", "ug" -> Script.ARABIC
-        else -> Script.LATIN
+    /**
+     * Coarse script hint for the bundled ML Kit recognisers. Paddle's more detailed
+     * per-language model routing lives in [OcrLanguageProfiles].
+     */
+    fun forLanguage(languageTag: String): Script {
+        val parts = languageTag.trim().lowercase(java.util.Locale.ROOT).replace('_', '-')
+            .split('-').filter(String::isNotBlank)
+        val language = parts.firstOrNull().orEmpty()
+        val explicitScript = parts.firstOrNull { it.length == 4 && it.all { ch -> ch.isLetter() } }
+        when (explicitScript) {
+            "arab" -> return Script.ARABIC
+            "latn" -> return Script.LATIN
+        }
+        return when (language) {
+            "ja", "jpn" -> Script.JAPANESE
+            "ko", "kor" -> Script.KOREAN
+            "zh", "cmn", "yue" -> Script.CHINESE
+            "ar", "ara", "fa", "fas", "per", "ur", "urd", "ps", "pus", "sd", "snd", "ug", "uig", "ku", "bal" -> Script.ARABIC
+            "en", "eng", "fr", "fra", "de", "deu", "es", "spa", "pt", "por", "it", "ita", "tr", "tur",
+            "id", "ind", "vi", "vie", "nl", "nld", "pl", "pol", "ro", "ron", "sv", "swe", "da", "dan",
+            "no", "nor", "fi", "fin", "cs", "ces", "sk", "sl", "hr", "bos", "sr" -> Script.LATIN
+            else -> Script.OTHER
+        }
     }
 
     fun isArabicCodePoint(codePoint: Int): Boolean =
         codePoint in 0x0600..0x06FF || codePoint in 0x0750..0x077F ||
-            codePoint in 0x08A0..0x08FF || codePoint in 0xFB50..0xFDFF || codePoint in 0xFE70..0xFEFF
+            codePoint in 0x0870..0x089F || codePoint in 0x08A0..0x08FF ||
+            codePoint in 0xFB50..0xFDFF || codePoint in 0xFE70..0xFEFF ||
+            codePoint in 0x10EC0..0x10EFF
 }
