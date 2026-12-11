@@ -36,7 +36,16 @@ class NcnnPaddleOcrEngine(
         if (now < retryAtMs) return false
         return try {
             downloadModels()
-            check(nativeInit(modelDirectory.absolutePath)) { "NCNN native model initialisation returned false" }
+            val nativeReady = nativeInit(modelDirectory.absolutePath)
+            if (!nativeReady) {
+                listOf(
+                    "PP_OCRv5_mobile_det.ncnn.param",
+                    "PP_OCRv5_mobile_det.ncnn.bin",
+                    "PP_OCRv5_mobile_rec.ncnn.param",
+                    "PP_OCRv5_mobile_rec.ncnn.bin",
+                ).forEach { File(modelDirectory, it).delete() }
+                error("NCNN native model initialisation returned false; model files were invalidated.")
+            }
             ready = true
             retryAtMs = 0L
             retryDelayMs = INITIAL_RETRY_DELAY_MS
