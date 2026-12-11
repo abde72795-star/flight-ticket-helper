@@ -102,7 +102,7 @@ class MlKitOcrEngine : OcrEngine {
 
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         // OCR discovery is independent from the translation source-language setting.
-        // Run every bundled recogniser and retain all script results before translation gating.
+        // Run every configured recogniser and retain available script results before translation gating.
         val candidates = listOf(Script.LATIN, Script.JAPANESE, Script.KOREAN, Script.CHINESE)
             .flatMap { script -> read(bitmap, script).map { ScriptReading(script, it) } }
         // KMK: the recognisers read the same lettering differently; keep only the best reading of each place.
