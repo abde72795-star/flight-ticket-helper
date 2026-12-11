@@ -163,7 +163,7 @@ class AscentAutoOcrEngine(
                 val width = (minOf(a.right, b.right) - maxOf(a.left, b.left)).coerceAtLeast(0)
                 val height = (minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)).coerceAtLeast(0)
                 val candidateArea = b.width().coerceAtLeast(1).toLong() * b.height().coerceAtLeast(1)
-                width.toLong() * height / candidateArea.toFloat() >= 0.35f
+                width.toLong() * height / candidateArea.toFloat() >= 0.60f
             }
             if (!overlaps) merged += candidate
         }
