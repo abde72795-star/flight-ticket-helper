@@ -79,6 +79,7 @@ class PaddleOcrEngine(
             val blocks = try {
                 withMemoryRecovery {
                     lock.withLock {
+                        latestOcrDiagnostics = null
                         withIOContext {
                             run(bitmap, sourceLanguage).also {
                                 latestOcrDiagnostics?.let { diagnostics ->
@@ -234,9 +235,9 @@ class PaddleOcrEngine(
         sourceLanguage: String,
         alreadyRead: List<TextBlock>,
     ): List<TextBlock>? = try {
-        latestOcrDiagnostics = null
         withMemoryRecovery {
             lock.withLock {
+                latestOcrDiagnostics = null
                 withIOContext {
                     val detRepo = when (profile) {
                         PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
@@ -341,7 +342,7 @@ class PaddleOcrEngine(
                 if (existing.any { it.box.contains(x, y) }) covered++
             }
         }
-        return covered.toFloat() / (grid * grid) >= 0.35f
+        return covered.toFloat() / (grid * grid) >= 0.90f
     }
 
     // KMK -->
@@ -611,8 +612,9 @@ class PaddleOcrEngine(
                 val failureKey = "$repo/$modelPath"
                 val now = SystemClock.elapsedRealtime()
                 val previous = failedModelDownloads[failureKey]
-                val delay = if (previous == null) 30_000L else (previous.retryDelayMs * 2L).coerceAtMost(600_000L)
-                failedModelDownloads[failureKey] = ModelFailure(now + delay, delay)
+                if (previous == null) {
+                    failedModelDownloads[failureKey] = ModelFailure(now + 30_000L, 30_000L)
+                }
             }
             // Ascent releases cached recognisers after a model load failure before backing off.
             closeCachedSessions()
