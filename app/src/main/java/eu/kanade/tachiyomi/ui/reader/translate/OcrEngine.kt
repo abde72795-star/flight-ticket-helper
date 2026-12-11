@@ -28,7 +28,34 @@ interface OcrEngine {
  * covered by [alreadyRead]. A null result means the partial pass could not run; an empty list
  * means it ran and there was no additional text to read.
  */
+data class OcrRunDiagnostics(
+    val engineId: String,
+    val profile: String,
+    val language: String,
+    val detectorRepository: String,
+    val recogniserRepository: String,
+    val imageWidth: Int,
+    val imageHeight: Int,
+    val modelLoadMs: Long,
+    val detectorMs: Long,
+    val recogniserMs: Long,
+    val detectedBoxes: Int,
+    val recogniserBoxes: Int,
+    val recognisedBlocks: Int,
+    val partialPass: Boolean,
+) {
+    fun asReportLine(): String =
+        "profile=$profile lang=$language detector=$detectorRepository recogniser=$recogniserRepository " +
+            "size=${imageWidth}x$imageHeight model_load=${modelLoadMs}ms detector=${detectorMs}ms " +
+            "recogniser=${recogniserMs}ms boxes=$detectedBoxes recognised_boxes=$recogniserBoxes " +
+            "blocks=$recognisedBlocks partial=$partialPass"
+}
+
 interface UncoveredOcrEngine : OcrEngine {
+    /** Most recent per-call model/timing report, used by page diagnostics. */
+    val latestOcrDiagnostics: OcrRunDiagnostics?
+        get() = null
+
     suspend fun recogniseUncovered(
         bitmap: Bitmap,
         sourceLanguage: String,
