@@ -1391,13 +1391,11 @@ object PageTranslationService {
 
     /** OCR in vertical strips so very long webtoon pages stay within ML Kit and memory limits. */
     // KMK -->
-    /**
-     * Region-first reading. Auto's separately downloaded PP detector locates the lines of the whole page (in strips, at native
-     * resolution); [RegionPlanner] joins them into regions; each region is cropped with a margin, enlarged
-     * for small lettering and read by [engine] at [level]. Lines are kept only when their centre is inside
-     * their region, so overlapping crops never read a line twice. Null when the locator cannot run or
-     * finds nothing, so the caller reads the whole page instead. Returns the lines and the region count.
-     */
+    // Region-first reading. Auto's PP detector locates lines across the page in native-resolution strips.
+    // RegionPlanner joins them into regions; each region is cropped with a margin, enlarged for small
+    // lettering and read by the selected engine. Keep lines only when their centre is inside the region,
+    // so overlapping crops never read a line twice. If the locator cannot run or finds nothing, the
+    // caller reads the whole page instead. Returns the recognised lines and region count.
     private suspend fun recogniseByRegions(
         bitmap: Bitmap,
         source: String,
