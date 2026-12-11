@@ -34,6 +34,8 @@ The inspected source is evidence for behaviour, not a complete recoverable speci
 - If the Small partial pass is unavailable, or both passes return no usable text, the Auto engine receives an accurate whole-page retry.
 - Manual OCR engine selections are not replaced by the Quick/Small sequence. The special lookahead route is gated to the Auto mode.
 - The reader's existing visible-page/scan scheduling and page cache key structure are preserved.
+- Auto-only region location uses the PP-OCRv6 detector and now reports its model-load and detector timings; manual ML Kit/PP-OCR choices skip this helper so no second detector is silently instantiated behind a manual selection.
+- Supplemental text is removed only when an existing OCR block covers at least 90% of its detector box, matching the uncovered-region test and avoiding loss of partially uncovered text.
 
 ### 3. Recogniser lifecycle, loading and memory
 
@@ -76,11 +78,14 @@ Implemented/committed:
 - [x] Dictionary integrity checks and bounded re-download backoff.
 - [x] Paddle legacy language aliases and FP32 pinned Manga mirror.
 - [x] Language/script and mixed-engine unit tests added.
-- [x] Auto routing diagnostics added.
+- [x] Auto routing diagnostics added, including region-locator model and timing data.
+- [x] New-installation Auto default and legacy `auto` migration; explicit manual engine settings preserved.
+- [x] Manual modes skip Auto's auxiliary region detector.
 
 Not yet verified:
-- [ ] Run Kotlin compilation and the complete OCR/translation unit-test package on this exact branch head.
+- [ ] Run `spotlessCheck`, Kotlin compilation, the complete unit-test suite and SQLDelight migration verification on this exact branch head.
 - [ ] Build the native NCNN C++ library for arm64-v8a and confirm JNI symbol/signature compatibility.
+- [ ] Verify OpenCV/NCNN package config discovery and every runtime model URL in CI.
 - [ ] Validate all model URLs and actual downloaded model contents from an Android runtime; ONNX Runtime session creation is the final compatibility check.
 - [ ] Confirm APK contents contain native runtimes but no OCR detector/recogniser weight files.
 - [ ] Run a clean preview APK build and inspect the resulting artifact.
