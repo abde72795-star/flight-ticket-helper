@@ -102,9 +102,29 @@ class MlKitOcrEngine : OcrEngine {
 
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         // OCR discovery is independent from the translation source-language setting.
-        // Run every configured recogniser and retain available script results before translation gating.
-        val candidates = listOf(Script.LATIN, Script.JAPANESE, Script.KOREAN, Script.CHINESE)
-            .flatMap { script -> read(bitmap, script).map { ScriptReading(script, it) } }
+        // A missing optional ML Kit script module must not discard successful results from
+        // the other recognisers (for example, missing Korean must not discard Latin text).
+        val candidates = ArrayList<ScriptReading>()
+        val failures = ArrayList<Throwable>()
+        for (script in listOf(Script.LATIN, Script.JAPANESE, Script.KOREAN, Script.CHINESE)) {
+            try {
+                candidates += read(bitmap, script).map { ScriptReading(script, it) }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                failures += error
+            } catch (error: LinkageError) {
+                failures += error
+            }
+        }
+        if (candidates.isEmpty() && failures.isNotEmpty()) {
+            val first = failures.first()
+            throw PageTranslationException(
+                "All available ML Kit script recognisers failed: " +
+                    failures.joinToString { it.message ?: it.javaClass.simpleName },
+                first,
+            )
+        }
         // KMK: the recognisers read the same lettering differently; keep only the best reading of each place.
         return PaddleOcrMath.orderBlocks(OcrReadingSelector.select(candidates, sourceLanguage))
     }
