@@ -13,6 +13,18 @@ import org.robolectric.junit.jupiter.RobolectricExtension
 class PaddleOcrMathTest {
 
     @Test
+    fun `manga model URLs select pinned FP32 files for the ONNX CPU runtime`() {
+        PaddleOcrMath.MANGA_REPO shouldBe "neavo/PP-OCRv6-Manga"
+        PaddleOcrMath.MANGA_REVISION shouldBe "851eb0e"
+        PaddleOcrMath.mangaModelUrl("det/manga_det.onnx") shouldBe
+            "https://huggingface.co/neavo/PP-OCRv6-Manga/resolve/851eb0e/det/manga_det.onnx"
+        PaddleOcrMath.mangaModelUrl("rec/manga_rec.onnx") shouldBe
+            "https://huggingface.co/neavo/PP-OCRv6-Manga/resolve/851eb0e/rec/manga_rec.onnx"
+        PaddleOcrMath.mangaModelUrl("ppocrv6_dict.txt") shouldBe
+            "https://huggingface.co/neavo/PP-OCRv6-Manga/resolve/851eb0e/ppocrv6_dict.txt"
+    }
+
+    @Test
     fun `horizontal Arabic rows sort right to left while Latin rows stay left to right`() {
         val english = listOf(
             TextBlock(android.graphics.Rect(10, 10, 60, 30), "Left"),
