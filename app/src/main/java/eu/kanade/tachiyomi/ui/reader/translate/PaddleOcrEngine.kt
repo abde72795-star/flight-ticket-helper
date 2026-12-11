@@ -347,15 +347,43 @@ class PaddleOcrEngine(
 
     // KMK -->
     /**
-     * Where lettering is, from the detector alone (no recognition): the quick locator of region-first
-     * reading. Always uses the bundled PP-OCRv6 detector. Null when it cannot run.
+     * Where lettering is, from the downloaded PP-OCRv6 detector alone (no recognition).
+     * This helper is used only by Auto's region-first flow; a manual engine never calls it.
      */
-    suspend fun locate(bitmap: Bitmap): List<Rect>? = try {
+    suspend fun locate(
+        bitmap: Bitmap,
+        sourceLanguage: String = TranslationLanguages.AUTO,
+    ): List<Rect>? = try {
         withMemoryRecovery {
             lock.withLock {
+                latestOcrDiagnostics = null
                 withIOContext {
-                    detect(session(PaddleOcrMath.DET_REPO, "inference.onnx"), bitmap, 0f)
-                        .map { Rect(it.left, it.top, it.right, it.bottom) }
+                    val modelStarted = SystemClock.elapsedRealtime()
+                    val detector = session(PaddleOcrMath.DET_REPO, "inference.onnx")
+                    val modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
+                    val detectorStarted = SystemClock.elapsedRealtime()
+                    val boxes = detect(detector, bitmap, 0f)
+                    val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
+                    latestOcrDiagnostics = OcrRunDiagnostics(
+                        engineId = id,
+                        profile = profile.name,
+                        language = sourceLanguage,
+                        detectorRepository = PaddleOcrMath.DET_REPO,
+                        recogniserRepository = "not-run",
+                        imageWidth = bitmap.width,
+                        imageHeight = bitmap.height,
+                        modelLoadMs = modelLoadMs,
+                        detectorMs = detectorMs,
+                        recogniserMs = 0L,
+                        detectedBoxes = boxes.size,
+                        recogniserBoxes = 0,
+                        recognisedBlocks = 0,
+                        partialPass = true,
+                    )
+                    latestOcrDiagnostics?.let { diagnostics ->
+                        currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
+                    }
+                    boxes.map { Rect(it.left, it.top, it.right, it.bottom) }
                 }
             }
         }.also { markSessionUse() }
