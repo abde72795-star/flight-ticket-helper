@@ -1387,7 +1387,7 @@ object PageTranslationService {
     /** OCR in vertical strips so very long webtoon pages stay within ML Kit and memory limits. */
     // KMK -->
     /**
-     * Region-first reading. The bundled detector locates the lines of the whole page (in strips, at native
+     * Region-first reading. Auto's separately downloaded PP detector locates the lines of the whole page (in strips, at native
      * resolution); [RegionPlanner] joins them into regions; each region is cropped with a margin, enlarged
      * for small lettering and read by [engine] at [level]. Lines are kept only when their centre is inside
      * their region, so overlapping crops never read a line twice. Null when the locator cannot run or
