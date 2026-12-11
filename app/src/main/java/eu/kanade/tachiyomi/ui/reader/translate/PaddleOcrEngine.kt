@@ -6,6 +6,7 @@ import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -52,6 +53,9 @@ class PaddleOcrEngine(
     private val sessions = LinkedHashMap<String, OrtSession>(4, 0.75f, true)
     private var detectorSessionKey: String? = null
     private val dictionaries = HashMap<String, List<String>>()
+    private data class ModelFailure(val retryAtMs: Long, val retryDelayMs: Long)
+    private val failedModelDownloads = HashMap<String, ModelFailure>()
+    @Volatile private var runtimeUnavailableReason: String? = null
     private val lock = Mutex()
 
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
@@ -457,14 +461,25 @@ class PaddleOcrEngine(
     }
 
     private fun session(repo: String, modelPath: String = "inference.onnx"): OrtSession {
+        runtimeUnavailableReason?.let { error("ONNX Runtime is unavailable in this app build: $it") }
         val key = "$repo/$modelPath"
         sessions[key]?.let { return it }
-        val created = OrtSession.SessionOptions().use { options ->
-            val cpuThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-            options.setIntraOpNumThreads(cpuThreads)
-            options.setInterOpNumThreads(1)
-            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            env.createSession(file(repo, modelPath).absolutePath, options)
+        val created = try {
+            OrtSession.SessionOptions().use { options ->
+                val cpuThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+                options.setIntraOpNumThreads(cpuThreads)
+                options.setInterOpNumThreads(1)
+                options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                env.createSession(file(repo, modelPath).absolutePath, options)
+            }
+        } catch (error: LinkageError) {
+            runtimeUnavailableReason = error.message ?: error.javaClass.simpleName
+            closeCachedSessions()
+            throw error
+        } catch (error: Exception) {
+            // Ascent releases cached recognisers after a model load failure before backing off.
+            closeCachedSessions()
+            throw error
         }
         val detectorRepo = when (profile) {
             PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
@@ -484,22 +499,41 @@ class PaddleOcrEngine(
         return created
     }
 
+    private fun closeCachedSessions() {
+        sessions.values.forEach { runCatching { it.close() } }
+        sessions.clear()
+        dictionaries.clear()
+        detectorSessionKey = null
+    }
+
     /** Release ONNX sessions after severe memory pressure or when this engine is retired. */
     suspend fun releaseSessions() {
         lock.withLock {
-            sessions.values.forEach { runCatching { it.close() } }
-            sessions.clear()
-            dictionaries.clear()
-            detectorSessionKey = null
+            closeCachedSessions()
         }
     }
 
-    /** Uses bundled assets when present; otherwise downloads each model once into app storage. */
+    /**
+     * Uses a verified private model copy when available; otherwise downloads to a temporary file.
+     * Failures use Ascent's bounded exponential delay (30s, 60s, ... capped at 10 minutes),
+     * avoiding repeated expensive network/model initialisation attempts on every page.
+     */
     private fun file(repo: String, name: String): File {
         val target = File(directory, "${repo.substringAfter('/')}/$name")
-        if (target.length() > 0) return target
-        target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, "${target.name}.part")
+        if (target.isFile && target.length() > MIN_MODEL_BYTES) return target
+        check(target.parentFile?.exists() == true || target.parentFile?.mkdirs() == true) {
+            "Could not create model directory for $repo"
+        }
+        val key = "$repo/$name"
+        val now = SystemClock.elapsedRealtime()
+        failedModelDownloads[key]?.let { failure ->
+            if (now < failure.retryAtMs) {
+                val waitSeconds = ((failure.retryAtMs - now) / 1000L).coerceAtLeast(1L)
+                error("Model $repo/$name is temporarily unavailable; retry in ${waitSeconds}s.")
+            }
+        }
+
+        val temporary = File(target.parentFile, "${target.name}.part")
         val bundledAsset = when {
             repo == PaddleOcrMath.DET_REPO && name == "inference.onnx" -> "paddle/models/det/inference.onnx"
             repo == PaddleOcrMath.DEFAULT_REC_REPO -> "paddle/models/rec/$name"
@@ -507,32 +541,54 @@ class PaddleOcrEngine(
             repo == PaddleOcrMath.V5_DEFAULT_REC_REPO -> "paddle/models/v5rec/$name"
             else -> null
         }
-        val copiedFromAssets = bundledAsset?.let { asset ->
-            runCatching {
-                context.assets.open(asset).use { input ->
-                    tmp.outputStream().use { input.copyTo(it) }
+
+        try {
+            temporary.delete()
+            val copiedFromAssets = bundledAsset?.let { asset ->
+                runCatching {
+                    context.assets.open(asset).use { input ->
+                        temporary.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }.isSuccess
+            } == true
+
+            if (!copiedFromAssets) {
+                val url = if (profile == PaddleOcrModelProfile.MANGA_V6) {
+                    PaddleOcrMath.mangaModelUrl(name)
+                } else {
+                    PaddleOcrMath.modelUrl(repo, name)
                 }
-            }.isSuccess
-        } == true
-        if (!copiedFromAssets) {
-            val url = if (profile == PaddleOcrModelProfile.MANGA_V6) {
-                PaddleOcrMath.mangaModelUrl(name)
-            } else {
-                PaddleOcrMath.modelUrl(repo, name)
+                val request = Request.Builder().url(url).build()
+                client.newCall(request).execute().use { response ->
+                    check(response.isSuccessful) { "Model download failed: HTTP ${response.code} ($repo)" }
+                    val body = response.body ?: error("Empty model download response ($repo/$name)")
+                    temporary.outputStream().use { output ->
+                        body.byteStream().use { input -> input.copyTo(output) }
+                    }
+                }
             }
-            val request = Request.Builder().url(url).build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("Model download failed: HTTP ${response.code} ($repo)")
-                val body = response.body ?: error("Empty model download response ($repo/$name)")
-                tmp.outputStream().use { output -> body.byteStream().use { input -> input.copyTo(output) } }
+
+            check(temporary.isFile && temporary.length() > MIN_MODEL_BYTES) {
+                "Downloaded model $repo/$name is empty or truncated."
             }
+            if (target.exists()) check(target.delete()) { "Could not replace damaged model $repo/$name" }
+            check(temporary.renameTo(target)) { "Could not publish model $repo/$name" }
+            failedModelDownloads.remove(key)
+            return target
+        } catch (error: Exception) {
+            temporary.delete()
+            val previous = failedModelDownloads[key]
+            val delay = if (previous == null) 30_000L else (previous.retryDelayMs * 2L).coerceAtMost(600_000L)
+            failedModelDownloads[key] = ModelFailure(now + delay, delay)
+            throw IllegalStateException(
+                "Could not prepare OCR model $repo/$name; retry in ${delay / 1000L}s: ${error.message}",
+                error,
+            )
         }
-        target.delete()
-        check(tmp.renameTo(target)) { "Could not store model $repo" }
-        return target
     }
 
     private companion object {
+        const val MIN_MODEL_BYTES = 32L
         const val DET_MAX_SIDE = 1280
         const val MANGA_DET_MAX_SIDE = 960
 
