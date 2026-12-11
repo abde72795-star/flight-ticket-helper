@@ -84,8 +84,10 @@ class AscentAutoOcrEngine(
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         val started = SystemClock.elapsedRealtime()
         val failures = mutableListOf<String>()
+        var calls = 0
 
         if (!mlKitMarkedUnavailable) {
+            calls++
             val mlKitBlocks = try {
                 mlKit.recognise(bitmap, sourceLanguage)
             } catch (error: CancellationException) {
@@ -108,6 +110,7 @@ class AscentAutoOcrEngine(
                 // Auto language detection when ML Kit's returned text reveals the CJK script.
                 val ppEngine = selectPaddleEngine(sourceLanguage, mlKitBlocks)
                 // Keep successful ML Kit regions, and ask PP-OCR only for boxes it did not cover.
+                calls++
                 val missedBlocks = try {
                     ppEngine.recogniseUncovered(bitmap, sourceLanguage, mlKitBlocks)
                 } catch (error: CancellationException) {
@@ -121,6 +124,7 @@ class AscentAutoOcrEngine(
                     // If the locator/model cannot run, use the conventional PP full-page path
                     // rather than silently shipping an incomplete ML Kit result.
                     failures += "PP-OCR could not isolate uncovered regions; using full-page fallback."
+                    calls++
                     try {
                         ppEngine.recognise(bitmap, sourceLanguage)
                     } catch (error: CancellationException) {
@@ -167,6 +171,7 @@ class AscentAutoOcrEngine(
         }
 
         val ppEngine = selectPaddleEngine(sourceLanguage, emptyList())
+        calls++
         val ppBlocks = try {
             ppEngine.recognise(bitmap, sourceLanguage)
         } catch (error: CancellationException) {
@@ -179,7 +184,7 @@ class AscentAutoOcrEngine(
                 elapsedMs = SystemClock.elapsedRealtime() - started,
                 mlKitBlocks = 0,
                 ppOcrBlocks = 0,
-                calls = 1,
+                calls = calls,
                 failures = failures.toList(),
             ))
             throw PageTranslationException(failures.joinToString("; "), error)
@@ -195,7 +200,7 @@ class AscentAutoOcrEngine(
             elapsedMs = SystemClock.elapsedRealtime() - started,
             mlKitBlocks = 0,
             ppOcrBlocks = ppBlocks.size,
-            calls = 1,
+            calls = calls,
             failures = failures.toList(),
         ))
         return ppBlocks
