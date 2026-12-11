@@ -23,9 +23,24 @@ internal object OcrLanguageProfiles {
     private val devanagariLanguages = setOf("hi", "mr", "ne", "bh", "mai", "ang", "bho", "mah", "sck", "new", "gom", "sa", "bgc")
 
     fun recognitionRepository(language: String, mobileV5: Boolean): String {
-        val code = language.lowercase().substringBefore('-')
+        // Preserve the BCP-47 script subtag: a language name alone is not enough for
+        // multilingual languages such as Kurdish, Serbian, Azerbaijani and Uzbek.
+        val subtags = language.lowercase().split('-', '_')
+        val code = subtags.firstOrNull().orEmpty()
+        val script = subtags.firstOrNull { it.length == 4 }
+        val forcedFamily = when (script) {
+            "arab" -> "arabic"
+            "latn" -> "latin"
+            "cyrl" -> "cyrillic"
+            else -> null
+        }
         return when {
             code == "ko" -> PREFIX + "korean_PP-OCRv5_mobile_rec_onnx"
+            forcedFamily == "arabic" -> PREFIX + "arabic_PP-OCRv5_mobile_rec_onnx"
+            forcedFamily == "latin" -> PREFIX + "latin_PP-OCRv5_mobile_rec_onnx"
+            forcedFamily == "cyrillic" && code in setOf("ru", "uk", "be") ->
+                PREFIX + "eslav_PP-OCRv5_mobile_rec_onnx"
+            forcedFamily == "cyrillic" -> PREFIX + "cyrillic_PP-OCRv5_mobile_rec_onnx"
             code in arabicLanguages -> PREFIX + "arabic_PP-OCRv5_mobile_rec_onnx"
             code == "ru" || code == "uk" || code == "be" -> PREFIX + "eslav_PP-OCRv5_mobile_rec_onnx"
             code in cyrillicLanguages -> PREFIX + "cyrillic_PP-OCRv5_mobile_rec_onnx"
