@@ -152,7 +152,7 @@ class AscentAutoOcrEngine(
                     reason = when {
                         failures.isNotEmpty() -> "ML Kit results retained; PP-OCR attempted missing-region recovery with fallback."
                         ppBlocks.isEmpty() -> "ML Kit completed; PP-OCR found no additional uncovered text."
-                        else -> "ML Kit completed first; PP-OCRv5 supplied only regions ML Kit had not read."
+                        else -> "ML Kit completed first; ${ppEngine.id} supplied only regions ML Kit had not read."
                     },
                     elapsedMs = SystemClock.elapsedRealtime() - started,
                     mlKitBlocks = mlKitBlocks.size,
