@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.translate
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import logcat.LogPriority
 import okhttp3.OkHttpClient
@@ -23,18 +24,34 @@ class NcnnPaddleOcrEngine(
     override val id = "pp-ocrv5-mobile-ncnn-20261211-r3"
 
     private val modelDirectory = File(context.applicationContext.filesDir, "ocr-models/ppocrv5-ncnn")
-    private val ready by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        nativeAvailable && runCatching {
+    @Volatile private var ready = false
+    @Volatile private var retryAtMs = 0L
+    private var retryDelayMs = INITIAL_RETRY_DELAY_MS
+
+    @Synchronized
+    private fun ensureReady(): Boolean {
+        if (ready) return true
+        if (!nativeAvailable) return false
+        val now = SystemClock.elapsedRealtime()
+        if (now < retryAtMs) return false
+        return try {
             downloadModels()
-            nativeInit(modelDirectory.absolutePath)
-        }.onFailure {
-            logcat(LogPriority.ERROR, it) { "PP-OCRv5 NCNN initialisation failed" }
-        }.getOrDefault(false)
+            check(nativeInit(modelDirectory.absolutePath)) { "NCNN native model initialisation returned false" }
+            ready = true
+            retryAtMs = 0L
+            retryDelayMs = INITIAL_RETRY_DELAY_MS
+            true
+        } catch (error: Exception) {
+            logcat(LogPriority.ERROR, error) { "PP-OCRv5 NCNN initialisation failed; backing off" }
+            retryAtMs = now + retryDelayMs
+            retryDelayMs = (retryDelayMs * 2L).coerceAtMost(MAX_RETRY_DELAY_MS)
+            false
+        }
     }
 
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> = try {
         withIOContext {
-            if (!ready) return@withIOContext emptyList()
+            if (!ensureReady()) return@withIOContext emptyList()
             val safe = if (bitmap.config == Bitmap.Config.HARDWARE) {
                 bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@withIOContext emptyList()
             } else bitmap
@@ -101,6 +118,8 @@ class NcnnPaddleOcrEngine(
 
     companion object {
         private const val MIN_MODEL_BYTES = 1024L
+        private const val INITIAL_RETRY_DELAY_MS = 30_000L
+        private const val MAX_RETRY_DELAY_MS = 600_000L
         private val nativeAvailable = runCatching { System.loadLibrary("kodomo_ppocr_ncnn") }.isSuccess
     }
 }
