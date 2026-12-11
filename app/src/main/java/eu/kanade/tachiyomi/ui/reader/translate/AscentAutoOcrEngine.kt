@@ -205,12 +205,7 @@ class AscentAutoOcrEngine(
         sourceLanguage: String,
         mlKitBlocks: List<TextBlock>,
     ): UncoveredOcrEngine {
-        val language = sourceLanguage.trim().lowercase(java.util.Locale.ROOT)
-            .substringBefore('-')
-            .substringBefore('_')
-        val explicitCjk = language in setOf("ja", "jpn", "japan", "zh", "cmn", "yue", "ch", "chinese")
-        val detectedCjk = mlKitBlocks.any { ScriptDetector.detect(it.text) in setOf(Script.JAPANESE, Script.CHINESE) }
-        return if (explicitCjk || detectedCjk) paddleManga else paddleV5
+        return if (OcrLanguageProfiles.prefersManga(sourceLanguage, mlKitBlocks)) paddleManga else paddleV5
     }
 
     private fun isRecogniserClosed(error: Exception): Boolean =
