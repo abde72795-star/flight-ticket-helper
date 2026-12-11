@@ -1,10 +1,16 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import logcat.LogPriority
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,10 +30,47 @@ class NcnnPaddleOcrEngine(
     override val id = "pp-ocrv5-mobile-ncnn-20261211-r3"
 
     private val modelDirectory = File(context.applicationContext.filesDir, "ocr-models/ppocrv5-ncnn")
+    private val memoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var ready = false
     @Volatile private var nativeFailure: String? = null
     @Volatile private var retryAtMs = 0L
     private var retryDelayMs = INITIAL_RETRY_DELAY_MS
+    @Volatile private var lastUseAtMs = SystemClock.elapsedRealtime()
+
+    init {
+        context.applicationContext.registerComponentCallbacks(
+            object : ComponentCallbacks2 {
+                override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+                override fun onLowMemory() {
+                    scheduleNativeRelease("onLowMemory")
+                }
+
+                override fun onTrimMemory(level: Int) {
+                    if (
+                        level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                        level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                        (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW &&
+                            SystemClock.elapsedRealtime() - lastUseAtMs > 30_000L)
+                    ) {
+                        scheduleNativeRelease("onTrimMemory($level)")
+                    }
+                }
+            },
+        )
+    }
+
+    private fun scheduleNativeRelease(reason: String) {
+        memoryScope.launch {
+            synchronized(this@NcnnPaddleOcrEngine) {
+                if (ready) {
+                    runCatching { nativeClose() }
+                        .onFailure { logcat(LogPriority.WARN, it) { "NCNN release failed after $reason" } }
+                    ready = false
+                }
+            }
+        }
+    }
 
     @Synchronized
     private fun ensureReady(): Boolean {
@@ -68,15 +111,19 @@ class NcnnPaddleOcrEngine(
             if (!nativeAvailable) {
                 throw PageTranslationException("PP-OCRv5 NCNN native runtime is unavailable in this APK.")
             }
-            if (!ensureReady()) {
-                throw PageTranslationException("PP-OCRv5 NCNN models are unavailable or still in retry backoff.")
-            }
             val safe = if (bitmap.config == Bitmap.Config.HARDWARE) {
                 bitmap.copy(Bitmap.Config.ARGB_8888, false)
                     ?: throw PageTranslationException("Could not copy the hardware bitmap for NCNN OCR.")
             } else bitmap
             try {
-                nativeRecognise(safe, confidenceThresholdPercent().coerceIn(0, 100) / 100f).mapNotNull { row ->
+                val rows = synchronized(this@NcnnPaddleOcrEngine) {
+                    if (!ensureReady()) {
+                        throw PageTranslationException("PP-OCRv5 NCNN models are unavailable or still in retry backoff.")
+                    }
+                    nativeRecognise(safe, confidenceThresholdPercent().coerceIn(0, 100) / 100f)
+                        .also { lastUseAtMs = SystemClock.elapsedRealtime() }
+                }
+                rows.mapNotNull { row ->
                     val p = row.split('\t', limit = 6)
                     if (p.size < 6) return@mapNotNull null
                     val left = p[0].toIntOrNull() ?: return@mapNotNull null
