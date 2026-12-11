@@ -12,10 +12,10 @@ import kotlin.coroutines.CoroutineContext
  *
  * Normal path:
  * 1. ML Kit reads all available configured script families.
- * 2. PP-OCRv5 detects page text regions and recognises only regions not covered by ML Kit.
+ * 2. The language/script-selected PP model recognises only regions not covered by ML Kit (Manga FP32 for CJK).
  * 3. Both sets of original geometries are retained and ordered before the shared translation gate.
  *
- * If ML Kit's runtime is unavailable, PP-OCRv5 reads the complete page. A closed ML Kit
+ * If ML Kit's runtime is unavailable, the language/script-selected PP model reads the complete page. A closed ML Kit
  * recogniser is a lifecycle/cancellation condition and is deliberately not treated as a
  * permanent engine failure. Optional-module errors use PP-OCR for the current page only;
  * subsequent pages may retry ML Kit, matching Ascent's special handling.
@@ -25,7 +25,7 @@ class AscentAutoOcrEngine(
     private val paddleV5: UncoveredOcrEngine,
     private val paddleManga: UncoveredOcrEngine = paddleV5,
 ) : OcrEngine {
-    override val id = "ascent-mixed-mlkit-plus-uncovered-ppocrv5-r2"
+    override val id = "ascent-mixed-mlkit-plus-language-routed-ppocr-r3"
 
     data class Decision(
         val engineId: String,
