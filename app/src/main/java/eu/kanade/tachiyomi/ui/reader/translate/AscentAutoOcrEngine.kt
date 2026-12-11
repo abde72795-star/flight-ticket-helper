@@ -141,18 +141,24 @@ class AscentAutoOcrEngine(
         recordDecision(
             Decision(
                 engineId = when {
+                    quick.first.isNotEmpty() && residual.isNotEmpty() -> "${mlKit.id}+${quickPaddle?.id}+${paddleV5.id}(quick+residual)"
+                    quick.first.isNotEmpty() -> "${mlKit.id}+${quickPaddle?.id}(quick)"
                     residual.isNotEmpty() -> "${mlKit.id}+${paddleV5.id}(residual)"
                     mlKitBlocks.isNotEmpty() -> mlKit.id
                     else -> "none"
                 },
                 reason = when {
+                    quick.first.isNotEmpty() && residual.isNotEmpty() ->
+                        "ML Kit ran first; the quick recogniser recovered missed English boxes and the main language recogniser completed remaining residual boxes."
+                    quick.first.isNotEmpty() ->
+                        "ML Kit ran first; the quick recogniser recovered uncovered boxes. No additional main-model residuals remained."
                     residual.isNotEmpty() -> "ML Kit readings retained; PP-OCR read only detector boxes not covered by ML Kit."
                     mlKitBlocks.isNotEmpty() -> "ML Kit completed; PP-OCR found no uncovered detector boxes."
                     else -> "Neither recogniser returned usable text."
                 },
                 elapsedMs = SystemClock.elapsedRealtime() - started,
                 mlKitBlocks = mlKitBlocks.size,
-                paddleResidualBlocks = residual.size,
+                paddleResidualBlocks = residual.size + quick.first.size,
                 totalBlocks = merged.size,
                 failures = failures.toList(),
                 modelId = paddleV5.activeRecognizerRepository,
