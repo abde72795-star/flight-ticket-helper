@@ -322,6 +322,7 @@ object PageTranslationService {
             mlKitOcr, profile = PaddleOcrModelProfile.V5_MOBILE, fallbackOnEmpty = false,
             confidenceThresholdPercent = { 0 })
     }
+    private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcrV5) }
     private val ncnnOcr by lazy {
         // The shared postprocessor applies the user threshold after recognition.
         NcnnPaddleOcrEngine(application) { 0 }
@@ -329,7 +330,9 @@ object PageTranslationService {
     /** Resolve OCR at page time; changing the selector takes effect without restarting the reader. */
     private val ocr: OcrEngine
         get() = when (OcrEngineMode.fromId(preferences.ocrEngine().get())) {
-            // Manual selection is strict: do not silently launch a second OCR engine.
+            // Ascent-style automatic mode: ML Kit first, language-routed PP-OCRv5 fallback.
+            OcrEngineMode.ASCENT_AUTO -> ascentAutoOcr
+            // All remaining selections are strict manual modes: never silently launch another engine.
             OcrEngineMode.PADDLE -> paddleOcr
             OcrEngineMode.PADDLE_V6_TINY_QUICK -> paddleTinyQuickOcr
             OcrEngineMode.PADDLE_V6_TINY_DETECTOR -> paddleTinyDetectorOcr
