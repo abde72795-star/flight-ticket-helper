@@ -11,7 +11,10 @@ import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -23,11 +26,7 @@ interface OcrEngine {
     suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock>
 }
 
-/**
- * Optional second pass used by mixed-engine OCR: recognise only detected regions not already
- * covered by [alreadyRead]. A null result means the partial pass could not run; an empty list
- * means it ran and there was no additional text to read.
- */
+/** Structured measurements for one ONNX OCR model invocation. */
 data class OcrRunDiagnostics(
     val engineId: String,
     val profile: String,
@@ -51,6 +50,11 @@ data class OcrRunDiagnostics(
             "blocks=$recognisedBlocks partial=$partialPass"
 }
 
+/**
+ * Optional second pass used by mixed-engine OCR: recognise only detected regions not already
+ * covered by [alreadyRead]. A null result means the partial pass could not run; an empty list
+ * means it ran and there was no additional text to read.
+ */
 interface UncoveredOcrEngine : OcrEngine {
     /** Most recent per-call model/timing report, used by page diagnostics. */
     val latestOcrDiagnostics: OcrRunDiagnostics?
@@ -61,6 +65,22 @@ interface UncoveredOcrEngine : OcrEngine {
         sourceLanguage: String,
         alreadyRead: List<TextBlock>,
     ): List<TextBlock>?
+}
+
+/**
+ * Carries model/timing reports with the page coroutine instead of sharing mutable "last result"
+ * state across concurrent lookahead pages.
+ */
+class OcrRunDiagnosticsCollector : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<OcrRunDiagnosticsCollector>
+
+    private val entries = ArrayList<OcrRunDiagnostics>()
+
+    fun add(entry: OcrRunDiagnostics) {
+        synchronized(entries) { entries += entry }
+    }
+
+    fun snapshot(): List<OcrRunDiagnostics> = synchronized(entries) { entries.toList() }
 }
 
 /**
