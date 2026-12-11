@@ -37,13 +37,14 @@ internal object OcrLanguageProfiles {
     private data class LanguageTag(val language: String, val script: String?, val legacyCode: String)
 
     private fun parse(tag: String): LanguageTag {
-        val normalized = tag.trim().lowercase(Locale.ROOT).replace('_', '-')
+        val original = tag.trim().lowercase(Locale.ROOT)
+        val normalized = original.replace('_', '-')
         val parts = normalized.split('-').filter(String::isNotBlank)
         val language = parts.firstOrNull().orEmpty()
         val script = parts.firstOrNull { it.length == 4 && it.all(Char::isLetter) }
         val legacy = when {
-            normalized == "rs-latin" -> "rs_latin"
-            normalized == "rs-cyrillic" -> "rs_cyrillic"
+            original == "rs_latin" || normalized == "rs-latin" -> "rs_latin"
+            original == "rs_cyrillic" || normalized == "rs-cyrillic" -> "rs_cyrillic"
             else -> language
         }
         return LanguageTag(language, script, legacy)
