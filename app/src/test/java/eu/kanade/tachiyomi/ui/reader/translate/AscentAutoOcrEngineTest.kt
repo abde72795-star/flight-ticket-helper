@@ -105,6 +105,24 @@ class AscentAutoOcrEngineTest {
     }
 
     @Test
+    fun `failed PP OCR model load is not reported as a blank page when ML Kit found nothing`() = runBlocking {
+        val mlKit = FakeMlKit { _, _ -> emptyList() }
+        val paddle = FakePaddle(
+            fullPage = { _, _ -> throw IllegalStateException("model download failed") },
+            uncovered = { _, _, _ -> null },
+        )
+        val engine = AscentAutoOcrEngine(mlKit, paddle)
+
+        val error = org.junit.jupiter.api.Assertions.assertThrows(PageTranslationException::class.java) {
+            runBlocking { engine.recognise(page(), "ar") }
+        }
+
+        org.junit.jupiter.api.Assertions.assertTrue(error.message.orEmpty().contains("model download failed"))
+        assertEquals(1, paddle.uncoveredCalls)
+        assertEquals(1, paddle.fullPageCalls)
+    }
+
+    @Test
     fun `optional module failure uses PP OCR for this page and retries ML Kit on next page`() = runBlocking {
         val mlKit = FakeMlKit { _, _ ->
             if (mlKitCalls++ == 0) throw IllegalStateException("OCR failed: optional module is missing")
