@@ -62,10 +62,13 @@ class AscentAutoOcrEngine(
                 return result
             } catch (error: CancellationException) {
                 throw error
-            } catch (error: Throwable) {
+            } catch (error: Exception) {
                 if (!isMlKitUnavailable(error)) throw error
                 mlKitMarkedUnavailable = true
                 failures += "ML Kit unavailable: ${error.message ?: error.javaClass.simpleName}"
+            } catch (error: LinkageError) {
+                mlKitMarkedUnavailable = true
+                failures += "ML Kit runtime unavailable: ${error.message ?: error.javaClass.simpleName}"
             }
         } else {
             failures += "ML Kit was previously marked unavailable for this process."
@@ -101,19 +104,9 @@ class AscentAutoOcrEngine(
         return result
     }
 
-    private fun isMlKitUnavailable(error: Throwable): Boolean {
-        var current: Throwable? = error
-        while (current != null) {
-            if (current is NoClassDefFoundError || current is LinkageError) return true
-            val message = current.message.orEmpty()
-            if (message.contains("optional module", ignoreCase = true) ||
-                message.contains("MlKitGone", ignoreCase = true) ||
-                message.contains("ML Kit cannot be had", ignoreCase = true) ||
-                message.contains("Google Play services", ignoreCase = true) ||
-                message.contains("com.google.mlkit", ignoreCase = true)
-            ) return true
-            current = current.cause
-        }
-        return false
-    }
-}
+    private fun isMlKitUnavailable(error: Exception): Boolean {
+        // The decompiled controller treats a closed recogniser as a lifecycle event,
+        // but marks ML Kit unavailable for other recognition exceptions (including a
+        // missing optional module) and switches subsequent pages to PP-OCR.
+        return !error.javaClass.simpleName.contains("RecogniserClosed", ignoreCase = true)
+    }}
