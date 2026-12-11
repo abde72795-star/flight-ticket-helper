@@ -15,6 +15,7 @@ on:
       - exp/ai-tools
       - truth/ascent-pipeline-cleanup
       - claude/spec-six-items
+      - ascent/checkmate-ocr-routing
     paths:
       - 'app/**'
       - 'i18n-kmk/**'
