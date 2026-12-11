@@ -337,8 +337,8 @@ object PageTranslationService {
     }
     private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcrV5) }
     private val ncnnOcr by lazy {
-        // The shared postprocessor applies the user threshold after recognition.
-        NcnnPaddleOcrEngine(application) { 0 }
+        // NCNN model weights are downloaded once to app-private storage on first use.
+        NcnnPaddleOcrEngine(application, Injekt.get<NetworkHelper>().client) { 0 }
     }
     /** Resolve OCR at page time; changing the selector takes effect without restarting the reader. */
     private val ocr: OcrEngine
