@@ -162,4 +162,40 @@ class AscentAutoOcrEngineTest {
             bitmap.recycle()
         }
     }
+
+    @Test
+    fun `optional English quick recogniser runs before main PP recogniser and main fills residuals`() = runBlocking {
+        val ml = FakeMlKit(listOf(block(10, "mlkit")))
+        val quick = FakePaddle().apply { residualResult = listOf(block(45, "quick")) }
+        val main = FakePaddle().apply { residualResult = listOf(block(85, "accurate")) }
+        val engine = AscentAutoOcrEngine(ml, main, quickPaddle = quick, quickFirstEnabled = { true })
+        val bitmap = page()
+        try {
+            val result = engine.recognise(bitmap, "en")
+            result.map { it.text } shouldBe listOf("mlkit", "quick", "accurate")
+            quick.residualCalls shouldBe 1
+            main.residualCalls shouldBe 1
+            main.lastAlreadyRead.map { it.text } shouldBe listOf("mlkit", "quick")
+            engine.lastDecision?.quickBlocks shouldBe 1
+            engine.lastDecision?.paddleResidualBlocks shouldBe 2
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun `quick recogniser is not applied to a non-default script`() = runBlocking {
+        val ml = FakeMlKit(emptyList())
+        val quick = FakePaddle()
+        val main = FakePaddle().apply { fullResult = listOf(block(20, "العربية")) }
+        val engine = AscentAutoOcrEngine(ml, main, quickPaddle = quick, quickFirstEnabled = { true })
+        val bitmap = page()
+        try {
+            engine.recognise(bitmap, "ar").map { it.text } shouldBe listOf("العربية")
+            quick.residualCalls shouldBe 0
+            quick.fullCalls shouldBe 0
+        } finally {
+            bitmap.recycle()
+        }
+    }
 }
