@@ -683,7 +683,7 @@ object PageTranslationService {
                     val autoDecision = (readEngine as? AscentAutoOcrEngine)?.lastDecision?.diagnostic().orEmpty()
                     val rawReport = if (diagnose) {
                         "engine=${readEngine.id} lang=$ocrLanguage level=${ocrLevel()} regions=$regionCount ${bitmap.width}x${bitmap.height} " +
-                            "${diagnosticMs}ms" + if (autoDecision.isNotEmpty()) "\n$autoDecision" else "" +
+                            "${diagnosticMs}ms${if (autoDecision.isNotEmpty()) "\n$autoDecision" else ""}" +
                             "\n== RAW (${recognisedLines.size}) ==\n" + describeBlocks(recognisedLines) +
                             if (orientations.isEmpty()) "" else "\n== ORIENTATIONS ==\n$orientations"
                     } else {
