@@ -15,7 +15,7 @@ import org.robolectric.junit.RobolectricExtension
 @Config(sdk = [34], application = android.app.Application::class)
 class AscentAutoOcrEngineTest {
 
-    private val page = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+    private fun page() = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
 
     private fun block(left: Int, top: Int, text: String) =
         TextBlock(Rect(left, top, left + 10, top + 10), text)
@@ -70,7 +70,8 @@ class AscentAutoOcrEngineTest {
         )
         val engine = AscentAutoOcrEngine(mlKit, paddle)
 
-        val result = engine.recognise(page, "en")
+        val sourcePage = page()
+        val result = engine.recognise(sourcePage, "en")
 
         assertEquals(setOf("ML text", "PP missed text"), result.map { it.text }.toSet())
         assertEquals(1, mlKit.calls)
@@ -93,8 +94,9 @@ class AscentAutoOcrEngineTest {
         )
         val engine = AscentAutoOcrEngine(mlKit, paddle)
 
-        val first = engine.recognise(page, "fr")
-        val second = engine.recognise(page, "fr")
+        val sourcePage = page()
+        val first = engine.recognise(sourcePage, "fr")
+        val second = engine.recognise(sourcePage, "fr")
 
         assertEquals(listOf("PP fallback"), first.map { it.text })
         assertEquals(listOf("recovered ML"), second.map { it.text })
@@ -113,8 +115,9 @@ class AscentAutoOcrEngineTest {
         )
         val engine = AscentAutoOcrEngine(mlKit, paddle)
 
-        val first = engine.recognise(page, "ar")
-        val second = engine.recognise(page, "ar")
+        val sourcePage = page()
+        val first = engine.recognise(sourcePage, "ar")
+        val second = engine.recognise(sourcePage, "ar")
 
         assertEquals(listOf("PP OCR"), first.map { it.text })
         assertEquals(listOf("PP OCR"), second.map { it.text })
