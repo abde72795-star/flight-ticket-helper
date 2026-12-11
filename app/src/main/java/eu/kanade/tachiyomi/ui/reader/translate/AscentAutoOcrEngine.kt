@@ -136,7 +136,7 @@ class AscentAutoOcrEngine(
                                     elapsedMs = SystemClock.elapsedRealtime() - started,
                                     mlKitBlocks = 0,
                                     ppOcrBlocks = 0,
-                                    calls = 1,
+                                    calls = 2,
                                     failures = failures.toList(),
                                 ),
                             )
@@ -157,7 +157,7 @@ class AscentAutoOcrEngine(
                     elapsedMs = SystemClock.elapsedRealtime() - started,
                     mlKitBlocks = mlKitBlocks.size,
                     ppOcrBlocks = ppBlocks.size,
-                    calls = 1,
+                    calls = 2,
                     failures = failures.toList(),
                 ))
                 return combined
