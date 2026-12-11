@@ -23,6 +23,15 @@ interface OcrEngine {
     suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock>
 }
 
+/** A recogniser capable of reading only detector boxes not already covered by an earlier OCR pass. */
+interface ResidualOcrEngine : OcrEngine {
+    suspend fun recogniseUncovered(
+        bitmap: Bitmap,
+        sourceLanguage: String,
+        alreadyRead: List<TextBlock>,
+    ): List<TextBlock>
+}
+
 /**
  * OCR using the bundled Google ML Kit text recognisers
  * (Latin, Japanese, Chinese and Korean models are packaged in the APK, no download needed).
