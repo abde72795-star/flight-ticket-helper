@@ -342,6 +342,15 @@ class PaddleOcrMathTest {
     }
 
     @Test
+    fun `a single partial line is not mistaken for full detector coverage`() {
+        val candidate = PaddleOcrMath.RegionBounds(0, 0, 100, 40)
+        PaddleOcrMath.isAlreadyRecognised(
+            candidate,
+            listOf(PaddleOcrMath.RegionBounds(0, 0, 50, 40)),
+        ) shouldBe false
+    }
+
+    @Test
     fun `adjacent recognised lines jointly cover a detector region without double counting`() {
         val candidate = PaddleOcrMath.RegionBounds(0, 0, 100, 40)
         val recognised = listOf(
