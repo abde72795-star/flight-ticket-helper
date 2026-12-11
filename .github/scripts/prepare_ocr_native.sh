@@ -19,13 +19,16 @@ unzip -q -o "$RUNNER_TEMP/ncnn-android.zip" -d "$DEPS_DIR"
 curl -fL --retry 3 "https://github.com/nihui/opencv-mobile/releases/download/v38/opencv-mobile-4.14.0-android.zip" -o "$RUNNER_TEMP/opencv-mobile-android.zip"
 unzip -q -o "$RUNNER_TEMP/opencv-mobile-android.zip" -d "$DEPS_DIR"
 
-# Fail in the preparation step if either native package has an unexpected archive layout.
-NCNN_CONFIG="$(find "$DEPS_DIR" -type f -iname ncnnConfig.cmake | grep "/arm64-v8a/lib/cmake/ncnn/" | head -n 1 || true)"
-OPENCV_CONFIG="$(find "$DEPS_DIR" -type f -name OpenCVConfig.cmake | head -n 1 || true)"
-NCNN_HEADER="$(find "$DEPS_DIR" -type f -path "*/include/net.h" | head -n 1 || true)"
+# Fail early unless both native archives contain the ABI that this project ships.
+# NCNN installs its public headers under include/ncnn (not include/).
+TARGET_ABI="${ANDROID_ABI:-arm64-v8a}"
+NCNN_CONFIG="$(find "$DEPS_DIR" -type f -iname ncnnConfig.cmake | grep "/${TARGET_ABI}/lib/cmake/ncnn/" | head -n 1 || true)"
+OPENCV_CONFIG="$(find "$DEPS_DIR" -type f -name OpenCVConfig.cmake | grep "/abi-${TARGET_ABI}/OpenCVConfig.cmake$" | head -n 1 || true)"
+NCNN_HEADER="$(find "$DEPS_DIR" -type f \( -path "*/include/ncnn/net.h" -o -path "*/include/net.h" \) | head -n 1 || true)"
 OPENCV_HEADER="$(find "$DEPS_DIR" -type f -path "*/include/opencv2/core.hpp" | head -n 1 || true)"
 if [[ -z "$NCNN_CONFIG" || -z "$OPENCV_CONFIG" || -z "$NCNN_HEADER" || -z "$OPENCV_HEADER" ]]; then
   echo "NCNN/OpenCV Android archives are incomplete or have an unsupported layout." >&2
+  echo "Target Android ABI: $TARGET_ABI" >&2
   echo "NCNN config: ${NCNN_CONFIG:-missing}" >&2
   echo "OpenCV config: ${OPENCV_CONFIG:-missing}" >&2
   echo "NCNN header: ${NCNN_HEADER:-missing}" >&2
