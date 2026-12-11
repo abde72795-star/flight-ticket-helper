@@ -47,4 +47,13 @@ class OcrLanguageProfilesTest {
         OcrLanguageProfiles.recognitionRepository("auto", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
         OcrLanguageProfiles.recognitionRepository("ja", true) shouldBe PaddleOcrMath.V5_DEFAULT_REC_REPO
     }
+
+    @Test
+    fun `explicit script subtags override ambiguous language defaults`() {
+        OcrLanguageProfiles.recognitionRepository("ku-Arab", false) shouldBe "PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("ku-Latn", false) shouldBe "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("sr-Latn", false) shouldBe "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("sr-Cyrl", false) shouldBe "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("uz-Cyrl", false) shouldBe "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
+    }
 }
