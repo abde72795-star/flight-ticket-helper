@@ -4,9 +4,16 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
@@ -47,26 +54,90 @@ class PaddleOcrEngine(
     }
 
     private val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
-    // Keep the detector plus only the active script recogniser resident.
-    // Ascent's decompiled manager caps cached recognisers at two and closes evicted sessions.
+    // One shared detector plus up to two language recogniser sessions, matching Ascent's
+    // two-resident-recogniser policy (each Ascent recogniser bundle has its own detector).
     private val sessions = LinkedHashMap<String, OrtSession>(4, 0.75f, true)
     private var detectorSessionKey: String? = null
-    private val dictionaries = HashMap<String, List<String>>()
+    private val dictionaries = LinkedHashMap<String, List<String>>(4, 0.75f, true)
     private val lock = Mutex()
+    private val retryAfterMs = HashMap<String, Long>()
+    private val retryDelayMs = HashMap<String, Long>()
+    @Volatile private var runtimeUnavailable = false
+    private var lastMemoryReleaseMs = 0L
 
-    override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
-        val blocks = try {
-            lock.withLock { withIOContext { run(bitmap, sourceLanguage) } }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            logcat(LogPriority.WARN, e) { "PaddleOCR failed, using ML Kit" }
-            null
+    private val lifecycleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val memoryCallbacks = object : ComponentCallbacks2 {
+        override fun onConfigurationChanged(newConfig: Configuration) = Unit
+        override fun onLowMemory() {
+            lifecycleScope.launch { releaseSessions() }
         }
-        return if (blocks.isNullOrEmpty() && fallbackOnEmpty) fallback.recognise(bitmap, sourceLanguage) else blocks.orEmpty()
+        override fun onTrimMemory(level: Int) {
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                lifecycleScope.launch { releaseSessions() }
+            }
+        }
     }
 
-    private fun run(bitmap: Bitmap, language: String): List<TextBlock> {
+    init {
+        context.applicationContext.registerComponentCallbacks(memoryCallbacks)
+    }
+
+    override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> =
+        execute(bitmap, sourceLanguage, alreadyRead = null, useFallback = fallbackOnEmpty)
+
+    /**
+     * Ascent's complementary pass: ML Kit has already read [alreadyRead], so PP-OCR detects
+     * the page but only runs its script recogniser on boxes not covered by those readings.
+     * Empty ML Kit output deliberately means all valid PP detector boxes are residual.
+     */
+    suspend fun recogniseUncovered(
+        bitmap: Bitmap,
+        sourceLanguage: String,
+        alreadyRead: List<TextBlock>,
+    ): List<TextBlock> = execute(bitmap, sourceLanguage, alreadyRead, useFallback = false)
+
+    private suspend fun execute(
+        bitmap: Bitmap,
+        sourceLanguage: String,
+        alreadyRead: List<TextBlock>?,
+        useFallback: Boolean,
+    ): List<TextBlock> {
+        if (runtimeUnavailable) {
+            val error = IllegalStateException("ONNX Runtime is unavailable in this process")
+            return if (useFallback) fallback.recognise(bitmap, sourceLanguage) else throw error
+        }
+        return try {
+            lock.withLock { withIOContext { run(bitmap, sourceLanguage, alreadyRead) } }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: OutOfMemoryError) {
+            releaseAfterMemoryPressure()
+            throw error
+        } catch (error: LinkageError) {
+            runtimeUnavailable = true
+            releaseSessions()
+            logcat(LogPriority.ERROR, error) { "PaddleOCR runtime is unavailable in this build" }
+            if (useFallback) fallback.recognise(bitmap, sourceLanguage) else throw error
+        } catch (error: Exception) {
+            logcat(LogPriority.WARN, error) { "PaddleOCR inference failed" }
+            if (useFallback) fallback.recognise(bitmap, sourceLanguage) else throw error
+        }
+    }
+
+    private suspend fun releaseAfterMemoryPressure() {
+        val now = SystemClock.elapsedRealtime()
+        if (lastMemoryReleaseMs == 0L || now - lastMemoryReleaseMs >= MEMORY_RELEASE_INTERVAL_MS) {
+            lastMemoryReleaseMs = now
+            releaseSessions()
+            runCatching { Runtime.getRuntime().gc() }
+        }
+    }
+
+    private fun run(
+        bitmap: Bitmap,
+        language: String,
+        alreadyRead: List<TextBlock>? = null,
+    ): List<TextBlock> {
         val detRepo = when (profile) {
             PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
             PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
@@ -91,7 +162,20 @@ class PaddleOcrEngine(
             entries.also { check(it.isNotEmpty()) { "Empty dictionary for $recRepo" } }
         }
 
-        val boxes = detect(det, bitmap, confidenceThresholdPercent().coerceIn(0, 100) / 100f)
+        val detected = detect(det, bitmap, confidenceThresholdPercent().coerceIn(0, 100) / 100f)
+        val boxes = if (alreadyRead.isNullOrEmpty()) {
+            detected
+        } else {
+            val recognisedBounds = alreadyRead.map { block ->
+                PaddleOcrMath.RegionBounds(block.box.left, block.box.top, block.box.right, block.box.bottom)
+            }
+            detected.filterNot { box ->
+                PaddleOcrMath.isAlreadyRecognised(
+                    PaddleOcrMath.RegionBounds(box.left, box.top, box.right, box.bottom),
+                    recognisedBounds,
+                )
+            }
+        }
         if (boxes.isEmpty()) return emptyList()
         // The manga-specialised PP-OCRv6 detector/recogniser is trained for Japanese and
         // Chinese manga, including vertical columns; it stays a manually selected engine.
@@ -328,49 +412,99 @@ class PaddleOcrEngine(
     }
 
     private fun session(repo: String, modelPath: String = "inference.onnx"): OrtSession {
+        check(!runtimeUnavailable) { "ONNX Runtime is unavailable in this process" }
         val key = "$repo/$modelPath"
         sessions[key]?.let { return it }
-        val created = OrtSession.SessionOptions().use { options ->
-            val cpuThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-            options.setIntraOpNumThreads(cpuThreads)
-            options.setInterOpNumThreads(1)
-            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            env.createSession(file(repo, modelPath).absolutePath, options)
+        val now = SystemClock.elapsedRealtime()
+        val retryAt = retryAfterMs[key] ?: 0L
+        if (now < retryAt) throw ModelLoadBackoffException(repo, retryAt - now)
+        try {
+            val modelFile = file(repo, modelPath)
+            val created = OrtSession.SessionOptions().use { options ->
+                val cpuThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+                options.setIntraOpNumThreads(cpuThreads)
+                options.setInterOpNumThreads(1)
+                options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                env.createSession(modelFile.absolutePath, options)
+            }
+            val detectorRepo = when (profile) {
+                PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
+                PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
+                PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
+                else -> PaddleOcrMath.DET_REPO
+            }
+            val isDetector = modelPath.startsWith("det/") || repo == detectorRepo
+            if (isDetector) detectorSessionKey = key
+            sessions[key] = created
+            retryAfterMs.remove(key)
+            retryDelayMs.remove(key)
+            evictSessions()
+            return created
+        } catch (error: LinkageError) {
+            runtimeUnavailable = true
+            releaseSessionsLocked()
+            throw error
+        } catch (error: Exception) {
+            val delay = (retryDelayMs[key] ?: MODEL_RETRY_INITIAL_MS).coerceAtMost(MODEL_RETRY_MAX_MS)
+            retryAfterMs[key] = now + delay
+            retryDelayMs[key] = (delay * 2).coerceAtMost(MODEL_RETRY_MAX_MS)
+            // Ascent releases held recognisers after a load failure instead of accumulating stale sessions.
+            releaseSessionsLocked()
+            throw ModelLoadBackoffException(repo, delay, error)
         }
-        val detectorRepo = when (profile) {
-            PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
-            PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
-            PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
-            else -> PaddleOcrMath.DET_REPO
+    }
+
+    /** Shared detector plus at most two script recognisers; old script sessions are closed on eviction. */
+    private fun evictSessions() {
+        while (sessions.size > MAX_RESIDENT_SESSIONS) {
+            val victim = sessions.keys.firstOrNull { it != detectorSessionKey } ?: break
+            runCatching { sessions.remove(victim)?.close() }
+            dictionaries.remove(victim.substringBeforeLast('/'))
         }
-        val isDetector = modelPath.startsWith("det/") || repo == detectorRepo
-        if (isDetector) detectorSessionKey = key
-        sessions[key] = created
-        while (sessions.size > 2) {
-            val victim = sessions.keys.firstOrNull { it != detectorSessionKey && it != key }
-                ?: sessions.keys.firstOrNull { it != detectorSessionKey }
-                ?: break
-            sessions.remove(victim)?.close()
+        while (dictionaries.size > MAX_RESIDENT_RECOGNISERS) {
+            dictionaries.keys.firstOrNull()?.let(dictionaries::remove) ?: break
         }
-        return created
+    }
+
+    private fun releaseSessionsLocked() {
+        sessions.values.forEach { runCatching { it.close() } }
+        sessions.clear()
+        dictionaries.clear()
+        detectorSessionKey = null
     }
 
     /** Release ONNX sessions after severe memory pressure or when this engine is retired. */
     suspend fun releaseSessions() {
-        lock.withLock {
-            sessions.values.forEach { runCatching { it.close() } }
-            sessions.clear()
-            dictionaries.clear()
-            detectorSessionKey = null
-        }
+        lock.withLock { releaseSessionsLocked() }
+    }
+
+    fun close() {
+        context.applicationContext.unregisterComponentCallbacks(memoryCallbacks)
+        lifecycleScope.launch { releaseSessions() }
+    }
+
+    private class ModelLoadBackoffException(
+        repo: String,
+        retryInMs: Long,
+        cause: Throwable? = null,
+    ) : Exception("OCR model $repo could not be loaded; retry in ${retryInMs / 1000}s", cause)
+
+    private companion object {
+        const val MAX_RESIDENT_RECOGNISERS = 2
+        const val MAX_RESIDENT_SESSIONS = MAX_RESIDENT_RECOGNISERS + 1
+        const val MODEL_RETRY_INITIAL_MS = 30_000L
+        const val MODEL_RETRY_MAX_MS = 600_000L
+        const val MEMORY_RELEASE_INTERVAL_MS = 60_000L
     }
 
     /** Uses bundled assets when present; otherwise downloads each model once into app storage. */
     private fun file(repo: String, name: String): File {
         val target = File(directory, "${repo.substringAfter('/')}/$name")
-        if (target.length() > 0) return target
+        if (target.isFile && target.length() > 0 && validModelFile(target, name)) return target
+        target.delete()
         target.parentFile?.mkdirs()
         val tmp = File(target.parentFile, "${target.name}.part")
+        tmp.delete()
         val bundledAsset = when {
             repo == PaddleOcrMath.DET_REPO && name == "inference.onnx" -> "paddle/models/det/inference.onnx"
             repo == PaddleOcrMath.DEFAULT_REC_REPO -> "paddle/models/rec/$name"
@@ -398,12 +532,20 @@ class PaddleOcrEngine(
                 tmp.outputStream().use { output -> body.byteStream().use { input -> input.copyTo(output) } }
             }
         }
+        check(validModelFile(tmp, name)) { "Downloaded OCR model is not a valid ONNX protobuf: $repo/$name" }
         target.delete()
         check(tmp.renameTo(target)) { "Could not store model $repo" }
         return target
     }
 
+    private fun validModelFile(file: File, name: String): Boolean {
+        if (!file.isFile || file.length() < MIN_MODEL_FILE_BYTES) return false
+        if (!name.endsWith(".onnx", ignoreCase = true)) return true
+        return runCatching { file.inputStream().use { it.read() == 0x08 } }.getOrDefault(false)
+    }
+
     private companion object {
+        const val MIN_MODEL_FILE_BYTES = 64L
         const val DET_MAX_SIDE = 1280
         const val MANGA_DET_MAX_SIDE = 960
 
