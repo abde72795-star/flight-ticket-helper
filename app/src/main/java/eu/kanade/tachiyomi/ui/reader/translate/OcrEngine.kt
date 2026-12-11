@@ -55,10 +55,6 @@ data class OcrRunDiagnostics(
  * means it ran and there was no additional text to read.
  */
 interface UncoveredOcrEngine : OcrEngine {
-    /** Most recent per-call model/timing report, used by page diagnostics. */
-    val latestOcrDiagnostics: OcrRunDiagnostics?
-        get() = null
-
     suspend fun recogniseUncovered(
         bitmap: Bitmap,
         sourceLanguage: String,
