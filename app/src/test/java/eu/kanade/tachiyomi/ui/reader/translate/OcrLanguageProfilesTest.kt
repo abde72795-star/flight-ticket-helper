@@ -29,10 +29,10 @@ class OcrLanguageProfilesTest {
     }
 
     @Test
-    fun `Paddle legacy Serbian codes and default Serbian use the Cyrillic family`() {
+    fun `Paddle legacy Serbian codes are explicit and bare Serbian keeps the multilingual default`() {
         OcrLanguageProfiles.recognitionRepository("rs_latin", false) shouldBe prefix + "latin_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("rs_cyrillic", false) shouldBe prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("sr", false) shouldBe prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("sr", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
     }
 
     @Test
