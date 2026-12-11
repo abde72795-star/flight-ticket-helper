@@ -484,6 +484,16 @@ class PaddleOcrEngine(
             closeCachedSessions()
             throw error
         } catch (error: Exception) {
+            // A non-empty but invalid ONNX file must be removed before the next download attempt.
+            val modelFile = File(directory, "${repo.substringAfter('/')}/$modelPath")
+            if (modelFile.isFile) {
+                modelFile.delete()
+                val failureKey = "$repo/$modelPath"
+                val now = SystemClock.elapsedRealtime()
+                val previous = failedModelDownloads[failureKey]
+                val delay = if (previous == null) 30_000L else (previous.retryDelayMs * 2L).coerceAtMost(600_000L)
+                failedModelDownloads[failureKey] = ModelFailure(now + delay, delay)
+            }
             // Ascent releases cached recognisers after a model load failure before backing off.
             closeCachedSessions()
             throw error
