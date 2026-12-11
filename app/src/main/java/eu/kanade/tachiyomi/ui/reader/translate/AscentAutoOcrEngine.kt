@@ -29,12 +29,46 @@ class AscentAutoOcrEngine(
         val elapsedMs: Long,
         val mlKitBlocks: Int,
         val ppOcrBlocks: Int,
+        val calls: Int,
         val failures: List<String>,
     )
 
     @Volatile
     var lastDecision: Decision? = null
         private set
+
+    private val diagnosticsLock = Any()
+
+    /** Start a fresh page-level diagnostic window; calls for each crop/region are aggregated. */
+    fun beginPageDiagnostics() {
+        synchronized(diagnosticsLock) {
+            lastDecision = null
+        }
+    }
+
+    private fun recordDecision(decision: Decision) {
+        synchronized(diagnosticsLock) {
+            val previous = lastDecision
+            lastDecision = if (previous == null) {
+                decision
+            } else {
+                Decision(
+                    engineId = listOf(previous.engineId, decision.engineId)
+                        .flatMap { it.split("+") }
+                        .filter { it.isNotBlank() && it != "none" }
+                        .distinct()
+                        .ifEmpty { listOf("none") }
+                        .joinToString("+"),
+                    reason = listOf(previous.reason, decision.reason).distinct().joinToString(" | "),
+                    elapsedMs = previous.elapsedMs + decision.elapsedMs,
+                    mlKitBlocks = previous.mlKitBlocks + decision.mlKitBlocks,
+                    ppOcrBlocks = previous.ppOcrBlocks + decision.ppOcrBlocks,
+                    calls = previous.calls + decision.calls,
+                    failures = (previous.failures + decision.failures).distinct(),
+                )
+            }
+        }
+    }
 
     @Volatile
     private var mlKitMarkedUnavailable = false
@@ -91,7 +125,7 @@ class AscentAutoOcrEngine(
                 }
 
                 val combined = mergeWithoutDuplicates(mlKitBlocks, ppBlocks)
-                lastDecision = Decision(
+                recordDecision(Decision(
                     engineId = if (ppBlocks.isEmpty()) mlKit.id else "${mlKit.id}+${paddleV5.id}",
                     reason = when {
                         failures.isNotEmpty() -> "ML Kit results retained; PP-OCR attempted missing-region recovery with fallback."
@@ -101,8 +135,9 @@ class AscentAutoOcrEngine(
                     elapsedMs = SystemClock.elapsedRealtime() - started,
                     mlKitBlocks = mlKitBlocks.size,
                     ppOcrBlocks = ppBlocks.size,
+                    calls = 1,
                     failures = failures.toList(),
-                )
+                ))
                 return combined
             }
         } else {
@@ -115,18 +150,19 @@ class AscentAutoOcrEngine(
             throw error
         } catch (error: Throwable) {
             failures += "PP-OCR full-page fallback: ${error.message ?: error.javaClass.simpleName}"
-            lastDecision = Decision(
+            recordDecision(Decision(
                 engineId = "none",
                 reason = "ML Kit unavailable and PP-OCR full-page recognition failed.",
                 elapsedMs = SystemClock.elapsedRealtime() - started,
                 mlKitBlocks = 0,
                 ppOcrBlocks = 0,
+                calls = 1,
                 failures = failures.toList(),
-            )
+            ))
             throw PageTranslationException(failures.joinToString("; "), error)
         }
 
-        lastDecision = Decision(
+        recordDecision(Decision(
             engineId = if (ppBlocks.isEmpty()) "none" else paddleV5.id,
             reason = if (ppBlocks.isEmpty()) {
                 "ML Kit unavailable; PP-OCRv5 completed but returned no text."
@@ -136,8 +172,9 @@ class AscentAutoOcrEngine(
             elapsedMs = SystemClock.elapsedRealtime() - started,
             mlKitBlocks = 0,
             ppOcrBlocks = ppBlocks.size,
+            calls = 1,
             failures = failures.toList(),
-        )
+        ))
         return ppBlocks
     }
 
