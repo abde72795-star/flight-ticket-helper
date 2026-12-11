@@ -84,10 +84,8 @@ class AscentAutoOcrEngine(
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         val started = SystemClock.elapsedRealtime()
         val failures = mutableListOf<String>()
-        var calls = 0
 
         if (!mlKitMarkedUnavailable) {
-            calls++
             val mlKitBlocks = try {
                 mlKit.recognise(bitmap, sourceLanguage)
             } catch (error: CancellationException) {
@@ -110,8 +108,7 @@ class AscentAutoOcrEngine(
                 // Auto language detection when ML Kit's returned text reveals the CJK script.
                 val ppEngine = selectPaddleEngine(sourceLanguage, mlKitBlocks)
                 // Keep successful ML Kit regions, and ask PP-OCR only for boxes it did not cover.
-                calls++
-                val missedBlocks = try {
+                    val missedBlocks = try {
                     ppEngine.recogniseUncovered(bitmap, sourceLanguage, mlKitBlocks)
                 } catch (error: CancellationException) {
                     throw error
@@ -124,8 +121,7 @@ class AscentAutoOcrEngine(
                     // If the locator/model cannot run, use the conventional PP full-page path
                     // rather than silently shipping an incomplete ML Kit result.
                     failures += "PP-OCR could not isolate uncovered regions; using full-page fallback."
-                    calls++
-                    try {
+                            try {
                         ppEngine.recognise(bitmap, sourceLanguage)
                     } catch (error: CancellationException) {
                         throw error
@@ -140,7 +136,7 @@ class AscentAutoOcrEngine(
                                     elapsedMs = SystemClock.elapsedRealtime() - started,
                                     mlKitBlocks = 0,
                                     ppOcrBlocks = 0,
-                                    calls = 2,
+                                    calls = 1,
                                     failures = failures.toList(),
                                 ),
                             )
@@ -161,7 +157,7 @@ class AscentAutoOcrEngine(
                     elapsedMs = SystemClock.elapsedRealtime() - started,
                     mlKitBlocks = mlKitBlocks.size,
                     ppOcrBlocks = ppBlocks.size,
-                    calls = 2,
+                    calls = 1,
                     failures = failures.toList(),
                 ))
                 return combined
@@ -171,7 +167,6 @@ class AscentAutoOcrEngine(
         }
 
         val ppEngine = selectPaddleEngine(sourceLanguage, emptyList())
-        calls++
         val ppBlocks = try {
             ppEngine.recognise(bitmap, sourceLanguage)
         } catch (error: CancellationException) {
@@ -184,7 +179,7 @@ class AscentAutoOcrEngine(
                 elapsedMs = SystemClock.elapsedRealtime() - started,
                 mlKitBlocks = 0,
                 ppOcrBlocks = 0,
-                calls = calls,
+                calls = 1,
                 failures = failures.toList(),
             ))
             throw PageTranslationException(failures.joinToString("; "), error)
@@ -200,7 +195,7 @@ class AscentAutoOcrEngine(
             elapsedMs = SystemClock.elapsedRealtime() - started,
             mlKitBlocks = 0,
             ppOcrBlocks = ppBlocks.size,
-            calls = calls,
+            calls = 1,
             failures = failures.toList(),
         ))
         return ppBlocks
