@@ -35,6 +35,8 @@ class AscentAutoOcrEngineTest {
         var lastAlreadyRead: List<TextBlock> = emptyList()
         var fullResult: List<TextBlock> = emptyList()
         var residualResult: List<TextBlock> = emptyList()
+        val residualByLanguage = mutableMapOf<String, List<TextBlock>>()
+        val languagesUsed = mutableListOf<String>()
         override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
             fullCalls++
             return fullResult
@@ -45,8 +47,9 @@ class AscentAutoOcrEngineTest {
             alreadyRead: List<TextBlock>,
         ): List<TextBlock> {
             residualCalls++
+            languagesUsed += sourceLanguage
             lastAlreadyRead = alreadyRead
-            return residualResult
+            return residualByLanguage[sourceLanguage] ?: residualResult
         }
     }
 
@@ -194,6 +197,75 @@ class AscentAutoOcrEngineTest {
             engine.recognise(bitmap, "ar").map { it.text } shouldBe listOf("العربية")
             quick.residualCalls shouldBe 0
             quick.fullCalls shouldBe 0
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun `Auto resolves a recognised Latin script to the compatible Latin model family`() = runBlocking {
+        val ml = FakeMlKit(listOf(block(10, "hello world")))
+        val pp = FakePaddle().apply {
+            residualByLanguage["fr"] = listOf(block(60, "bonjour"))
+        }
+        val engine = AscentAutoOcrEngine(ml, pp)
+        val bitmap = page()
+        try {
+            val result = engine.recognise(bitmap, TranslationLanguages.AUTO)
+            result.map { it.text } shouldBe listOf("hello world", "bonjour")
+            pp.languagesUsed shouldBe listOf("fr")
+            engine.lastDecision?.modelId shouldBe pp.activeRecognizerRepository
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun `Auto can route mixed recognised scripts to separate language models`() = runBlocking {
+        val ml = FakeMlKit(listOf(block(5, "hello"), block(70, "مرحبا")))
+        val pp = FakePaddle().apply {
+            residualByLanguage["fr"] = listOf(block(35, "bonjour"))
+            residualByLanguage["ar"] = listOf(block(95, "العربية"))
+        }
+        val engine = AscentAutoOcrEngine(ml, pp)
+        val bitmap = page()
+        try {
+            val result = engine.recognise(bitmap, TranslationLanguages.AUTO)
+            result.map { it.text } shouldBe listOf("hello", "bonjour", "مرحبا", "العربية")
+            pp.languagesUsed shouldBe listOf("fr", "ar")
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun `Auto requests language selection instead of guessing when ML Kit cannot identify a script`() = runBlocking {
+        val ml = FakeMlKit(emptyList())
+        val pp = FakePaddle()
+        val engine = AscentAutoOcrEngine(ml, pp)
+        val bitmap = page()
+        try {
+            val error = runCatching { engine.recognise(bitmap, TranslationLanguages.AUTO) }.exceptionOrNull()
+            (error is PageTranslationException) shouldBe true
+            pp.fullCalls shouldBe 0
+            engine.lastDecision?.modelStatus shouldBe "language-selection-required"
+            engine.lastDecision?.reason?.contains("could not be identified") shouldBe true
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun `Auto rejects an unsupported writing system instead of silently choosing the default model`() = runBlocking {
+        val ml = FakeMlKit()
+        val pp = FakePaddle()
+        val engine = AscentAutoOcrEngine(ml, pp)
+        val bitmap = page()
+        try {
+            val error = runCatching { engine.recognise(bitmap, "he") }.exceptionOrNull()
+            (error is PageTranslationException) shouldBe true
+            ml.calls shouldBe 0
+            pp.fullCalls shouldBe 0
         } finally {
             bitmap.recycle()
         }
