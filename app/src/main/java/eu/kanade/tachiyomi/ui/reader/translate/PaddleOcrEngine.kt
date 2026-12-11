@@ -3,9 +3,11 @@ package eu.kanade.tachiyomi.ui.reader.translate
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Process
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -48,6 +50,11 @@ class PaddleOcrEngine(
     }
 
     private val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
+    private val maxInputPixels: Long by lazy {
+        val memory = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memory)
+        if (!Process.is64Bit() || memory.totalMem < 5L * 1024L * 1024L * 1024L) 700_000L else 2_000_000L
+    }
     // Keep the detector plus only the active script recogniser resident.
     // Ascent's decompiled manager caps cached recognisers at two and closes evicted sessions.
     private val sessions = LinkedHashMap<String, OrtSession>(4, 0.75f, true)
@@ -316,7 +323,13 @@ class PaddleOcrEngine(
         val profileSide = if (profile == PaddleOcrModelProfile.MANGA_V6) MANGA_DET_MAX_SIDE else DET_MAX_SIDE
         val maxSide = max(DET_NATIVE_MAX_SIDE, profileSide)
         // KMK <--
-        val scale = min(1f, maxSide.toFloat() / max(bitmap.width, bitmap.height))
+        val sourcePixels = bitmap.width.toLong() * bitmap.height.toLong()
+        val pixelBudgetScale = if (sourcePixels > maxInputPixels) {
+            kotlin.math.sqrt(maxInputPixels.toDouble() / sourcePixels).toFloat()
+        } else {
+            1f
+        }
+        val scale = min(1f, min(maxSide.toFloat() / max(bitmap.width, bitmap.height), pixelBudgetScale))
         val resizedWidth = max(32, (bitmap.width * scale).roundToInt())
         val resizedHeight = max(32, (bitmap.height * scale).roundToInt())
         val inputWidth = ceil(resizedWidth / 32f).toInt() * 32
