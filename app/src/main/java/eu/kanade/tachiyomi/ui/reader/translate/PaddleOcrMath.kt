@@ -14,8 +14,9 @@ object PaddleOcrMath {
     const val V6_SMALL_REC_REPO = "PaddlePaddle/PP-OCRv6_small_rec_onnx"
     const val V5_DET_REPO = "PaddlePaddle/PP-OCRv5_mobile_det_onnx"
     const val V5_DEFAULT_REC_REPO = "PaddlePaddle/PP-OCRv5_mobile_rec_onnx"
-    const val MANGA_REPO = "Kellenok/PP-OCRv6_manga"
-    const val MANGA_REVISION = "v0.3"
+    // FP32 mirror of Kellenok PP-OCRv6 Manga v0.3. ONNX Runtime CPU does not execute FP16 ops.
+    const val MANGA_REPO = "neavo/PP-OCRv6-Manga"
+    const val MANGA_REVISION = "851eb0e"
 
     /** Language-to-recogniser routing is centralised and unit-tested; it never changes the user's engine choice. */
     fun recognitionRepo(language: String, mobileV5: Boolean = false): String =
