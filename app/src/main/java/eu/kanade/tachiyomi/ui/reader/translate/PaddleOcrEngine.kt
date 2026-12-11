@@ -126,6 +126,105 @@ class PaddleOcrEngine(
         return PaddleOcrMath.orderBlocks(lines)
     }
 
+    /**
+     * Reads only detector regions that ML Kit (or an earlier OCR pass) did not already cover.
+     *
+     * Ascent's mixed-engine path keeps ML Kit's successful blocks and invokes its PP recogniser
+     * only for remaining detected boxes. This avoids re-reading the whole page and avoids duplicate
+     * translations for text that ML Kit already found.
+     *
+     * Returns null when the detector/model could not run; an empty list means the detector ran
+     * successfully and found no uncovered regions.
+     */
+    suspend fun recogniseUncovered(
+        bitmap: Bitmap,
+        sourceLanguage: String,
+        alreadyRead: List<TextBlock>,
+    ): List<TextBlock>? = try {
+        lock.withLock {
+            withIOContext {
+                val detRepo = when (profile) {
+                    PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
+                    PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
+                    PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
+                    else -> PaddleOcrMath.DET_REPO
+                }
+                val recRepo = when (profile) {
+                    PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
+                    PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_REC_REPO
+                    PaddleOcrModelProfile.V6_TINY_DETECTOR -> PaddleOcrMath.DEFAULT_REC_REPO.replace("tiny", "small")
+                    else -> PaddleOcrMath.recognitionRepo(
+                        sourceLanguage,
+                        mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE,
+                    )
+                }
+                val manga = profile == PaddleOcrModelProfile.MANGA_V6
+                val det = session(detRepo, if (manga) "det/manga_det.onnx" else "inference.onnx")
+                val rec = session(recRepo, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
+                val dictionary = dictionaries.getOrPut(recRepo) {
+                    val entries = if (manga) {
+                        file(recRepo, "ppocrv6_dict.txt").readLines()
+                    } else {
+                        PaddleOcrMath.parseDictionary(file(recRepo, "inference.yml").readText())
+                    }
+                    entries.also { check(it.isNotEmpty()) { "Empty dictionary for $recRepo" } }
+                }
+
+                val candidates = detect(
+                    det,
+                    bitmap,
+                    confidenceThresholdPercent().coerceIn(0, 100) / 100f,
+                )
+                val uncovered = candidates.asSequence()
+                    .filterNot { isCoveredByExisting(it, alreadyRead) }
+                    .take(MAX_LINES)
+                    .toList()
+                val lines = ArrayList<TextBlock>(uncovered.size)
+                for (box in uncovered) {
+                    val (text, confidence) = recognise(rec, bitmap, box, dictionary)
+                    val clean = text.trim()
+                    if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) continue
+                    val outline = TextGeometry.cornersFromBounds(
+                        box.left.toFloat(),
+                        box.top.toFloat(),
+                        box.right.toFloat(),
+                        box.bottom.toFloat(),
+                        box.angle,
+                    )
+                    lines += TextBlock(
+                        Rect(box.left, box.top, box.right, box.bottom),
+                        clean,
+                        confidence = confidence,
+                        angle = TextGeometry.angleOf(outline),
+                        corners = outline,
+                    )
+                }
+                PaddleOcrMath.orderBlocks(lines)
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        logcat(LogPriority.WARN, e) { "PP-OCR could not read the regions missed by ML Kit" }
+        null
+    }
+
+    private fun isCoveredByExisting(
+        candidate: PaddleOcrMath.Box,
+        existing: List<TextBlock>,
+    ): Boolean {
+        val candidateArea = candidate.width.coerceAtLeast(1).toLong() * candidate.height.coerceAtLeast(1)
+        return existing.any { block ->
+            val box = block.box
+            val intersectionWidth = (min(candidate.right, box.right) - max(candidate.left, box.left)).coerceAtLeast(0)
+            val intersectionHeight = (min(candidate.bottom, box.bottom) - max(candidate.top, box.top)).coerceAtLeast(0)
+            val intersection = intersectionWidth.toLong() * intersectionHeight
+            // The PP detector tends to return a slightly larger polygon than ML Kit's text line.
+            // Coverage is measured against the PP candidate, not IoU, so nested boxes are handled.
+            intersection.toDouble() / candidateArea >= 0.35
+        }
+    }
+
     // KMK -->
     /**
      * Where lettering is, from the detector alone (no recognition): the quick locator of region-first
