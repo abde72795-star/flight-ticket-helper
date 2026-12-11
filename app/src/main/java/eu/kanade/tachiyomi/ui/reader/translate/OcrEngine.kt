@@ -25,6 +25,10 @@ interface OcrEngine {
 
 /** A recogniser capable of reading only detector boxes not already covered by an earlier OCR pass. */
 interface ResidualOcrEngine : OcrEngine {
+    /** Last selected script recogniser model and lifecycle state, for reader diagnostics. */
+    val activeRecognizerRepository: String? get() = null
+    val modelAvailability: String get() = "not-loaded"
+
     suspend fun recogniseUncovered(
         bitmap: Bitmap,
         sourceLanguage: String,
