@@ -25,13 +25,14 @@ class NcnnPaddleOcrEngine(
 
     private val modelDirectory = File(context.applicationContext.filesDir, "ocr-models/ppocrv5-ncnn")
     @Volatile private var ready = false
+    @Volatile private var nativeFailure: String? = null
     @Volatile private var retryAtMs = 0L
     private var retryDelayMs = INITIAL_RETRY_DELAY_MS
 
     @Synchronized
     private fun ensureReady(): Boolean {
         if (ready) return true
-        if (!nativeAvailable) return false
+        if (!nativeAvailable || nativeFailure != null) return false
         val now = SystemClock.elapsedRealtime()
         if (now < retryAtMs) return false
         return try {
@@ -50,6 +51,10 @@ class NcnnPaddleOcrEngine(
             retryAtMs = 0L
             retryDelayMs = INITIAL_RETRY_DELAY_MS
             true
+        } catch (error: LinkageError) {
+            nativeFailure = error.message ?: error.javaClass.simpleName
+            logcat(LogPriority.ERROR, error) { "PP-OCRv5 NCNN native method linkage failed; disabling this runtime" }
+            false
         } catch (error: Exception) {
             logcat(LogPriority.ERROR, error) { "PP-OCRv5 NCNN initialisation failed; backing off" }
             retryAtMs = now + retryDelayMs
