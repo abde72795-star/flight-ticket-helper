@@ -113,8 +113,11 @@ class AscentAutoOcrEngineTest {
         )
         val engine = AscentAutoOcrEngine(mlKit, paddle)
 
-        val error = org.junit.jupiter.api.Assertions.assertThrows(PageTranslationException::class.java) {
-            runBlocking { engine.recognise(page(), "ar") }
+        val error = try {
+            engine.recognise(page(), "ar")
+            throw AssertionError("A failed PP-OCR fallback must not be reported as a blank page")
+        } catch (expected: PageTranslationException) {
+            expected
         }
 
         org.junit.jupiter.api.Assertions.assertTrue(error.message.orEmpty().contains("model download failed"))
