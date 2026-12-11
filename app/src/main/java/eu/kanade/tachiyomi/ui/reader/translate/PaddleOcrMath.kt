@@ -17,24 +17,9 @@ object PaddleOcrMath {
     const val MANGA_REPO = "Kellenok/PP-OCRv6_manga"
     const val MANGA_REVISION = "v0.3"
 
-    private val latinLanguages = setOf(
-        "fr", "es", "de", "it", "pt", "nl", "pl", "tr", "id", "vi", "ro", "cs", "sv", "hu", "ms", "fi", "da", "no",
-    )
-
-    /** Recognition model repository for the source language ("auto", Japanese, Chinese and English use the default). */
-    fun recognitionRepo(language: String, mobileV5: Boolean = false): String = when {
-        language == "ko" -> "PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx"
-        language == "ar" -> "PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx"
-        language == "ru" || language == "uk" || language == "bg" -> "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
-        language == "el" -> "PaddlePaddle/el_PP-OCRv5_mobile_rec_onnx"
-        language == "th" -> "PaddlePaddle/th_PP-OCRv5_mobile_rec_onnx"
-        language == "hi" -> "PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx"
-        language == "ta" -> "PaddlePaddle/ta_PP-OCRv5_mobile_rec_onnx"
-        language == "te" -> "PaddlePaddle/te_PP-OCRv5_mobile_rec_onnx"
-        language in latinLanguages -> "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
-        mobileV5 -> V5_DEFAULT_REC_REPO
-        else -> DEFAULT_REC_REPO
-    }
+    /** Language-to-recogniser routing is centralised and unit-tested; it never changes the user's engine choice. */
+    fun recognitionRepo(language: String, mobileV5: Boolean = false): String =
+        OcrLanguageProfiles.recognitionRepository(language, mobileV5)
 
     fun modelUrl(repo: String, file: String) = "https://huggingface.co/$repo/resolve/main/$file"
 
