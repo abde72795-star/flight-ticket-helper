@@ -191,7 +191,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("التعرّف السريع أولاً", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
                         Text(
-                            "يستخدم PP-OCRv6 Tiny للمسارات اللاتينية المدعومة، ثم يملأ PP-OCRv5 المناطق التي لم تُقرأ.",
+                            "يستخدم PP-OCRv6 Tiny للإنجليزية أولاً، ثم يملأ PP-OCRv5 المناطق التي لم تُقرأ.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 10.sp,
                         )
