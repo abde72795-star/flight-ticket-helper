@@ -352,7 +352,7 @@ object PageTranslationService {
     /** Resolve OCR at page time; changing the selector takes effect without restarting the reader. */
     private val ocr: OcrEngine
         get() = when (OcrEngineMode.fromId(preferences.ocrEngine().get())) {
-            // Ascent-style automatic mode: ML Kit first, language-routed PP-OCRv5 fallback.
+            // Ascent-style automatic mode: ML Kit first, language/script-routed PP-OCR fallback (FP32 Manga for CJK).
             OcrEngineMode.ASCENT_AUTO -> ascentAutoOcr
             // All remaining selections are strict manual modes: never silently launch another engine.
             OcrEngineMode.PADDLE -> paddleOcr
