@@ -125,14 +125,7 @@ class PaddleOcrEngine(
         val modelStarted = SystemClock.elapsedRealtime()
         val det = session(detectorRepository, if (manga) "det/manga_det.onnx" else "inference.onnx")
         val rec = session(recogniserRepository, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
-        val dictionary = dictionaries.getOrPut(recogniserRepository) {
-            val entries = if (profile == PaddleOcrModelProfile.MANGA_V6) {
-                file(recogniserRepository, "ppocrv6_dict.txt").readLines()
-            } else {
-                PaddleOcrMath.parseDictionary(file(recogniserRepository, "inference.yml").readText())
-            }
-            entries.also { check(it.isNotEmpty()) { "Empty dictionary for $recogniserRepository" } }
-        }
+        val dictionary = dictionary(recogniserRepository, manga)
         val modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
 
         val detectorStarted = SystemClock.elapsedRealtime()
@@ -246,14 +239,7 @@ class PaddleOcrEngine(
                     val modelStarted = SystemClock.elapsedRealtime()
                     val det = session(detRepo, if (manga) "det/manga_det.onnx" else "inference.onnx")
                     val rec = session(recRepo, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
-                    val dictionary = dictionaries.getOrPut(recRepo) {
-                        val entries = if (manga) {
-                            file(recRepo, "ppocrv6_dict.txt").readLines()
-                        } else {
-                            PaddleOcrMath.parseDictionary(file(recRepo, "inference.yml").readText())
-                        }
-                        entries.also { check(it.isNotEmpty()) { "Empty dictionary for $recRepo" } }
-                    }
+                    val dictionary = dictionary(recRepo, manga)
                     val modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
                     val detectorStarted = SystemClock.elapsedRealtime()
                     val candidates = detect(
@@ -546,6 +532,40 @@ class PaddleOcrEngine(
         return out
     }
 
+    /**
+     * Parse and validate the model's CTC dictionary before caching it. A truncated YAML/text
+     * dictionary otherwise creates a persistent false OCR failure even though the ONNX file
+     * itself loaded correctly. Corrupt dictionaries are removed and use the same bounded retry
+     * policy as a corrupt model file.
+     */
+    private fun dictionary(repo: String, manga: Boolean): List<String> =
+        dictionaries.getOrPut(repo) {
+            val fileName = if (manga) "ppocrv6_dict.txt" else "inference.yml"
+            val dictionaryFile = file(repo, fileName)
+            try {
+                val entries = if (manga) {
+                    dictionaryFile.readLines().filter(String::isNotBlank)
+                } else {
+                    PaddleOcrMath.parseDictionary(dictionaryFile.readText())
+                }
+                check(entries.size >= MIN_DICTIONARY_ENTRIES) {
+                    "OCR dictionary $repo/$fileName has only ${entries.size} entries."
+                }
+                entries
+            } catch (error: Exception) {
+                dictionaryFile.delete()
+                val key = "$repo/$fileName"
+                val now = SystemClock.elapsedRealtime()
+                val previous = failedModelDownloads[key]
+                val delay = if (previous == null) 30_000L else (previous.retryDelayMs * 2L).coerceAtMost(600_000L)
+                failedModelDownloads[key] = ModelFailure(now + delay, delay)
+                throw IllegalStateException(
+                    "Could not load a valid OCR dictionary for $repo/$fileName; retry in ${delay / 1000L}s.",
+                    error,
+                )
+            }
+        }
+
     private fun session(repo: String, modelPath: String = "inference.onnx"): OrtSession {
         runtimeUnavailableReason?.let { error("ONNX Runtime is unavailable in this app build: $it") }
         val key = "$repo/$modelPath"
@@ -680,6 +700,7 @@ class PaddleOcrEngine(
         private val lock = Mutex()
 
         const val MIN_MODEL_BYTES = 32L
+        const val MIN_DICTIONARY_ENTRIES = 16
         const val DET_MAX_SIDE = 1280
         const val MANGA_DET_MAX_SIDE = 960
 
