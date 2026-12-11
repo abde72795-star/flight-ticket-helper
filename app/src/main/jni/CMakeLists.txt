@@ -7,7 +7,7 @@ set(THIRD_PARTY_DIR "${CMAKE_CURRENT_LIST_DIR}/third_party")
 # Prebuilt archive layouts may add a wrapper directory. Resolve the package config
 # from the extracted archive instead of assuming an undocumented ZIP root layout.
 file(GLOB_RECURSE OPENCV_CONFIGS
-    "${THIRD_PARTY_DIR}/OpenCVConfig.cmake"
+    "${THIRD_PARTY_DIR}/*OpenCVConfig.cmake"
 )
 if(NOT OPENCV_CONFIGS)
     message(FATAL_ERROR "OpenCVConfig.cmake was not found under ${THIRD_PARTY_DIR}/opencv-mobile")
@@ -16,7 +16,7 @@ list(GET OPENCV_CONFIGS 0 OPENCV_CONFIG)
 get_filename_component(OpenCV_DIR "${OPENCV_CONFIG}" DIRECTORY)
 
 file(GLOB_RECURSE NCNN_CONFIGS
-    "${THIRD_PARTY_DIR}/ncnnConfig.cmake"
+    "${THIRD_PARTY_DIR}/*ncnnConfig.cmake"
 )
 if(NOT NCNN_CONFIGS)
     message(FATAL_ERROR "ncnnConfig.cmake was not found under ${THIRD_PARTY_DIR}/ncnn")
