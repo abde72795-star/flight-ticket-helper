@@ -65,7 +65,9 @@ object ScriptDetector {
             "ar", "ara", "fa", "fas", "per", "ur", "urd", "ps", "pus", "sd", "snd", "ug", "uig", "ku", "bal" -> Script.ARABIC
             "en", "eng", "fr", "fra", "de", "deu", "es", "spa", "pt", "por", "it", "ita", "tr", "tur",
             "id", "ind", "vi", "vie", "nl", "nld", "pl", "pol", "ro", "ron", "sv", "swe", "da", "dan",
-            "no", "nor", "fi", "fin", "cs", "ces", "sk", "sl", "hr", "bos" -> Script.LATIN
+            "no", "nor", "fi", "fin", "cs", "ces", "sk", "sl", "hr", "bos", "uz", "az", "af", "ca",
+            "bs", "cy", "et", "eu", "ga", "gl", "hu", "is", "lt", "lv", "mi", "ms", "mt", "oc",
+            "pi", "rm", "sq", "sw", "tl" -> Script.LATIN
             else -> Script.OTHER
         }
     }
