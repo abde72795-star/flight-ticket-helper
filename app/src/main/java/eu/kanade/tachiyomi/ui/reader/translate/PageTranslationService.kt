@@ -490,11 +490,10 @@ object PageTranslationService {
         scan: Scan? = null,
     ): ByteArray? {
         // KMK -->
-        // The page on screen is always read by the chosen engine at full strength. Before, in the sequential
-        // mode the first two pages of a chapter went to the Tiny Quick model in one pass whatever the user
-        // chose, so a dense opening page (scanlator notes, credits) lost most of its lines. Quick reading is
-        // now only for pages ahead, which are read again accurately when the quick pass misses.
-        val quickPage = scan?.quick == true
+        // Quick → accurate lookahead belongs to Auto only. Manual OCR choices remain authoritative:
+        // a manual PP/ML Kit engine is never silently replaced by another model.
+        val autoModeSelected = OcrEngineMode.fromId(preferences.ocrEngine().get()) == OcrEngineMode.ASCENT_AUTO
+        val quickPage = scan?.quick == true && autoModeSelected
         // KMK <--
         val scanOcr = if (quickPage) paddleTinyQuickOcr else ocr
         val selectedLevel = scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel()
@@ -671,9 +670,22 @@ object PageTranslationService {
                         betweenStrips = yieldGate,
                     )
                     // KMK <--
-                    if (!accurateRetranslate && scan == null && quickPage && filterOcr(bitmap, recognisedLines).isEmpty()) { // KMK
+                    if (!accurateRetranslate && quickPage) {
+                        // Ascent-style quick → accurate recovery: retain Tiny Quick's good boxes,
+                        // then let the larger recogniser read only the regions it did not cover.
                         accurateFallbackAttempted = true
-                        recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr) {}
+                        val quickBlocks = recognisedLines
+                        val accurateMisses = paddleSmallOcr.recogniseUncovered(bitmap, ocrLanguage, quickBlocks)
+                        if (accurateMisses != null) {
+                            recognisedLines = PaddleOcrMath.orderBlocks(quickBlocks + accurateMisses)
+                        } else {
+                            // A missing/corrupt Small model must not turn a quick partial read into a
+                            // silently incomplete page. Retry the selected Auto engine on the whole page.
+                            recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr) {}
+                        }
+                        if (filterOcr(bitmap, recognisedLines).isEmpty()) {
+                            recognisedLines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr) {}
+                        }
                     }
                     // KMK -->
                     val diagnosticMs = SystemClock.elapsedRealtime() - diagnosticStarted
