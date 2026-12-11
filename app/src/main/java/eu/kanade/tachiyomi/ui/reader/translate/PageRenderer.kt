@@ -291,15 +291,11 @@ object PageRenderer {
     }
     // KMK <--
 
-    /**
-     * Expand each OCR box by a bounded margin to cover the glyph edges during replacement.
-     */
-    /**
-     * Cover only the OCR-reported text region, with an approximately 1 mm safety margin.
-     * The source page is a raster without reliable DPI metadata, so 180 px/in is used as
-     * a conservative manga-page reference (25.4 mm/in). The margin is clamped for small
-     * and very large scans. No speech-bubble expansion or guessed region is performed.
-     */
+    // Expand each OCR box by a bounded margin to cover glyph edges during replacement.
+    // Cover only the OCR-reported text region, with an approximately 1 mm safety margin.
+    // The source page is a raster without reliable DPI metadata, so 180 px/in is used as
+    // a conservative manga-page reference (25.4 mm/in). The margin is clamped for small
+    // and very large scans. No speech-bubble expansion or guessed region is performed.
     internal fun expandOcrBoxes(
         bitmap: Bitmap,
         blocks: List<TranslatedBlock>,
