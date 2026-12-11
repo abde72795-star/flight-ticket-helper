@@ -709,7 +709,7 @@ class PaddleOcrEngine(
         }
     }
 
-    private companion object {
+    companion object {
         // One process-wide registry, as in Ascent: at most the current detector and one recogniser
         // are retained across every Paddle profile (Auto, Tiny Quick, Small, V5 and Manga).
         private val sessions = LinkedHashMap<String, OrtSession>(4, 0.75f, true)
