@@ -244,16 +244,20 @@ class PaddleOcrEngine(
         candidate: PaddleOcrMath.Box,
         existing: List<TextBlock>,
     ): Boolean {
-        val candidateArea = candidate.width.coerceAtLeast(1).toLong() * candidate.height.coerceAtLeast(1)
-        return existing.any { block ->
-            val box = block.box
-            val intersectionWidth = (min(candidate.right, box.right) - max(candidate.left, box.left)).coerceAtLeast(0)
-            val intersectionHeight = (min(candidate.bottom, box.bottom) - max(candidate.top, box.top)).coerceAtLeast(0)
-            val intersection = intersectionWidth.toLong() * intersectionHeight
-            // The PP detector tends to return a slightly larger polygon than ML Kit's text line.
-            // Coverage is measured against the PP candidate, not IoU, so nested boxes are handled.
-            intersection.toDouble() / candidateArea >= 0.35
+        if (existing.isEmpty()) return false
+        // Estimate the union of all previous line boxes over this PP box. Several ML Kit lines
+        // can cover one larger detector box; checking only the largest single intersection would
+        // re-read an entire multi-line bubble and create duplicated translations.
+        val grid = 8
+        var covered = 0
+        for (row in 0 until grid) {
+            val y = candidate.top + ((row + 0.5f) / grid * candidate.height).toInt()
+            for (column in 0 until grid) {
+                val x = candidate.left + ((column + 0.5f) / grid * candidate.width).toInt()
+                if (existing.any { it.box.contains(x, y) }) covered++
+            }
         }
+        return covered.toFloat() / (grid * grid) >= 0.35f
     }
 
     // KMK -->
