@@ -5,8 +5,8 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
-import android.content.res.Configuration
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Process
@@ -75,29 +75,32 @@ class PaddleOcrEngine(
     }
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         latestOcrDiagnostics = null
-        val blocks = try {
-            withMemoryRecovery {
-                lock.withLock {
-                    withIOContext {
-                        run(bitmap, sourceLanguage).also {
-                            latestOcrDiagnostics?.let { diagnostics ->
-                                currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
+        try {
+            val blocks = try {
+                withMemoryRecovery {
+                    lock.withLock {
+                        withIOContext {
+                            run(bitmap, sourceLanguage).also {
+                                latestOcrDiagnostics?.let { diagnostics ->
+                                    currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
+                                }
                             }
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PageTranslationException) {
+                throw e
+            } catch (e: Throwable) {
+                logcat(LogPriority.WARN, e) { "PaddleOCR failed" }
+                if (fallbackOnEmpty) return fallback.recognise(bitmap, sourceLanguage)
+                throw PageTranslationException("PaddleOCR could not recognise this page: ${e.message ?: e.javaClass.simpleName}", e)
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: PageTranslationException) {
-            throw e
-        } catch (e: Throwable) {
-            logcat(LogPriority.WARN, e) { "PaddleOCR failed" }
-            if (fallbackOnEmpty) return fallback.recognise(bitmap, sourceLanguage)
-            throw PageTranslationException("PaddleOCR could not recognise this page: ${e.message ?: e.javaClass.simpleName}", e)
+            return if (blocks.isEmpty() && fallbackOnEmpty) fallback.recognise(bitmap, sourceLanguage) else blocks
+        } finally {
+            markSessionUse()
         }
-        return if (blocks.isEmpty() && fallbackOnEmpty) fallback.recognise(bitmap, sourceLanguage) else blocks
-            .also { markSessionUse() }
     }
 
     /**
@@ -308,6 +311,7 @@ class PaddleOcrEngine(
                     latestOcrDiagnostics?.let { diagnostics ->
                         currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
                     }
+                    markSessionUse()
                     ordered
 
                 }
@@ -346,12 +350,14 @@ class PaddleOcrEngine(
      * reading. Always uses the bundled PP-OCRv6 detector. Null when it cannot run.
      */
     suspend fun locate(bitmap: Bitmap): List<Rect>? = try {
-        lock.withLock {
-            withIOContext {
-                detect(session(PaddleOcrMath.DET_REPO, "inference.onnx"), bitmap, 0f)
-                    .map { Rect(it.left, it.top, it.right, it.bottom) }
+        withMemoryRecovery {
+            lock.withLock {
+                withIOContext {
+                    detect(session(PaddleOcrMath.DET_REPO, "inference.onnx"), bitmap, 0f)
+                        .map { Rect(it.left, it.top, it.right, it.bottom) }
+                }
             }
-        }
+        }.also { markSessionUse() }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
