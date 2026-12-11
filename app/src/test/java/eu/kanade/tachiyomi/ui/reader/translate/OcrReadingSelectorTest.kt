@@ -11,13 +11,13 @@ class OcrReadingSelectorTest {
     @Test
     fun `unsupported Arabic output from Latin recogniser is discarded for PP OCR recovery`() {
         val hallucinated = ScriptReading(Script.LATIN, block(0, "سلام"))
-        OcrReadingSelector.select(listOf(hallucinated), "ar") shouldBeEmpty()
+        OcrReadingSelector.select(listOf(hallucinated), "ar").shouldBeEmpty()
     }
 
     @Test
     fun `unsupported Cyrillic output from Latin recogniser is discarded for PP OCR recovery`() {
         val hallucinated = ScriptReading(Script.LATIN, block(0, "Привет"))
-        OcrReadingSelector.select(listOf(hallucinated), "ru") shouldBeEmpty()
+        OcrReadingSelector.select(listOf(hallucinated), "ru").shouldBeEmpty()
     }
 
     @Test
