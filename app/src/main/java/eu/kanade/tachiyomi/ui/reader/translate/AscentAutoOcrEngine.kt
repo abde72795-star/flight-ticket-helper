@@ -19,7 +19,7 @@ import kotlinx.coroutines.CancellationException
  */
 class AscentAutoOcrEngine(
     private val mlKit: OcrEngine,
-    private val paddleV5: PaddleOcrEngine,
+    private val paddleV5: UncoveredOcrEngine,
 ) : OcrEngine {
     override val id = "ascent-mixed-mlkit-plus-uncovered-ppocrv5-r2"
 
