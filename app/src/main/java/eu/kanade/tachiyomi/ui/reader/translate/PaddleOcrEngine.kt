@@ -76,7 +76,12 @@ class PaddleOcrEngine(
             lifecycleScope.launch { releaseSessions() }
         }
         override fun onTrimMemory(level: Int) {
-            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            val now = SystemClock.elapsedRealtime()
+            val release = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && now - lastMemoryReleaseMs > MEMORY_LOW_RELEASE_INTERVAL_MS)
+            if (release) {
+                lastMemoryReleaseMs = now
                 lifecycleScope.launch { releaseSessions() }
             }
         }
@@ -559,6 +564,7 @@ class PaddleOcrEngine(
         const val MODEL_RETRY_INITIAL_MS = 30_000L
         const val MODEL_RETRY_MAX_MS = 600_000L
         const val MEMORY_RELEASE_INTERVAL_MS = 60_000L
+        const val MEMORY_LOW_RELEASE_INTERVAL_MS = 30_000L
         const val DET_MAX_SIDE = 1280
         const val MANGA_DET_MAX_SIDE = 960
 
