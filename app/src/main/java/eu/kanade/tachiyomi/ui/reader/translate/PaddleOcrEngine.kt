@@ -230,7 +230,7 @@ class PaddleOcrEngine(
      * Returns null when the detector/model could not run; an empty list means the detector ran
      * successfully and found no uncovered regions.
      */
-    suspend fun recogniseUncovered(
+    override suspend fun recogniseUncovered(
         bitmap: Bitmap,
         sourceLanguage: String,
         alreadyRead: List<TextBlock>,
@@ -670,13 +670,6 @@ class PaddleOcrEngine(
         return created
     }
 
-    private fun closeCachedSessions() {
-        sessions.values.forEach { runCatching { it.close() } }
-        sessions.clear()
-        dictionaries.clear()
-        detectorSessionKey = null
-    }
-
     /** Release ONNX sessions after severe memory pressure or when this engine is retired. */
     suspend fun releaseSessions() {
         releaseSharedSessions()
@@ -764,6 +757,13 @@ class PaddleOcrEngine(
                 runCatching { releaseSharedSessions() }
                     .onFailure { logcat(LogPriority.WARN, it) { "Could not release Paddle OCR sessions after $reason" } }
             }
+        }
+
+        private fun closeCachedSessions() {
+            sessions.values.forEach { session -> runCatching { session.close() } }
+            sessions.clear()
+            dictionaries.clear()
+            detectorSessionKey = null
         }
 
         private suspend fun releaseSharedSessions() {
