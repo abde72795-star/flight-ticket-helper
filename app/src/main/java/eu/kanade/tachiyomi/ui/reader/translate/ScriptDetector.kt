@@ -59,9 +59,9 @@ object ScriptDetector {
             "cyrl" -> return Script.OTHER
         }
         return when (language) {
-            "ja", "jpn" -> Script.JAPANESE
-            "ko", "kor" -> Script.KOREAN
-            "zh", "cmn", "yue" -> Script.CHINESE
+            "ja", "jpn", "japan" -> Script.JAPANESE
+            "ko", "kor", "korean" -> Script.KOREAN
+            "zh", "cmn", "yue", "ch", "chinese" -> Script.CHINESE
             "ar", "ara", "fa", "fas", "per", "ur", "urd", "ps", "pus", "sd", "snd", "ug", "uig", "ku", "bal" -> Script.ARABIC
             "en", "eng", "fr", "fra", "de", "deu", "es", "spa", "pt", "por", "it", "ita", "tr", "tur",
             "id", "ind", "vi", "vie", "nl", "nld", "pl", "pol", "ro", "ron", "sv", "swe", "da", "dan",
