@@ -73,8 +73,8 @@ class PaddleOcrEngine(
         context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memory)
         if (!Process.is64Bit() || memory.totalMem < 5L * 1024L * 1024L * 1024L) 700_000L else 2_000_000L
     }
+
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
-        latestOcrDiagnostics = null
         try {
             val blocks = try {
                 withMemoryRecovery {
