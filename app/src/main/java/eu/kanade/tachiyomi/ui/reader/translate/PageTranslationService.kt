@@ -322,7 +322,14 @@ object PageTranslationService {
             mlKitOcr, profile = PaddleOcrModelProfile.V5_MOBILE, fallbackOnEmpty = false,
             confidenceThresholdPercent = { 0 })
     }
-    private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcrV5) }
+    private val ascentAutoOcr by lazy {
+        AscentAutoOcrEngine(
+            mlKitOcr,
+            paddleOcrV5,
+            quickPaddle = paddleTinyQuickOcr,
+            quickFirstEnabled = { preferences.ocrAutoQuickFirst().get() },
+        )
+    }
     /** Last actual Auto OCR choice, exposed to the reader settings and diagnostics. */
     val autoOcrDecisions: kotlinx.coroutines.flow.StateFlow<AscentAutoOcrEngine.Decision?>
         get() = ascentAutoOcr.decisions
