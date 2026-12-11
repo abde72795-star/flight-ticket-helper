@@ -35,6 +35,8 @@ class AscentAutoOcrEngineTest {
         var lastAlreadyRead: List<TextBlock> = emptyList()
         var fullResult: List<TextBlock> = emptyList()
         var residualResult: List<TextBlock> = emptyList()
+        var quickResult: List<TextBlock> = emptyList()
+        var quickCalls = 0
         val residualByLanguage = mutableMapOf<String, List<TextBlock>>()
         val languagesUsed = mutableListOf<String>()
         override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
@@ -50,6 +52,16 @@ class AscentAutoOcrEngineTest {
             languagesUsed += sourceLanguage
             lastAlreadyRead = alreadyRead
             return residualByLanguage[sourceLanguage] ?: residualResult
+        }
+        override suspend fun recogniseQuickUncovered(
+            bitmap: Bitmap,
+            sourceLanguage: String,
+            alreadyRead: List<TextBlock>,
+        ): List<TextBlock> {
+            quickCalls++
+            languagesUsed += "quick:$sourceLanguage"
+            lastAlreadyRead = alreadyRead
+            return quickResult
         }
     }
 
@@ -167,25 +179,28 @@ class AscentAutoOcrEngineTest {
     }
 
     @Test
-    fun `optional English quick recogniser runs before main PP recogniser and main fills residuals`() = runBlocking {
+    @Test
+    fun `optional English quick recogniser shares the main manager and main model fills residuals`() = runBlocking {
         val ml = FakeMlKit(listOf(block(10, "mlkit")))
-        val quick = FakePaddle().apply { residualResult = listOf(block(45, "quick")) }
-        val main = FakePaddle().apply { residualResult = listOf(block(85, "accurate")) }
-        val engine = AscentAutoOcrEngine(ml, main, quickPaddle = quick, quickFirstEnabled = { true })
+        val pp = FakePaddle().apply {
+            quickResult = listOf(block(45, "quick"))
+            residualResult = listOf(block(85, "accurate"))
+        }
+        val engine = AscentAutoOcrEngine(ml, pp, quickFirstEnabled = { true })
         val bitmap = page()
         try {
             val result = engine.recognise(bitmap, "en")
             result.map { it.text } shouldBe listOf("mlkit", "quick", "accurate")
-            quick.residualCalls shouldBe 1
-            main.residualCalls shouldBe 1
-            main.lastAlreadyRead.map { it.text } shouldBe listOf("mlkit", "quick")
+            pp.quickCalls shouldBe 1
+            pp.residualCalls shouldBe 1
+            pp.languagesUsed shouldBe listOf("quick:en", "en")
+            pp.lastAlreadyRead.map { it.text } shouldBe listOf("mlkit", "quick")
             engine.lastDecision?.quickBlocks shouldBe 1
             engine.lastDecision?.paddleResidualBlocks shouldBe 2
         } finally {
             bitmap.recycle()
         }
     }
-
     @Test
     fun `quick recogniser is not applied to a non-default script`() = runBlocking {
         val ml = FakeMlKit(emptyList())
