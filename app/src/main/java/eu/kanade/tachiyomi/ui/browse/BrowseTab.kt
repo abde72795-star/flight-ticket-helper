@@ -24,10 +24,8 @@ import eu.kanade.tachiyomi.ui.browse.feed.FeedScreenModel
 import eu.kanade.tachiyomi.ui.browse.migration.sources.migrateSourceTab
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
 import eu.kanade.tachiyomi.ui.browse.source.sourcesTab
-// KMK -->
 import eu.kanade.tachiyomi.ui.browse.source.trust.SourceTrustScreenModel
 import eu.kanade.tachiyomi.ui.browse.source.trust.sourceTrustTab
-// KMK <--
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.channels.BufferOverflow
