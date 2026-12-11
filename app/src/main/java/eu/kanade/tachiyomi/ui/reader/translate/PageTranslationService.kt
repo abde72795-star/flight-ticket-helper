@@ -671,7 +671,10 @@ object PageTranslationService {
                         // Region-first: a quick detector finds where lettering is, then each region is cropped,
                         // enlarged and read alone, as a hand-drawn selection is. The whole-page pass is kept for
                         // the exhaustive retranslate button and for when the locator finds nothing.
-                        val byRegions = if (accurateRetranslate) {
+                        val byRegions = if (accurateRetranslate || !autoModeSelected) {
+                            // Region location is part of Auto's mixed-engine coordinator only.
+                            // Manual choices read the page with the selected engine and do not
+                            // silently instantiate a second PP-OCR detector behind the user's back.
                             null
                         } else {
                             recogniseByRegions(bitmap, ocrLanguage, readLevel, readEngine, yieldGate)
