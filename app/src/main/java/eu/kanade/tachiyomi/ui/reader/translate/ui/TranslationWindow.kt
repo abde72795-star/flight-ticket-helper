@@ -166,12 +166,14 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                 }
             }
 
-            val ocrLanguageOptions = remember {
-                OcrLanguageProfiles.supportedLanguageCodes.map { it to OcrLanguageProfiles.displayName(it) }
+            val ocrLanguageOptions = remember(autoLabel) {
+                OcrLanguageProfiles.supportedLanguageCodes.map {
+                    it to if (it == TranslationLanguages.AUTO) autoLabel else OcrLanguageProfiles.displayName(it)
+                }
             }
             Chooser(
                 label = "لغة التعرّف على الكتابة (OCR)",
-                current = OcrLanguageProfiles.displayName(ocrRecognitionLanguage),
+                current = if (ocrRecognitionLanguage == TranslationLanguages.AUTO) autoLabel else OcrLanguageProfiles.displayName(ocrRecognitionLanguage),
                 options = ocrLanguageOptions,
                 onPick = {
                     prefs.ocrRecognitionLanguage().set(it)
