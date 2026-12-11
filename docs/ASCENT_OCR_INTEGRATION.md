@@ -1,30 +1,32 @@
 # Ascent OCR integration notes
 
 Target baseline: `9aa3c3ed979c14469fe496cce19194dd3604ecad` (Actions run 48574382842).
-This integration branch preserves the target commit and adds a tested, explicit language-to-recogniser registry.
+This branch preserves that target and adds an explicit, tested language-to-recogniser registry.
 
-## What the Ascent evidence actually establishes
+## What the Ascent evidence establishes
 
-The Checkmate DEX/source evidence is obfuscated and must not be treated as a full source reconstruction:
+The Checkmate DEX/source evidence is obfuscated and is not a full source reconstruction:
 
-- `Ascent_Engine_Extraction/source/p000_znh.java.part01.txt`: the OCR coordinator checks the `mlkit=first` preference. If ML Kit cannot be obtained (including its optional module), it logs that PP-OCR will read from then on. The fallback path asks the PP-OCR recogniser manager for the recogniser associated with the requested script.
-- `Ascent_Engine_Extraction/source/p000_n9i.java.part01.txt`: PP-OCR recognisers are downloaded/stored under the app-private `files/ocr-models` directory. The manager keeps a small in-memory recogniser set (maximum two in the inspected code), releases older recognisers, and supports a small/quick recogniser before the main recogniser when the `quick` flag is enabled.
-- `Ascent_Engine_Extraction/source/p000_woh.java.part01.txt`: the reader can report that it could not determine the language and asks the user to choose it in Translate. The same code contains the PP-OCR processing path and image-region/reading-order handling.
-- `Ascent_Engine_Extraction/source/p000_e9i.java.part01.txt`, `p000_f9i.java.part01.txt`, and `p000_g9i.java.part01.txt`: timing logs expose detector, boxes/cuts, recogniser, and decode stages.
-- The resource archive contains ONNX Runtime and Ascent Llama native libraries, but no OCR ONNX/TFLite/Paddle model weights. Their presence alone does not prove that a particular recogniser works or identify a per-language model file.
+- `p000_znh.java.part01.txt`: OCR checks the `mlkit=first` preference. If ML Kit cannot be obtained (including its optional module), the coordinator logs that PP-OCR will read from then on. Its fallback path asks the PP-OCR recogniser manager for the recogniser associated with the requested script.
+- `p000_n9i.java.part01.txt`: PP-OCR recognisers are stored under app-private `files/ocr-models`. The manager keeps a small in-memory recogniser set (maximum two in the inspected code), releases older recognisers, and supports a small/quick recogniser before the main recogniser when `quick` is enabled.
+- `p000_woh.java.part01.txt`: when the reader cannot determine the text language it asks the user to choose it in Translate. The same class contains the page OCR/translation, line grouping, region and reading-order processing.
+- `p000_e9i.java.part01.txt`, `p000_f9i.java.part01.txt`, and `p000_g9i.java.part01.txt`: timing logs separate detector, box/cut, recogniser and decode stages.
+- The supplied resource archive contains ONNX Runtime and Ascent Llama native libraries, but no OCR model weights. Runtime libraries do not identify which per-language recogniser weights were downloaded.
 
-## What is integrated here
+## What is integrated in this branch
 
-- The app's manually selected OCR engine remains authoritative. This registry selects a recognition head only after the user has selected a Paddle profile; it does not silently switch ML Kit/NCNN/ONNX engines.
-- Paddle language routing is now centralised in `OcrLanguageProfiles` and covered by unit tests.
-- Known specialised PP-OCRv5 heads are routed for Korean, Arabic-family (Arabic/Persian/Urdu), Cyrillic (Russian/Ukrainian/Bulgarian), Greek, Thai, Devanagari/Hindi, Tamil, Telugu, and supported Latin languages.
-- Japanese/Chinese continue to use the chosen profile's default recogniser unless the user explicitly selects the manga-specialised PP-OCRv6 profile.
-- Existing region-first reading, enlarged region recognition, user-selected engine, manual OCR language setting, provider routing, RTL layout, caches, and inpaint path are preserved. No existing engine or translation provider is removed.
+- The selected OCR engine remains manual and authoritative. The registry selects a recogniser head only inside the selected Paddle engine; it never silently switches between ML Kit, NCNN and ONNX.
+- PP-OCRv5 model selection is centralised in `OcrLanguageProfiles` and unit-tested.
+- The model families follow PaddleOCR's published PP-OCRv5 language matrix: Korean; Arabic script (Arabic, Persian, Uyghur, Urdu, Pashto, Kurdish, Sindhi, Balochi); East Slavic (Russian, Ukrainian, Belarusian); other Cyrillic; Greek; Thai; Devanagari; Tamil; Telugu; Latin-script languages; and the dedicated English head for the V5 mobile profile.
+- Japanese/Chinese continue to use the selected profile's default recogniser unless the user explicitly selects PP-OCRv6 Manga.
+- Existing region-first reading, crop enlargement, whole-page retry, manual OCR-language preference, provider-language routing, RTL layout, vertical CJK order, caches and Hayai inpainting are preserved. No existing engine or translation provider is removed.
 
-## Important boundary
+## Evidence boundary
 
-The DEX evidence proves an ML Kit-first preference and PP-OCR fallback on unavailable ML Kit, but the obfuscated DEX extract in Checkmate does not yet provide a complete, trustworthy mapping of every Ascent language ID to every downloaded model URL. This branch therefore records only model routes already backed by the target branch's published model audit/model URLs; it does not invent an Ascent model catalogue.
+The DEX proves an ML Kit-first preference and PP-OCR fallback when ML Kit is unavailable, but it does not yet provide a complete trustworthy mapping of every Ascent language ID to every downloaded model URL. Therefore the new registry follows the official PP-OCRv5 model catalogue already compatible with this app's model downloader; it does not claim to have recovered every private Ascent model mapping.
+
+Official model-language reference: https://github.com/PaddlePaddle/PaddleOCR/blob/main/docs/version3.x/algorithm/PP-OCRv5/PP-OCRv5_multi_languages.en.md
 
 ## Validation
 
-Unit tests cover the explicit language-to-recogniser map. The branch workflow compiles Kotlin, runs the translation/OCR unit-test package, and builds a preview APK. CI result must be checked after push.
+The branch workflow compiles Kotlin, runs the translation/OCR unit-test package and builds a preview APK. Check the workflow result before treating this branch as build-verified.

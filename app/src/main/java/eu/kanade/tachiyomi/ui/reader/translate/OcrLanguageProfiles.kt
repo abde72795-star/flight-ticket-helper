@@ -1,45 +1,59 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
 /**
- * Language-specific recognition heads used by the selected Paddle detector.
- *
- * This is recogniser routing only: it does not switch the user's manually selected OCR engine.
+ * Language-to-recogniser routing for the selected Paddle detector.
+ * This selects a recognition head only; it never changes the user's manually selected OCR engine.
  * PP-OCRv6 Manga remains a separately selected Japanese/Chinese manga profile.
  */
 internal object OcrLanguageProfiles {
     private const val PREFIX = "PaddlePaddle/"
 
     private val latinLanguages = setOf(
-        "fr", "es", "de", "it", "pt", "nl", "pl", "tr", "id", "vi", "ro", "cs", "sv", "hu", "ms", "fi", "da", "no",
+        "af", "az", "bs", "ca", "cs", "cy", "da", "de", "et", "eu", "fi", "fr", "ga", "gl",
+        "hr", "hu", "id", "is", "it", "la", "lb", "lt", "lv", "mi", "ms", "mt", "nl", "no",
+        "oc", "pl", "pt", "qu", "rm", "ro", "rs_latin", "sk", "sl", "sq", "sr", "sv", "sw",
+        "tl", "tr", "uz", "vi",
     )
+    private val cyrillicLanguages = setOf(
+        "bg", "mn", "ab", "ady", "kbd", "av", "dar", "inh", "ce", "lki", "lez", "tab", "kk",
+        "ky", "tg", "mk", "tt", "cv", "ba", "mhr", "mo", "udm", "kv", "os", "bua", "xal",
+        "tyv", "sah", "kaa",
+    )
+    private val arabicLanguages = setOf("ar", "fa", "ug", "ur", "ps", "ku", "sd", "bal")
+    private val devanagariLanguages = setOf("hi", "mr", "ne", "bh", "mai", "ang", "bho", "mah", "sck", "new", "gom", "sa", "bgc")
 
-    /** Returns the language-specific PP-OCRv5 recogniser, or the selected profile's default head. */
-    fun recognitionRepository(language: String, mobileV5: Boolean): String = when (language.lowercase().substringBefore('-')) {
-        "ko" -> PREFIX + "korean_PP-OCRv5_mobile_rec_onnx"
-        // The published Arabic-family recogniser covers Arabic, Persian and Urdu.
-        "ar", "fa", "ur" -> PREFIX + "arabic_PP-OCRv5_mobile_rec_onnx"
-        "ru", "uk", "bg" -> PREFIX + "cyrillic_PP-OCRv5_mobile_rec_onnx"
-        "el" -> PREFIX + "el_PP-OCRv5_mobile_rec_onnx"
-        "th" -> PREFIX + "th_PP-OCRv5_mobile_rec_onnx"
-        "hi" -> PREFIX + "devanagari_PP-OCRv5_mobile_rec_onnx"
-        "ta" -> PREFIX + "ta_PP-OCRv5_mobile_rec_onnx"
-        "te" -> PREFIX + "te_PP-OCRv5_mobile_rec_onnx"
-        in latinLanguages -> PREFIX + "latin_PP-OCRv5_mobile_rec_onnx"
-        else -> if (mobileV5) PaddleOcrMath.V5_DEFAULT_REC_REPO else PaddleOcrMath.DEFAULT_REC_REPO
+    fun recognitionRepository(language: String, mobileV5: Boolean): String {
+        val code = language.lowercase().substringBefore('-')
+        return when {
+            code == "ko" -> PREFIX + "korean_PP-OCRv5_mobile_rec_onnx"
+            code in arabicLanguages -> PREFIX + "arabic_PP-OCRv5_mobile_rec_onnx"
+            code == "ru" || code == "uk" || code == "be" -> PREFIX + "eslav_PP-OCRv5_mobile_rec_onnx"
+            code in cyrillicLanguages -> PREFIX + "cyrillic_PP-OCRv5_mobile_rec_onnx"
+            code == "el" -> PREFIX + "el_PP-OCRv5_mobile_rec_onnx"
+            code == "th" -> PREFIX + "th_PP-OCRv5_mobile_rec_onnx"
+            code in devanagariLanguages -> PREFIX + "devanagari_PP-OCRv5_mobile_rec_onnx"
+            code == "ta" -> PREFIX + "ta_PP-OCRv5_mobile_rec_onnx"
+            code == "te" -> PREFIX + "te_PP-OCRv5_mobile_rec_onnx"
+            code in latinLanguages -> PREFIX + "latin_PP-OCRv5_mobile_rec_onnx"
+            code == "en" && mobileV5 -> PREFIX + "en_PP-OCRv5_mobile_rec_onnx"
+            else -> if (mobileV5) PaddleOcrMath.V5_DEFAULT_REC_REPO else PaddleOcrMath.DEFAULT_REC_REPO
+        }
     }
 
-    /** Human-readable audit label; useful in diagnostics without exposing model download internals. */
-    fun profileLabel(language: String): String = when (language.lowercase().substringBefore('-')) {
-        "ar", "fa", "ur" -> "Arabic-family recogniser (PP-OCRv5)"
-        "ko" -> "Korean recogniser (PP-OCRv5)"
-        "ru", "uk", "bg" -> "Cyrillic recogniser (PP-OCRv5)"
-        "el" -> "Greek recogniser (PP-OCRv5)"
-        "th" -> "Thai recogniser (PP-OCRv5)"
-        "hi" -> "Devanagari recogniser (PP-OCRv5)"
-        "ta" -> "Tamil recogniser (PP-OCRv5)"
-        "te" -> "Telugu recogniser (PP-OCRv5)"
-        in latinLanguages -> "Latin recogniser (PP-OCRv5)"
-        "ja", "zh" -> "Default recogniser; choose PP-OCRv6 Manga for manga-specialised CJK"
-        else -> "Default multilingual recogniser"
+    fun profileLabel(language: String, mobileV5: Boolean = false): String = when (recognitionRepository(language, mobileV5)) {
+        PREFIX + "arabic_PP-OCRv5_mobile_rec_onnx" -> "Arabic-script recogniser"
+        PREFIX + "eslav_PP-OCRv5_mobile_rec_onnx" -> "East-Slavic recogniser"
+        PREFIX + "cyrillic_PP-OCRv5_mobile_rec_onnx" -> "Cyrillic-script recogniser"
+        PREFIX + "korean_PP-OCRv5_mobile_rec_onnx" -> "Korean recogniser"
+        PREFIX + "latin_PP-OCRv5_mobile_rec_onnx" -> "Latin-script recogniser"
+        PREFIX + "en_PP-OCRv5_mobile_rec_onnx" -> "English recogniser"
+        PREFIX + "devanagari_PP-OCRv5_mobile_rec_onnx" -> "Devanagari recogniser"
+        PREFIX + "th_PP-OCRv5_mobile_rec_onnx" -> "Thai recogniser"
+        PREFIX + "el_PP-OCRv5_mobile_rec_onnx" -> "Greek recogniser"
+        PREFIX + "ta_PP-OCRv5_mobile_rec_onnx" -> "Tamil recogniser"
+        PREFIX + "te_PP-OCRv5_mobile_rec_onnx" -> "Telugu recogniser"
+        else -> if (language == "ja" || language == "zh") {
+            "Default recogniser; choose PP-OCRv6 Manga for manga-specialised CJK"
+        } else "Default multilingual recogniser"
     }
 }

@@ -5,17 +5,25 @@ import org.junit.jupiter.api.Test
 
 class OcrLanguageProfilesTest {
     @Test
-    fun `Arabic Persian and Urdu use the Arabic family recogniser`() {
+    fun `Arabic script languages use the Arabic family recogniser`() {
         val expected = "PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx"
-        listOf("ar", "fa", "ur", "ar-SA").forEach {
-            OcrLanguageProfiles.recognitionRepository(it, mobileV5 = false) shouldBe expected
+        listOf("ar", "fa", "ug", "ur", "ps", "ku", "sd", "bal", "ar-SA").forEach {
+            OcrLanguageProfiles.recognitionRepository(it, false) shouldBe expected
         }
     }
 
     @Test
-    fun `script specific language heads are selected without changing engine mode`() {
+    fun `East Slavic languages use their dedicated recogniser`() {
+        val expected = "PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx"
+        listOf("ru", "uk", "be").forEach {
+            OcrLanguageProfiles.recognitionRepository(it, false) shouldBe expected
+        }
+    }
+
+    @Test
+    fun `other script families select their specialised recognisers`() {
         OcrLanguageProfiles.recognitionRepository("ko", false) shouldBe "PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("ru", false) shouldBe "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("bg", false) shouldBe "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("el", false) shouldBe "PaddlePaddle/el_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("th", false) shouldBe "PaddlePaddle/th_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("hi", false) shouldBe "PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx"
@@ -26,22 +34,17 @@ class OcrLanguageProfilesTest {
     @Test
     fun `Latin languages share the Latin recogniser`() {
         val expected = "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
-        listOf("fr", "de", "es", "pt", "it", "tr", "id", "vi", "nl", "pl").forEach {
+        listOf("fr", "de", "es", "pt", "it", "tr", "id", "vi", "nl", "pl", "af", "ca", "uz", "rs_latin").forEach {
             OcrLanguageProfiles.recognitionRepository(it, false) shouldBe expected
         }
     }
 
     @Test
-    fun `CJK and automatic language keep the selected profile default`() {
+    fun `English has a dedicated V5 head while CJK uses the selected default`() {
+        OcrLanguageProfiles.recognitionRepository("en", true) shouldBe "PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("ja", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
         OcrLanguageProfiles.recognitionRepository("zh", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
         OcrLanguageProfiles.recognitionRepository("auto", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
         OcrLanguageProfiles.recognitionRepository("ja", true) shouldBe PaddleOcrMath.V5_DEFAULT_REC_REPO
-    }
-
-    @Test
-    fun `profile labels describe the recogniser route`() {
-        OcrLanguageProfiles.profileLabel("ar") shouldBe "Arabic-family recogniser (PP-OCRv5)"
-        OcrLanguageProfiles.profileLabel("ja") shouldBe "Default recogniser; choose PP-OCRv6 Manga for manga-specialised CJK"
     }
 }
