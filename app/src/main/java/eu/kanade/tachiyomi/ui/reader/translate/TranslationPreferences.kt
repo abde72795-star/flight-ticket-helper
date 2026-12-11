@@ -213,9 +213,12 @@ enum class OcrEngineMode(val id: String) {
     companion object {
         // Preserve the old "auto" preference as the current Ascent-informed automatic route.
         // Unknown retired engine IDs also fall back to Auto rather than silently choosing a manual model.
-        fun fromId(id: String) = when (id.lowercase()) {
-            "auto", "smart", "automatic" -> ASCENT_AUTO
-            else -> entries.firstOrNull { it.id == id } ?: ASCENT_AUTO
+        fun fromId(id: String): OcrEngineMode {
+            val normalized = id.lowercase()
+            return when (normalized) {
+                "auto", "smart", "automatic" -> ASCENT_AUTO
+                else -> entries.firstOrNull { it.id == normalized } ?: ASCENT_AUTO
+            }
         }
         // KMK <--
     }
