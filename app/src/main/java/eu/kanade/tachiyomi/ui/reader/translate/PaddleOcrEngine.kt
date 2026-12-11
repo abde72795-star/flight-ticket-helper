@@ -624,7 +624,7 @@ class PaddleOcrEngine(
             PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
             else -> PaddleOcrMath.DET_REPO
         }
-        val isDetector = modelPath.startsWith("det/") || repo == detectorRepo
+        val isDetector = PaddleOcrMath.isDetectorSession(repo, detectorRepo, modelPath)
         if (isDetector) detectorSessionKey = key
         sessions[key] = created
         while (sessions.size > 2) {
