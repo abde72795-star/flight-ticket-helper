@@ -51,9 +51,15 @@ class NcnnPaddleOcrEngine(
 
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> = try {
         withIOContext {
-            if (!ensureReady()) return@withIOContext emptyList()
+            if (!nativeAvailable) {
+                throw PageTranslationException("PP-OCRv5 NCNN native runtime is unavailable in this APK.")
+            }
+            if (!ensureReady()) {
+                throw PageTranslationException("PP-OCRv5 NCNN models are unavailable or still in retry backoff.")
+            }
             val safe = if (bitmap.config == Bitmap.Config.HARDWARE) {
-                bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@withIOContext emptyList()
+                bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                    ?: throw PageTranslationException("Could not copy the hardware bitmap for NCNN OCR.")
             } else bitmap
             try {
                 nativeRecognise(safe, confidenceThresholdPercent().coerceIn(0, 100) / 100f).mapNotNull { row ->
@@ -67,16 +73,18 @@ class NcnnPaddleOcrEngine(
                     p[5].trim().takeIf { it.isNotEmpty() }?.let {
                         TextBlock(Rect(left, top, right, bottom), it, confidence = confidence)
                     }
-                }.let(PaddleOcrMath::orderBlocks)
+                }.let { blocks -> PaddleOcrMath.orderBlocks(blocks) }
             } finally {
                 if (safe !== bitmap) safe.recycle()
             }
         }
     } catch (e: CancellationException) {
         throw e
+    } catch (e: PageTranslationException) {
+        throw e
     } catch (e: Throwable) {
         logcat(LogPriority.WARN, e) { "PP-OCRv5 NCNN inference failed" }
-        emptyList()
+        throw PageTranslationException("PP-OCRv5 NCNN could not read this page: ${e.message ?: e.javaClass.simpleName}", e)
     }
 
     /** Download to .part, validate, then atomically publish each model file. */
