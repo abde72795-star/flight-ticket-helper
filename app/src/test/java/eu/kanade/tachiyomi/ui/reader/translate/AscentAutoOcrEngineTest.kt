@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.translate
 import android.graphics.Bitmap
 import android.graphics.Rect
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -102,6 +103,29 @@ class AscentAutoOcrEngineTest {
         assertEquals(0, paddle.fullPageCalls)
         assertEquals(0, engine.lastDecision?.mlKitBlocks)
         assertEquals(1, engine.lastDecision?.ppOcrBlocks)
+    }
+
+    @Test
+    fun `page diagnostics aggregate every regional OCR call`() = runBlocking {
+        val mlKit = FakeMlKit { bitmap, _ -> listOf(block(bitmap.width / 2, 1, "ML region")) }
+        val paddle = FakePaddle(
+            fullPage = { _, _ -> emptyList() },
+            uncovered = { _, _, _ -> emptyList() },
+        )
+        val engine = AscentAutoOcrEngine(mlKit, paddle)
+        val collector = AscentAutoOcrEngine.DiagnosticCollector()
+        val sourcePage = page()
+
+        withContext(collector) {
+            engine.recognise(sourcePage, "en")
+            engine.recognise(sourcePage, "en")
+        }
+
+        val summary = collector.summary()
+        assertEquals(2, summary?.calls)
+        assertEquals(2, summary?.mlKitBlocks)
+        assertEquals(0, summary?.ppOcrBlocks)
+        assertEquals(1, engine.lastDecision?.calls)
     }
 
     @Test
