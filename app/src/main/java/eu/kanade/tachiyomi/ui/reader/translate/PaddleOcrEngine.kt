@@ -634,6 +634,10 @@ class PaddleOcrEngine(
                 ?: sessions.keys.firstOrNull { it != detectorSessionKey }
                 ?: break
             sessions.remove(victim)?.close()
+            // The dictionaries are small, but retain one per language profile otherwise.
+            // Ascent releases the recogniser objects as well; rebuild a dictionary lazily
+            // when that language family becomes active again.
+            dictionaries.clear()
         }
         return created
     }
