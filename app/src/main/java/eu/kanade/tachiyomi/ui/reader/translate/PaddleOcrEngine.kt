@@ -49,6 +49,10 @@ class PaddleOcrEngine(
         PaddleOcrModelProfile.V6 -> "paddle-v6-ort1.32.0-r3"
     }
 
+    @Volatile
+    override var latestOcrDiagnostics: OcrRunDiagnostics? = null
+        private set
+
     private val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
     private val maxInputPixels: Long by lazy {
         val memory = ActivityManager.MemoryInfo()
@@ -56,6 +60,7 @@ class PaddleOcrEngine(
         if (!Process.is64Bit() || memory.totalMem < 5L * 1024L * 1024L * 1024L) 700_000L else 2_000_000L
     }
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
+        latestOcrDiagnostics = null
         val blocks = try {
             withMemoryRecovery {
                 lock.withLock { withIOContext { run(bitmap, sourceLanguage) } }
@@ -96,32 +101,54 @@ class PaddleOcrEngine(
     }
 
     private fun run(bitmap: Bitmap, language: String): List<TextBlock> {
-        val detRepo = when (profile) {
+        val detectorRepository = when (profile) {
             PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
             PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
             PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
             else -> PaddleOcrMath.DET_REPO
         }
-        val recRepo = when (profile) {
+        val recogniserRepository = when (profile) {
             PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
             PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_REC_REPO
             PaddleOcrModelProfile.V6_TINY_DETECTOR -> PaddleOcrMath.DEFAULT_REC_REPO.replace("tiny", "small")
             else -> PaddleOcrMath.recognitionRepo(language, mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE)
         }
         val manga = profile == PaddleOcrModelProfile.MANGA_V6
-        val det = session(detRepo, if (manga) "det/manga_det.onnx" else "inference.onnx")
-        val rec = session(recRepo, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
-        val dictionary = dictionaries.getOrPut(recRepo) {
+        val modelStarted = SystemClock.elapsedRealtime()
+        val det = session(detectorRepository, if (manga) "det/manga_det.onnx" else "inference.onnx")
+        val rec = session(recogniserRepository, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
+        val dictionary = dictionaries.getOrPut(recogniserRepository) {
             val entries = if (profile == PaddleOcrModelProfile.MANGA_V6) {
                 file(recRepo, "ppocrv6_dict.txt").readLines()
             } else {
                 PaddleOcrMath.parseDictionary(file(recRepo, "inference.yml").readText())
             }
-            entries.also { check(it.isNotEmpty()) { "Empty dictionary for $recRepo" } }
+            entries.also { check(it.isNotEmpty()) { "Empty dictionary for $recogniserRepository" } }
         }
+        val modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
 
+        val detectorStarted = SystemClock.elapsedRealtime()
         val boxes = detect(det, bitmap, confidenceThresholdPercent().coerceIn(0, 100) / 100f)
-        if (boxes.isEmpty()) return emptyList()
+        val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
+        if (boxes.isEmpty()) {
+            latestOcrDiagnostics = OcrRunDiagnostics(
+                engineId = id,
+                profile = profile.name,
+                language = language,
+                detectorRepository = detectorRepository,
+                recogniserRepository = recogniserRepository,
+                imageWidth = bitmap.width,
+                imageHeight = bitmap.height,
+                modelLoadMs = modelLoadMs,
+                detectorMs = detectorMs,
+                recogniserMs = 0L,
+                detectedBoxes = 0,
+                recogniserBoxes = 0,
+                recognisedBlocks = 0,
+                partialPass = false,
+            )
+            return emptyList()
+        }
         // The manga-specialised PP-OCRv6 detector/recogniser is trained for Japanese and
         // Chinese manga, including vertical columns; it stays a manually selected engine.
         if (profile == PaddleOcrModelProfile.V6 && PaddleOcrMath.shouldFallbackForVerticalText(boxes)) {
@@ -131,6 +158,7 @@ class PaddleOcrEngine(
         // KMK: diagnosis only, shows each tall column read upright and turned both ways.
         orientationLog?.let { log -> boxes.take(MAX_LINES).forEach { logOrientations(log, rec, bitmap, it, dictionary) } }
 
+        val recogniserStarted = SystemClock.elapsedRealtime()
         val lines = ArrayList<TextBlock>()
         for (box in boxes.take(MAX_LINES)) {
             val (text, confidence) = recognise(rec, bitmap, box, dictionary)
@@ -152,7 +180,24 @@ class PaddleOcrEngine(
             )
             // KMK <--
         }
-        return PaddleOcrMath.orderBlocks(lines)
+        val ordered = PaddleOcrMath.orderBlocks(lines)
+        latestOcrDiagnostics = OcrRunDiagnostics(
+            engineId = id,
+            profile = profile.name,
+            language = language,
+            detectorRepository = detectorRepository,
+            recogniserRepository = recogniserRepository,
+            imageWidth = bitmap.width,
+            imageHeight = bitmap.height,
+            modelLoadMs = modelLoadMs,
+            detectorMs = detectorMs,
+            recogniserMs = SystemClock.elapsedRealtime() - recogniserStarted,
+            detectedBoxes = boxes.size,
+            recogniserBoxes = boxes.take(MAX_LINES).size,
+            recognisedBlocks = ordered.size,
+            partialPass = false,
+        )
+        return ordered
     }
 
     /**
@@ -170,6 +215,7 @@ class PaddleOcrEngine(
         sourceLanguage: String,
         alreadyRead: List<TextBlock>,
     ): List<TextBlock>? = try {
+        latestOcrDiagnostics = null
         withMemoryRecovery {
             lock.withLock {
             withIOContext {
@@ -189,6 +235,7 @@ class PaddleOcrEngine(
                     )
                 }
                 val manga = profile == PaddleOcrModelProfile.MANGA_V6
+                val modelStarted = SystemClock.elapsedRealtime()
                 val det = session(detRepo, if (manga) "det/manga_det.onnx" else "inference.onnx")
                 val rec = session(recRepo, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
                 val dictionary = dictionaries.getOrPut(recRepo) {
@@ -199,16 +246,19 @@ class PaddleOcrEngine(
                     }
                     entries.also { check(it.isNotEmpty()) { "Empty dictionary for $recRepo" } }
                 }
-
+                val modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
+                val detectorStarted = SystemClock.elapsedRealtime()
                 val candidates = detect(
                     det,
                     bitmap,
                     confidenceThresholdPercent().coerceIn(0, 100) / 100f,
                 )
+                val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
                 val uncovered = candidates.asSequence()
                     .filterNot { isCoveredByExisting(it, alreadyRead) }
                     .take(MAX_LINES)
                     .toList()
+                val recogniserStarted = SystemClock.elapsedRealtime()
                 val lines = ArrayList<TextBlock>(uncovered.size)
                 for (box in uncovered) {
                     val (text, confidence) = recognise(rec, bitmap, box, dictionary)
@@ -229,7 +279,24 @@ class PaddleOcrEngine(
                         corners = outline,
                     )
                 }
-                PaddleOcrMath.orderBlocks(lines)
+                val ordered = PaddleOcrMath.orderBlocks(lines)
+                latestOcrDiagnostics = OcrRunDiagnostics(
+                    engineId = id,
+                    profile = profile.name,
+                    language = sourceLanguage,
+                    detectorRepository = detRepo,
+                    recogniserRepository = recRepo,
+                    imageWidth = bitmap.width,
+                    imageHeight = bitmap.height,
+                    modelLoadMs = modelLoadMs,
+                    detectorMs = detectorMs,
+                    recogniserMs = SystemClock.elapsedRealtime() - recogniserStarted,
+                    detectedBoxes = candidates.size,
+                    recogniserBoxes = uncovered.size,
+                    recognisedBlocks = ordered.size,
+                    partialPass = true,
+                )
+                ordered
             }
             }
         }
