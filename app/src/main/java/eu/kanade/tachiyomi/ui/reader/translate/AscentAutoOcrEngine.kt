@@ -23,6 +23,7 @@ import kotlin.coroutines.CoroutineContext
 class AscentAutoOcrEngine(
     private val mlKit: OcrEngine,
     private val paddleV5: UncoveredOcrEngine,
+    private val paddleManga: UncoveredOcrEngine = paddleV5,
 ) : OcrEngine {
     override val id = "ascent-mixed-mlkit-plus-uncovered-ppocrv5-r2"
 
@@ -103,9 +104,12 @@ class AscentAutoOcrEngine(
             }
 
             if (mlKitBlocks != null) {
+                // Use the manga-specialised FP32 model for Japanese/Chinese pages, including
+                // Auto language detection when ML Kit's returned text reveals the CJK script.
+                val ppEngine = selectPaddleEngine(sourceLanguage, mlKitBlocks)
                 // Keep successful ML Kit regions, and ask PP-OCR only for boxes it did not cover.
                 val missedBlocks = try {
-                    paddleV5.recogniseUncovered(bitmap, sourceLanguage, mlKitBlocks)
+                    ppEngine.recogniseUncovered(bitmap, sourceLanguage, mlKitBlocks)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Throwable) {
@@ -118,7 +122,7 @@ class AscentAutoOcrEngine(
                     // rather than silently shipping an incomplete ML Kit result.
                     failures += "PP-OCR could not isolate uncovered regions; using full-page fallback."
                     try {
-                        paddleV5.recognise(bitmap, sourceLanguage)
+                        ppEngine.recognise(bitmap, sourceLanguage)
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Throwable) {
@@ -181,7 +185,7 @@ class AscentAutoOcrEngine(
         }
 
         recordDecision(Decision(
-            engineId = if (ppBlocks.isEmpty()) "none" else paddleV5.id,
+            engineId = if (ppBlocks.isEmpty()) "none" else ppEngine.id,
             reason = if (ppBlocks.isEmpty()) {
                 "ML Kit unavailable; PP-OCRv5 completed but returned no text."
             } else {
@@ -194,6 +198,18 @@ class AscentAutoOcrEngine(
             failures = failures.toList(),
         ))
         return ppBlocks
+    }
+
+    private fun selectPaddleEngine(
+        sourceLanguage: String,
+        mlKitBlocks: List<TextBlock>,
+    ): UncoveredOcrEngine {
+        val language = sourceLanguage.trim().lowercase(java.util.Locale.ROOT)
+            .substringBefore('-')
+            .substringBefore('_')
+        val explicitCjk = language in setOf("ja", "jpn", "japan", "zh", "cmn", "yue", "ch", "chinese")
+        val detectedCjk = mlKitBlocks.any { ScriptDetector.detect(it.text) in setOf(Script.JAPANESE, Script.CHINESE) }
+        return if (explicitCjk || detectedCjk) paddleManga else paddleV5
     }
 
     private fun isRecogniserClosed(error: Exception): Boolean =
