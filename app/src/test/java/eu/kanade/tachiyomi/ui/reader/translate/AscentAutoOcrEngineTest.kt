@@ -35,8 +35,8 @@ class AscentAutoOcrEngineTest {
     private class FakePaddle(
         private val fullPage: suspend (Bitmap, String) -> List<TextBlock>,
         private val uncovered: suspend (Bitmap, String, List<TextBlock>) -> List<TextBlock>?,
+        override val id: String = "fake-ppocr",
     ) : UncoveredOcrEngine {
-        override val id = "fake-ppocr"
         var fullPageCalls = 0
         var uncoveredCalls = 0
         var lastExisting: List<TextBlock> = emptyList()
@@ -120,6 +120,7 @@ class AscentAutoOcrEngineTest {
                 assertEquals(listOf(japaneseText), existing)
                 listOf(missedCjk)
             },
+            id = "pp-ocrv6-manga-test",
         )
         val engine = AscentAutoOcrEngine(mlKit, latinPp, mangaPp)
 
@@ -130,7 +131,7 @@ class AscentAutoOcrEngineTest {
         assertEquals(0, mangaPp.fullPageCalls)
         assertEquals(0, latinPp.uncoveredCalls)
         assertEquals(0, latinPp.fullPageCalls)
-        assertTrue(engine.lastDecision?.engineId?.contains("pp-ocrv6-manga") == true)
+        assertTrue(engine.lastDecision?.engineId?.contains(mangaPp.id) == true)
     }
 
     @Test
