@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.StateFlow
 class AscentAutoOcrEngine(
     private val mlKit: OcrEngine,
     private val paddleV5: ResidualOcrEngine,
-    private val quickPaddle: ResidualOcrEngine? = null,
     private val quickFirstEnabled: () -> Boolean = { false },
 ) : OcrEngine {
     override val id = "ascent-residual-mlkit-first-ppocr-script-r2"
@@ -189,7 +188,7 @@ class AscentAutoOcrEngine(
         recordDecision(
             Decision(
                 engineId = when {
-                    quick.first.isNotEmpty() && residual.isNotEmpty() -> "${mlKit.id}+${quickPaddle?.id}+${paddleV5.id}(quick+script-residual)"
+                    quick.first.isNotEmpty() && residual.isNotEmpty() -> "${mlKit.id}+${paddleV5.id}+${paddleV5.id}(quick+script-residual)"
                     residual.isNotEmpty() -> "${mlKit.id}+${paddleV5.id}(script-residual)"
                     quick.first.isNotEmpty() -> "${mlKit.id}+${quickPaddle?.id}(quick)"
                     mlKitBlocks.isNotEmpty() -> mlKit.id
@@ -214,7 +213,7 @@ class AscentAutoOcrEngine(
                 modelId = paddleV5.activeRecognizerRepository,
                 modelStatus = paddleV5.modelAvailability,
                 quickBlocks = quick.first.size,
-                quickModelId = if (quick.first.isEmpty()) null else quickPaddle?.activeRecognizerRepository,
+                quickModelId = if (quick.first.isEmpty()) null else PaddleOcrMath.DEFAULT_REC_REPO,
             ),
         )
         return merged
@@ -258,7 +257,7 @@ class AscentAutoOcrEngine(
             Decision(
                 engineId = when {
                     quick.first.isNotEmpty() && main.isNotEmpty() -> "${quickPaddle?.id}+${paddleV5.id}(quick+main)"
-                    quick.first.isNotEmpty() -> quickPaddle?.id ?: paddleV5.id
+                    quick.first.isNotEmpty() -> paddleV5.id
                     result.isNotEmpty() -> paddleV5.id
                     else -> "none"
                 },
@@ -345,12 +344,11 @@ class AscentAutoOcrEngine(
         alreadyRead: List<TextBlock>,
         failures: MutableList<String>,
     ): Pair<List<TextBlock>, String?> {
-        val quick = quickPaddle ?: return emptyList<TextBlock>() to null
         if (!quickFirstEnabled() || language.substringBefore('-').lowercase() != "en") {
             return emptyList<TextBlock>() to null
         }
         return try {
-            val result = quick.recogniseUncovered(bitmap, language, alreadyRead)
+            val result = paddleV5.recogniseQuickUncovered(bitmap, language, alreadyRead)
             result to null
         } catch (error: CancellationException) {
             throw error
