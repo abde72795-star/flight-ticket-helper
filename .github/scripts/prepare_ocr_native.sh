@@ -18,6 +18,22 @@ curl -fL --retry 3 "https://github.com/Tencent/ncnn/releases/download/20261020/n
 unzip -q -o "$RUNNER_TEMP/ncnn-android.zip" -d "$DEPS_DIR"
 curl -fL --retry 3 "https://github.com/nihui/opencv-mobile/releases/download/v38/opencv-mobile-4.14.0-android.zip" -o "$RUNNER_TEMP/opencv-mobile-android.zip"
 unzip -q -o "$RUNNER_TEMP/opencv-mobile-android.zip" -d "$DEPS_DIR"
+
+# Fail in the preparation step if either native package has an unexpected archive layout.
+NCNN_CONFIG="$(find "$DEPS_DIR" -type f -iname ncnnConfig.cmake | grep "/arm64-v8a/lib/cmake/ncnn/" | head -n 1 || true)"
+OPENCV_CONFIG="$(find "$DEPS_DIR" -type f -name OpenCVConfig.cmake | head -n 1 || true)"
+NCNN_HEADER="$(find "$DEPS_DIR" -type f -path "*/include/net.h" | head -n 1 || true)"
+OPENCV_HEADER="$(find "$DEPS_DIR" -type f -path "*/include/opencv2/core.hpp" | head -n 1 || true)"
+if [[ -z "$NCNN_CONFIG" || -z "$OPENCV_CONFIG" || -z "$NCNN_HEADER" || -z "$OPENCV_HEADER" ]]; then
+  echo "NCNN/OpenCV Android archives are incomplete or have an unsupported layout." >&2
+  echo "NCNN config: ${NCNN_CONFIG:-missing}" >&2
+  echo "OpenCV config: ${OPENCV_CONFIG:-missing}" >&2
+  echo "NCNN header: ${NCNN_HEADER:-missing}" >&2
+  echo "OpenCV header: ${OPENCV_HEADER:-missing}" >&2
+  exit 1
+fi
+printf 'Native dependency preflight passed.\\nNCNN: %s\\nOpenCV: %s\\n' "$NCNN_CONFIG" "$OPENCV_CONFIG"
+
 # OCR model weights are downloaded by the app to app-private storage on first use.
 # The APK contains the NCNN/OpenCV runtime and dictionary, not detector/recogniser weight files.
 curl -fL --retry 3 "https://raw.githubusercontent.com/nihui/ncnn-android-ppocrv5/671ac4a/app/src/main/jni/ppocrv5_dict.h" -o "$JNI_DIR/ppocrv5_dict.h"
