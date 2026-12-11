@@ -87,6 +87,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
     val enabled by prefs.enabled().collectAsState()
     val template by prefs.styleTemplate().collectAsState()
     val source by prefs.sourceLanguage().collectAsState()
+    val ocrRecognitionLanguage by prefs.ocrRecognitionLanguage().collectAsState()
     val target by prefs.targetLanguage().collectAsState()
     val engine by prefs.engine().collectAsState()
     val ocrEngine by prefs.ocrEngine().collectAsState()
@@ -163,6 +164,28 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                     )
                 }
             }
+
+            val ocrLanguageOptions = remember {
+                OcrLanguageProfiles.supportedLanguageCodes.map { it to OcrLanguageProfiles.displayName(it) }
+            }
+            Chooser(
+                label = "لغة التعرّف على الكتابة (OCR)",
+                current = OcrLanguageProfiles.displayName(ocrRecognitionLanguage),
+                options = ocrLanguageOptions,
+                onPick = {
+                    prefs.ocrRecognitionLanguage().set(it)
+                    prefs.requestRetranslate()
+                },
+            )
+            Text(
+                if (ocrRecognitionLanguage == TranslationLanguages.AUTO) {
+                    "تلقائي: يستفيد OCR من نص ML Kit لتحديد عائلة الخط. إذا تعذّر تحديدها، سيطلب اختيار لغة OCR بدلاً من تشغيل نموذج غير مناسب."
+                } else {
+                    "سيستخدم OCR نموذج التعرّف الموافق للغة/الكتابة المحددة، دون تغيير لغة الترجمة."
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp,
+            )
 
             val ocrNames = listOf(
                 OcrEngineMode.ASCENT_AUTO.id to "تلقائي · ML Kit ثم PP-OCR عند الحاجة",
