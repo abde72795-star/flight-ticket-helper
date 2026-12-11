@@ -22,7 +22,7 @@ The inspected source is evidence for behaviour, not a complete recoverable speci
 ### 1. Mixed Auto recognition
 
 - Added `UncoveredOcrEngine` and a PP-OCRv5 `recogniseUncovered` path.
-- Auto reads with the app's ML Kit script recognisers first. It preserves those original blocks, runs the PP detector, filters detector boxes already covered by ML Kit, then recognises only the uncovered regions.
+- Auto reads with the app's ML Kit script recognisers first. It preserves those original blocks, runs the PP detector, filters detector boxes already covered by ML Kit, then recognises only the uncovered regions. CJK language tags (`ja`/`zh`) or CJK script detected from ML Kit select the pinned FP32 PP-OCRv6 Manga model; the PP-OCRv5 multilingual family is used for other scripts.
 - If the PP partial pass cannot run, Auto attempts the full-page PP path rather than silently treating a partial ML Kit result as complete.
 - A closed ML Kit recogniser is not marked permanently unavailable. An optional-module exception uses PP-OCR for the current page but allows a later ML Kit retry. Other ML Kit runtime/recognition exceptions switch the process to PP-OCR.
 - Added unit tests for mixed result retention, optional-module retry and permanent-failure fallback.
@@ -67,7 +67,7 @@ The app APK must not embed OCR detector or recogniser model weights. The current
 ## Verification status
 
 Implemented/committed:
-- [x] Mixed ML Kit + uncovered PP-OCR flow.
+- [x] Mixed ML Kit + uncovered PP-OCR flow, with script-selected FP32 Manga recognition for Japanese/Chinese pages.
 - [x] Quick Tiny → Small uncovered-region recovery for Auto lookahead.
 - [x] Two-session process-wide LRU.
 - [x] Model-download atomic publish and retry backoff.
