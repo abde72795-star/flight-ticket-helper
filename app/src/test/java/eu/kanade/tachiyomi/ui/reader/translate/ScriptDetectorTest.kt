@@ -11,7 +11,9 @@ class ScriptDetectorTest {
         ScriptDetector.forLanguage("fa-Arab") shouldBe Script.ARABIC
         ScriptDetector.forLanguage("sr-Latn") shouldBe Script.LATIN
         ScriptDetector.forLanguage("sr-Cyrl") shouldBe Script.OTHER
+        ScriptDetector.forLanguage("sr") shouldBe Script.OTHER
         ScriptDetector.forLanguage("uz-Cyrl") shouldBe Script.OTHER
+        ScriptDetector.forLanguage("uz") shouldBe Script.LATIN
     }
 
     @Test
