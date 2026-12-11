@@ -11,7 +11,7 @@ import kotlin.coroutines.CoroutineContext
  * Ascent-informed mixed OCR coordinator.
  *
  * Normal path:
- * 1. ML Kit reads all bundled script families.
+ * 1. ML Kit reads all available configured script families.
  * 2. PP-OCRv5 detects page text regions and recognises only regions not covered by ML Kit.
  * 3. Both sets of original geometries are retained and ordered before the shared translation gate.
  *
