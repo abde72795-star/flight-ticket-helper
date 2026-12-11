@@ -92,9 +92,13 @@ jobs:
           cache-disabled: false
           cache-read-only: false
 
-      - name: Prepare PP-OCRv5 NCNN native dependencies, OCR and Hayai Nano models
+      - name: Prepare NCNN/OpenCV runtimes and Hayai Nano inpaint model (OCR weights stay out of APK)
         shell: bash
         run: bash .github/scripts/prepare_ocr_native.sh
+
+      - name: Verify every runtime OCR model and dictionary URL
+        shell: bash
+        run: bash .github/scripts/verify_ocr_model_urls.sh
 
       - name: Prepare bandrs launcher artwork
         shell: bash
@@ -142,11 +146,17 @@ jobs:
             done
             return "$status"
           }
+          retry_gradle spotlessCheck --console=plain
           retry_gradle :app:compilePreviewKotlin --stacktrace --console=plain
-          retry_gradle :app:testReleaseUnitTest --tests 'eu.kanade.tachiyomi.ui.reader.translate.*' --console=plain
+          retry_gradle :app:testReleaseUnitTest --console=plain
+          retry_gradle verifySqlDelightMigration --console=plain
           # KMK: free the daemons' memory before packaging the APK.
           ./gradlew --stop
           retry_gradle assemblePreview --console=plain
+
+      - name: Verify APK ABI, native runtime and absence of OCR weights
+        shell: bash
+        run: bash .github/scripts/verify_ocr_apk.sh
 
       - name: Upload preview APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
