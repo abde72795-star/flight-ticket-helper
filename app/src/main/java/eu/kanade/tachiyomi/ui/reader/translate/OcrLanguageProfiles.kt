@@ -14,7 +14,7 @@ internal object OcrLanguageProfiles {
     private const val PREFIX = "PaddlePaddle/"
 
     private val latinLanguages = setOf(
-        "af", "az", "bs", "ca", "cs", "cy", "da", "de", "et", "eu", "fi", "fr", "ga", "gl",
+        "af", "az", "bs", "ca", "cs", "cy", "da", "de", "es", "et", "eu", "fi", "fr", "ga", "gl",
         "hr", "hu", "id", "is", "it", "ku", "la", "lb", "lt", "lv", "mi", "ms", "mt", "nl",
         "no", "oc", "pi", "pl", "pt", "qu", "rm", "ro", "rs_latin", "sk", "sl", "sq", "sv",
         "sw", "tl", "tr", "uz", "vi",
