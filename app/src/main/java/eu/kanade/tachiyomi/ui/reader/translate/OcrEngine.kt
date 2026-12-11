@@ -34,6 +34,13 @@ interface ResidualOcrEngine : OcrEngine {
         sourceLanguage: String,
         alreadyRead: List<TextBlock>,
     ): List<TextBlock>
+
+    /** Quick recognition head sharing the detector/session manager where available. */
+    suspend fun recogniseQuickUncovered(
+        bitmap: Bitmap,
+        sourceLanguage: String,
+        alreadyRead: List<TextBlock>,
+    ): List<TextBlock> = emptyList()
 }
 
 /**
