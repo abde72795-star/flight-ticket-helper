@@ -4,12 +4,18 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.app.ActivityManager
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Process
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,6 +26,7 @@ import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
 import java.util.LinkedHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.nio.FloatBuffer
 import kotlin.math.ceil
 import kotlin.math.max
@@ -40,6 +47,13 @@ class PaddleOcrEngine(
     private val fallbackOnEmpty: Boolean = true,
     private val confidenceThresholdPercent: () -> Int = { 0 },
 ) : UncoveredOcrEngine {
+
+    init {
+        // One application-level callback mirrors Ascent's ComponentCallbacks2 listener.
+        if (memoryCallbacksRegistered.compareAndSet(false, true)) {
+            context.applicationContext.registerComponentCallbacks(PaddleOcrMemoryCallbacks)
+        }
+    }
 
     override val id = when (profile) {
         PaddleOcrModelProfile.V5_MOBILE -> "pp-ocrv5-mobile-onnx-r3"
@@ -83,6 +97,7 @@ class PaddleOcrEngine(
             throw PageTranslationException("PaddleOCR could not recognise this page: ${e.message ?: e.javaClass.simpleName}", e)
         }
         return if (blocks.isEmpty() && fallbackOnEmpty) fallback.recognise(bitmap, sourceLanguage) else blocks
+            .also { markSessionUse() }
     }
 
     /**
@@ -624,9 +639,7 @@ class PaddleOcrEngine(
 
     /** Release ONNX sessions after severe memory pressure or when this engine is retired. */
     suspend fun releaseSessions() {
-        lock.withLock {
-            closeCachedSessions()
-        }
+        releaseSharedSessions()
     }
 
     /**
@@ -698,6 +711,29 @@ class PaddleOcrEngine(
         private val failedModelDownloads = HashMap<String, ModelFailure>()
         @Volatile private var runtimeUnavailableReason: String? = null
         private val lock = Mutex()
+        private val memoryCallbacksRegistered = AtomicBoolean(false)
+        private val memoryReleaseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        @Volatile private var lastSessionUseAtMs = SystemClock.elapsedRealtime()
+
+        private fun markSessionUse() {
+            lastSessionUseAtMs = SystemClock.elapsedRealtime()
+        }
+
+        internal fun releaseForMemoryPressure(reason: String) {
+            memoryReleaseScope.launch {
+                runCatching { releaseSharedSessions() }
+                    .onFailure { logcat(LogPriority.WARN, it) { "Could not release Paddle OCR sessions after $reason" } }
+            }
+        }
+
+        private suspend fun releaseSharedSessions() {
+            lock.withLock {
+                closeCachedSessions()
+            }
+        }
+
+        internal fun shouldReleaseForTrimMemory(): Boolean =
+            SystemClock.elapsedRealtime() - lastSessionUseAtMs > 30_000L
 
         const val MIN_MODEL_BYTES = 32L
         const val MIN_DICTIONARY_ENTRIES = 16
@@ -716,5 +752,23 @@ class PaddleOcrEngine(
     }
 }
 
+
+private object PaddleOcrMemoryCallbacks : ComponentCallbacks2 {
+    override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+    override fun onLowMemory() {
+        PaddleOcrEngine.releaseForMemoryPressure("onLowMemory")
+    }
+
+    override fun onTrimMemory(level: Int) {
+        if (
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && PaddleOcrEngine.shouldReleaseForTrimMemory())
+        ) {
+            PaddleOcrEngine.releaseForMemoryPressure("onTrimMemory($level)")
+        }
+    }
+}
 
 enum class PaddleOcrModelProfile { V6, V5_MOBILE, MANGA_V6, V6_TINY_QUICK, V6_TINY_DETECTOR, V6_SMALL }
