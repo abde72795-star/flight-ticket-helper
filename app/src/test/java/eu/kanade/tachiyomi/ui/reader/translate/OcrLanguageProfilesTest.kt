@@ -4,56 +4,70 @@ import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 
 class OcrLanguageProfilesTest {
+    private val prefix = "PaddlePaddle/"
+
     @Test
     fun `Arabic script languages use the Arabic family recogniser`() {
-        val expected = "PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx"
-        listOf("ar", "fa", "ug", "ur", "ps", "ku", "sd", "bal", "ar-SA").forEach {
+        val expected = prefix + "arabic_PP-OCRv5_mobile_rec_onnx"
+        listOf("ar", "fa", "ug", "ur", "ps", "ku", "sd", "bal", "ar-SA", "ku-Arab").forEach {
             OcrLanguageProfiles.recognitionRepository(it, false) shouldBe expected
         }
+    }
+
+    @Test
+    fun `explicit script subtag wins for multilingual languages`() {
+        OcrLanguageProfiles.recognitionRepository("ku-Latn", false) shouldBe prefix + "latin_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("ku-Arab", false) shouldBe prefix + "arabic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("sr-Latn", false) shouldBe prefix + "latin_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("sr-Cyrl", false) shouldBe prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("az-Cyrl", false) shouldBe prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("uz-Cyrl", false) shouldBe prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("uz-Latn", false) shouldBe prefix + "latin_PP-OCRv5_mobile_rec_onnx"
+    }
+
+    @Test
+    fun `Paddle legacy Serbian codes are recognised`() {
+        OcrLanguageProfiles.recognitionRepository("rs_latin", false) shouldBe prefix + "latin_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("rs_cyrillic", false) shouldBe prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
     }
 
     @Test
     fun `East Slavic languages use their dedicated recogniser`() {
-        val expected = "PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx"
-        listOf("ru", "uk", "be").forEach {
+        val expected = prefix + "eslav_PP-OCRv5_mobile_rec_onnx"
+        listOf("ru", "uk", "be", "ru-Cyrl", "uk-Cyrl").forEach {
             OcrLanguageProfiles.recognitionRepository(it, false) shouldBe expected
         }
     }
 
     @Test
-    fun `other script families select their specialised recognisers`() {
-        OcrLanguageProfiles.recognitionRepository("ko", false) shouldBe "PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("bg", false) shouldBe "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("el", false) shouldBe "PaddlePaddle/el_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("th", false) shouldBe "PaddlePaddle/th_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("hi", false) shouldBe "PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("ta", false) shouldBe "PaddlePaddle/ta_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("te", false) shouldBe "PaddlePaddle/te_PP-OCRv5_mobile_rec_onnx"
+    fun `other official PP OCRv5 script families select their specialised recognisers`() {
+        OcrLanguageProfiles.recognitionRepository("ko", false) shouldBe prefix + "korean_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("bg", false) shouldBe prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("el", false) shouldBe prefix + "el_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("th", false) shouldBe prefix + "th_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("hi", false) shouldBe prefix + "devanagari_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("ta", false) shouldBe prefix + "ta_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("te", false) shouldBe prefix + "te_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("kk", false) shouldBe prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
     }
 
     @Test
-    fun `Latin languages share the Latin recogniser`() {
-        val expected = "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
-        listOf("fr", "de", "es", "pt", "it", "tr", "id", "vi", "nl", "pl", "af", "ca", "uz", "rs_latin").forEach {
+    fun `Latin family follows the published language list`() {
+        val expected = prefix + "latin_PP-OCRv5_mobile_rec_onnx"
+        listOf(
+            "fr", "de", "es", "pt", "it", "tr", "id", "vi", "nl", "pl", "af", "ca",
+            "uz", "az", "eu", "gl", "pi", "rs_latin",
+        ).forEach {
             OcrLanguageProfiles.recognitionRepository(it, false) shouldBe expected
         }
     }
 
     @Test
-    fun `English has a dedicated V5 head while CJK uses the selected default`() {
-        OcrLanguageProfiles.recognitionRepository("en", true) shouldBe "PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx"
+    fun `English has a dedicated V5 head and CJK keeps the configured default`() {
+        OcrLanguageProfiles.recognitionRepository("en", true) shouldBe prefix + "en_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("ja", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
         OcrLanguageProfiles.recognitionRepository("zh", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
         OcrLanguageProfiles.recognitionRepository("auto", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
         OcrLanguageProfiles.recognitionRepository("ja", true) shouldBe PaddleOcrMath.V5_DEFAULT_REC_REPO
-    }
-
-    @Test
-    fun `explicit script subtags override ambiguous language defaults`() {
-        OcrLanguageProfiles.recognitionRepository("ku-Arab", false) shouldBe "PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("ku-Latn", false) shouldBe "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("sr-Latn", false) shouldBe "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("sr-Cyrl", false) shouldBe "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("uz-Cyrl", false) shouldBe "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx"
     }
 }
