@@ -51,8 +51,7 @@ class PaddleOcrEngine(
     }
 
     @Volatile
-    override var latestOcrDiagnostics: OcrRunDiagnostics? = null
-        private set
+    private var latestOcrDiagnostics: OcrRunDiagnostics? = null
 
     private val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
     private val maxInputPixels: Long by lazy {
