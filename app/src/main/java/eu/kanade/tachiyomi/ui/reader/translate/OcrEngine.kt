@@ -79,8 +79,9 @@ class OcrRunDiagnosticsCollector : AbstractCoroutineContextElement(Key) {
 }
 
 /**
- * OCR using the bundled Google ML Kit text recognisers
- * (Latin, Japanese, Chinese and Korean models are packaged in the APK, no download needed).
+ * On-device OCR using Google ML Kit's Latin, Japanese, Chinese and Korean recogniser clients.
+ * Play-services module availability is handled by the ML Kit runtime; this is separate from the
+ * app-managed PP-OCR model files downloaded into private storage.
  */
 class MlKitOcrEngine : OcrEngine {
 
