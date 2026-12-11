@@ -130,9 +130,8 @@ object PaddleOcrMath {
             }
         }
         if (clips.isEmpty()) return false
-        if (clips.any { (clip, originalArea) ->
-                val denominator = min(candidate.area, originalArea)
-                denominator > 0L && clip.area.toFloat() / denominator >= minimumSingleOverlap
+        if (clips.any { (clip, _) ->
+                clip.area.toFloat() / candidate.area >= minimumSingleOverlap
             }
         ) return true
 
