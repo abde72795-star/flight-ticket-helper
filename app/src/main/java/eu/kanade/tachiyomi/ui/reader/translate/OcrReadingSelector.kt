@@ -14,12 +14,15 @@ internal object OcrReadingSelector {
     fun select(readings: List<ScriptReading>, sourceLanguage: String): List<TextBlock> {
         val wanted = sourceLanguage.takeIf { it != TranslationLanguages.AUTO }?.let(ScriptDetector::forLanguage)
         val kept = ArrayList<ScriptReading>(readings.size)
-        readings.sortedByDescending { score(it, wanted) }.forEach { candidate ->
-            val taken = kept.any {
-                it.recogniser != candidate.recogniser && covers(it.block, candidate.block)
+        readings.map { it to score(it, wanted) }
+            .filter { (_, candidateScore) -> candidateScore > 0f }
+            .sortedByDescending { it.second }
+            .forEach { (candidate, _) ->
+                val taken = kept.any {
+                    it.recogniser != candidate.recogniser && covers(it.block, candidate.block)
+                }
+                if (!taken) kept.add(candidate)
             }
-            if (!taken) kept.add(candidate)
-        }
         return kept.map { it.block }
     }
 
@@ -28,6 +31,9 @@ internal object OcrReadingSelector {
         val script = ScriptDetector.detect(text)
         val letters = text.count(Char::isLetter)
         if (letters == 0) return 0f
+        // ML Kit has no Arabic/Cyrillic/Greek/Devanagari/Thai recogniser in this app.
+        // Do not let a Latin-model hallucination cover the real region and block PP-OCR recovery.
+        if (script == Script.ARABIC || script == Script.OTHER) return 0f
         var score = reading.block.confidence ?: 0.5f
         // A doubtful reading earns nothing from its script: noise often comes out as Hangul.
         if ((reading.block.confidence ?: 0.5f) < RELIABLE) return score
