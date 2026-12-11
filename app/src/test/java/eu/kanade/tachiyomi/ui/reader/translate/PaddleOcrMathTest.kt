@@ -13,6 +13,30 @@ import org.robolectric.junit.jupiter.RobolectricExtension
 class PaddleOcrMathTest {
 
     @Test
+    fun `Manga detector and recogniser sessions remain distinct inside one repository`() {
+        PaddleOcrMath.isDetectorSession(
+            repository = PaddleOcrMath.MANGA_REPO,
+            detectorRepository = PaddleOcrMath.MANGA_REPO,
+            modelPath = "det/manga_det.onnx",
+        ) shouldBe true
+        PaddleOcrMath.isDetectorSession(
+            repository = PaddleOcrMath.MANGA_REPO,
+            detectorRepository = PaddleOcrMath.MANGA_REPO,
+            modelPath = "rec/manga_rec.onnx",
+        ) shouldBe false
+        PaddleOcrMath.isDetectorSession(
+            repository = PaddleOcrMath.V5_DET_REPO,
+            detectorRepository = PaddleOcrMath.V5_DET_REPO,
+            modelPath = "inference.onnx",
+        ) shouldBe true
+        PaddleOcrMath.isDetectorSession(
+            repository = PaddleOcrMath.V5_DEFAULT_REC_REPO,
+            detectorRepository = PaddleOcrMath.V5_DET_REPO,
+            modelPath = "inference.onnx",
+        ) shouldBe false
+    }
+
+    @Test
     fun `manga model URLs select pinned FP32 files for the ONNX CPU runtime`() {
         PaddleOcrMath.MANGA_REPO shouldBe "neavo/PP-OCRv6-Manga"
         PaddleOcrMath.MANGA_REVISION shouldBe "851eb0e"
