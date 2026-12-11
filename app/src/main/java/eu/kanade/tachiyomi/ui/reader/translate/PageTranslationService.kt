@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -13,6 +14,7 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Rect
+import android.os.Process
 import android.os.SystemClock
 import android.widget.Toast
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -81,6 +83,17 @@ object PageTranslationService {
     private val profiles: AiProfileStore by injectLazy()
     private val translator: TextTranslator by injectLazy()
     private val json = Json { ignoreUnknownKeys = true }
+
+    /**
+     * Per-region OCR input budget, following Ascent's 64-bit / total-RAM policy:
+     * 700k pixels on 32-bit or devices below 5 GiB RAM; 2M pixels otherwise.
+     */
+    private val maxOcrRegionPixels: Long by lazy {
+        val memory = ActivityManager.MemoryInfo()
+        application.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memory)
+        val lowMemory = !Process.is64Bit() || memory.totalMem < 5L * 1024L * 1024L * 1024L
+        if (lowMemory) 700_000L else 2_000_000L
+    }
 
     /** Original and translated text of the page translated last, for the reader window. */
     data class RecentPage(val items: List<Pair<String, String>>, val profileName: String, val usedVision: Boolean)
@@ -676,7 +689,7 @@ object PageTranslationService {
                     // The report is made before grouping, which may change the blocks it is given.
                     val rawReport = if (diagnose) {
                         "engine=${scanOcr.id} lang=$ocrLanguage level=${ocrLevel()} regions=$regionCount ${bitmap.width}x${bitmap.height} " +
-                            "${diagnosticMs}ms\n== RAW (${recognisedLines.size}) ==\n" + describeBlocks(recognisedLines) +
+                            "${diagnosticMs}ms region_pixel_budget=$maxOcrRegionPixels\n== RAW (${recognisedLines.size}) ==\n" + describeBlocks(recognisedLines) +
                             autoReport + retryReport +
                             if (orientations.isEmpty()) "" else "\n== ORIENTATIONS ==\n$orientations"
                     } else {
@@ -1368,7 +1381,7 @@ object PageTranslationService {
             val base = Bitmap.createBitmap(bitmap, region.left, region.top, region.width(), region.height())
             val longest = max(region.width(), region.height()).toFloat()
             // Small lettering is enlarged up to 3x, never past the pixel budget of one region.
-            val budget = kotlin.math.sqrt(MAX_REGION_PIXELS.toDouble() / (region.width().toLong() * region.height())).toFloat()
+            val budget = kotlin.math.sqrt(maxOcrRegionPixels.toDouble() / (region.width().toLong() * region.height())).toFloat()
             val factor = min(min(REGION_TARGET_SIDE / longest, REGION_MAX_ENLARGE), budget).coerceAtLeast(1f)
             val input = if (factor > 1.01f) {
                 Bitmap.createScaledBitmap(base, (region.width() * factor).toInt(), (region.height() * factor).toInt(), true)
@@ -1477,7 +1490,6 @@ object PageTranslationService {
     private const val MAX_READ_REGIONS = 90
     private const val REGION_TARGET_SIDE = 900f
     private const val REGION_MAX_ENLARGE = 3f
-    private const val MAX_REGION_PIXELS = 4_000_000L
     // KMK <--
     private const val CLEAN_PATCH_VERSION = "hayai-v2" // KMK: OpenCV threshold fix, dominant-colour flat fill
 }
