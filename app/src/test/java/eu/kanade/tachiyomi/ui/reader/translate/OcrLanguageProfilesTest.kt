@@ -20,6 +20,8 @@ class OcrLanguageProfilesTest {
         OcrLanguageProfiles.recognitionRepository("ku-Arab", false) shouldBe prefix + "arabic_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("sr-Latn", false) shouldBe prefix + "latin_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("sr-Cyrl", false) shouldBe prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
+        // Bare Serbian does not specify Latin vs Cyrillic; never guess a writing system.
+        OcrLanguageProfiles.recognitionRepository("sr", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
         OcrLanguageProfiles.recognitionRepository("az-Cyrl", false) shouldBe prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("uz-Cyrl", false) shouldBe prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("uz-Latn", false) shouldBe prefix + "latin_PP-OCRv5_mobile_rec_onnx"
