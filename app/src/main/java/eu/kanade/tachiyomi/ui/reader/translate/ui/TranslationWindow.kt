@@ -90,6 +90,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
     val target by prefs.targetLanguage().collectAsState()
     val engine by prefs.engine().collectAsState()
     val ocrEngine by prefs.ocrEngine().collectAsState()
+    val autoQuickFirst by prefs.ocrAutoQuickFirst().collectAsState()
     val ocrScheduleMode by prefs.ocrScheduleMode().collectAsState()
     val popupBackgroundColor by prefs.popupBackgroundColor().collectAsState()
     val popupBackgroundOpacity by prefs.popupBackgroundOpacity().collectAsState()
@@ -182,6 +183,27 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                 onPick = { prefs.ocrEngine().set(it) },
             )
             if (ocrEngine == OcrEngineMode.ASCENT_AUTO.id) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("التعرّف السريع أولاً", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
+                        Text(
+                            "يستخدم PP-OCRv6 Tiny للمسارات اللاتينية المدعومة، ثم يملأ PP-OCRv5 المناطق التي لم تُقرأ.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 10.sp,
+                        )
+                    }
+                    Switch(
+                        checked = autoQuickFirst,
+                        onCheckedChange = {
+                            prefs.ocrAutoQuickFirst().set(it)
+                            prefs.requestRetranslate()
+                        },
+                    )
+                }
                 Text(
                     autoOcrDecision?.diagnostic()
                         ?: "سيظهر المحرك والنموذج الفعليان وسبب الاختيار بعد أول عملية OCR.",
