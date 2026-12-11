@@ -82,6 +82,10 @@ class AscentAutoOcrEngine(
                         throw error
                     } catch (error: Throwable) {
                         failures += "PP-OCR full-page fallback: ${error.message ?: error.javaClass.simpleName}"
+                        if (mlKitBlocks.isEmpty()) {
+                            // Do not turn a failed model download/runtime into a false "blank page".
+                            throw PageTranslationException(failures.joinToString("; "), error)
+                        }
                         emptyList()
                     }
                 }
