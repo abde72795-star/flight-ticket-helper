@@ -17,6 +17,7 @@ on:
       - claude/spec-six-items
       - claude/ocr-regions-tilt
       - claude/ascent-background-inpaint
+      - claude/ascent-background-inpaint-ci
       - ascent/checkmate-ocr-routing
       - ascent/checkmate-ocr-completion
     paths:

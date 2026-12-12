@@ -142,8 +142,14 @@ internal object AscentEraser {
             }
 
             // Keep palette sampling bounded; Ascent also downsamples candidate pixels to about 6,000.
-            val candidateColours = ArrayList<Int>(min(6_000, zoneCount))
-            val candidateStride = max(1, count / 6_000)
+            var candidateTotal = 0
+            for (index in 0 until count) {
+                if (zone[index] && nearestDistance(original[index], backgrounds) > BACKGROUND_CANDIDATE_DISTANCE) {
+                    candidateTotal++
+                }
+            }
+            val candidateStride = max(1, candidateTotal / 6_000)
+            val candidateColours = ArrayList<Int>(min(6_000, candidateTotal))
             var candidateIndex = 0
             for (index in 0 until count) {
                 if (zone[index] && nearestDistance(original[index], backgrounds) > BACKGROUND_CANDIDATE_DISTANCE) {
