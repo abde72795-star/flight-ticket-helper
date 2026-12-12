@@ -1,0 +1,24 @@
+package eu.kanade.tachiyomi.ui.reader.translate
+
+import io.kotest.matchers.floats.shouldBeLessThan
+import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Test
+
+// KMK -->
+class DetectionThresholdTest {
+
+    @Test
+    fun `fast level keeps the usual thresholds`() {
+        PaddleOcrMath.detectionThreshold(0, manga = false) shouldBe 0.30f
+        PaddleOcrMath.detectionThreshold(0, manga = true) shouldBe 0.15f
+    }
+
+    @Test
+    fun `higher levels lower the threshold`() {
+        for (manga in listOf(false, true)) {
+            PaddleOcrMath.detectionThreshold(1, manga) shouldBeLessThan PaddleOcrMath.detectionThreshold(0, manga)
+            PaddleOcrMath.detectionThreshold(2, manga) shouldBeLessThan PaddleOcrMath.detectionThreshold(1, manga)
+        }
+    }
+}
+// KMK <--

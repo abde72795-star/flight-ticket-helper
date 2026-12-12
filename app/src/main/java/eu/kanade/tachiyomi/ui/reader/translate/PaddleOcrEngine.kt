@@ -148,7 +148,7 @@ class PaddleOcrEngine(
         val modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
 
         val detectorStarted = SystemClock.elapsedRealtime()
-        val boxes = detect(det, bitmap, confidenceThresholdPercent().coerceIn(0, 100) / 100f)
+        val boxes = detect(det, bitmap, confidenceThresholdPercent().coerceIn(0, 100) / 100f, currentCoroutineContext()[DetectionLevel]?.level ?: 0) // KMK
         val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
         if (boxes.isEmpty()) {
             latestOcrDiagnostics = OcrRunDiagnostics(
@@ -236,6 +236,7 @@ class PaddleOcrEngine(
         alreadyRead: List<TextBlock>,
     ): List<TextBlock>? = try {
         withMemoryRecovery {
+            val sensitivity = currentCoroutineContext()[DetectionLevel]?.level ?: 0 // KMK
             lock.withLock {
                 latestOcrDiagnostics = null
                 withIOContext {
@@ -265,6 +266,7 @@ class PaddleOcrEngine(
                         det,
                         bitmap,
                         confidenceThresholdPercent().coerceIn(0, 100) / 100f,
+                        sensitivity, // KMK
                     )
                     val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
                     val uncovered = candidates.asSequence()
@@ -355,6 +357,7 @@ class PaddleOcrEngine(
         sourceLanguage: String = TranslationLanguages.AUTO,
     ): List<Rect>? = try {
         withMemoryRecovery {
+            val sensitivity = currentCoroutineContext()[DetectionLevel]?.level ?: 0 // KMK
             lock.withLock {
                 latestOcrDiagnostics = null
                 withIOContext {
@@ -362,7 +365,7 @@ class PaddleOcrEngine(
                     val detector = session(PaddleOcrMath.DET_REPO, "inference.onnx")
                     val modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
                     val detectorStarted = SystemClock.elapsedRealtime()
-                    val boxes = detect(detector, bitmap, 0f)
+                    val boxes = detect(detector, bitmap, 0f, sensitivity) // KMK
                     val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
                     latestOcrDiagnostics = OcrRunDiagnostics(
                         engineId = id,
@@ -423,7 +426,7 @@ class PaddleOcrEngine(
     }
     // KMK <--
 
-    private fun detect(session: OrtSession, bitmap: Bitmap, detectorConfidenceThreshold: Float): List<PaddleOcrMath.Box> {
+    private fun detect(session: OrtSession, bitmap: Bitmap, detectorConfidenceThreshold: Float, level: Int = 0): List<PaddleOcrMath.Box> {
         // Preserve the page aspect ratio. Pad only the tensor to a multiple of 32; never
         // stretch the source page to independent rounded width/height dimensions.
         // KMK -->
@@ -461,7 +464,7 @@ class PaddleOcrEngine(
                 val sx = bitmap.width.toFloat() / resizedWidth
                 val sy = bitmap.height.toFloat() / resizedHeight
                 val manga = profile == PaddleOcrModelProfile.MANGA_V6
-                val threshold = if (manga) 0.15f else 0.30f
+                val threshold = PaddleOcrMath.detectionThreshold(level, manga) // KMK
                 val minimumBoxScore = if (manga) max(0.25f, detectorConfidenceThreshold) else detectorConfidenceThreshold
                 return PaddleOcrMath.detectBoxes(
                     prob = prob,
@@ -812,3 +815,10 @@ private object PaddleOcrMemoryCallbacks : ComponentCallbacks2 {
 }
 
 enum class PaddleOcrModelProfile { V6, V5_MOBILE, MANGA_V6, V6_TINY_QUICK, V6_TINY_DETECTOR, V6_SMALL }
+
+// KMK -->
+/** The reading level (0 fast, 1 medium, 2 accurate) of the page being read, carried to the detector. */
+internal class DetectionLevel(val level: Int) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<DetectionLevel>
+}
+// KMK <--

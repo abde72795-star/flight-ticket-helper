@@ -126,6 +126,26 @@ object PaddleOcrMath {
         return vertical.size * 5 >= boxes.size || verticalArea * 100 >= totalArea * 12
     }
 
+    // KMK -->
+    /**
+     * Probability above which a pixel counts as lettering, by reading level (0 fast, 1 medium, 2 accurate).
+     * A lower value finds fainter or thinner lines (more complete, a little more noise, which the
+     * confidence filters then remove); the fast level keeps the usual value.
+     */
+    fun detectionThreshold(level: Int, manga: Boolean): Float = when {
+        manga -> when (level) {
+            0 -> 0.15f
+            1 -> 0.12f
+            else -> 0.10f
+        }
+        else -> when (level) {
+            0 -> 0.30f
+            1 -> 0.25f
+            else -> 0.20f
+        }
+    }
+    // KMK <--
+
     /**
      * DB post-processing: threshold the probability map [prob] (width [w] x height [h], row major),
      * take 4-connected components as text regions, drop weak or tiny ones and grow each box

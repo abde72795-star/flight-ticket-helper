@@ -540,7 +540,7 @@ object PageTranslationService {
             "ocr-pipeline=multiscript-union-post-group-filter-per-row-direction-v6-thin-stroke-confidence-retry",
             // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
             // from their stored (incomplete) text.
-            "ocr-reading=region-first-all-engines-v3",
+            "ocr-reading=region-first-detect-level-v4",
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK
@@ -667,7 +667,7 @@ object PageTranslationService {
                     val autoDiagnostics = AscentAutoOcrEngine.DiagnosticCollector()
                     val modelDiagnostics = OcrRunDiagnosticsCollector()
                     var regionCount = 0
-                    val recognisedLines = withContext(autoDiagnostics + modelDiagnostics) {
+                    val recognisedLines = withContext(autoDiagnostics + modelDiagnostics + DetectionLevel(readLevel)) { // KMK
                         // Region-first: a quick detector finds where lettering is, then each region is cropped,
                         // enlarged and read alone, as a hand-drawn selection is. The whole-page pass is kept for
                         // the exhaustive retranslate button and for when the locator finds nothing.
