@@ -275,7 +275,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                 steps = 1,
             )
             val speedLevel = speed.coerceIn(0, 2)
-            val speedLabels = listOf("Fast · single OCR pass", "Medium · retries empty pages", "Accurate · rechecks uncertain text") // KMK
+            val speedLabels = listOf("Fastest · one quick pass", "Balanced · quick pass, then a second look", "Accurate · re-reads unsure lines larger") // KMK
             Text("Reading level: ${speedLabels[speedLevel]}", color = Color.White, fontSize = 13.sp)
             Slider(
                 value = speedLevel.toFloat(),

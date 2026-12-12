@@ -527,7 +527,14 @@ private fun PopupPower() {
         StyleTemplate.YOUTH.id to stringResource(KMR.strings.page_translation_style_youth),
         StyleTemplate.CUSTOM.id to stringResource(KMR.strings.page_translation_style_custom),
     )
-    val speedNames = listOf("سريع · قراءة واحدة", "متوسط · يعيد عند الفراغ", "دقيق · تدقيق أكثر") // KMK
+    // KMK -->
+    val speedNames = listOf("الأسرع", "متوازنة", "دقيقة")
+    val speedHints = listOf(
+        "قراءة سريعة واحدة لكل صفحة؛ قد تفوتها بعض الأسطر.",
+        "قراءة سريعة ثم نظرة ثانية لما فاتها، بوقت أطول قليلاً.",
+        "أدق قراءة لكل سطر، مع إعادة القراءة بحجم أكبر حيث لا يكون الأمر مؤكداً.",
+    )
+    // KMK <--
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PopupSection("الأداء وحجم المجموعات") {
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -548,6 +555,7 @@ private fun PopupPower() {
                     }, valueRange = 0f..2f, steps = 1)
                 }
             }
+            Text(speedHints[speed.coerceIn(0, 2)], color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp) // KMK
             Text("الفاصل بين الدفعات: " + listOf("0 ms", "180 ms", "500 ms")[speed.coerceIn(0, 2)], color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
         PopupSection("نطاق اللغات المسموح بترجمتها") {
