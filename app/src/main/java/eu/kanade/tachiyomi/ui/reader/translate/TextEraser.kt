@@ -334,8 +334,11 @@ internal object TextEraser {
         }
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, box.left, box.top, width, height)
-        // The colour covering most of the outline is the bubble; it overrides a sample taken too close to ink.
-        val bubble = dominantColour(pixels, inside) ?: background
+        // KMK -->
+        // The bubble colour is read from a band just OUTSIDE the OCR outline, never from inside it: inside are
+        // the letters and their halo (white edges on black text, a big red letter), which made the fill copy them.
+        val bubble = surroundColour(bitmap, box, inside) ?: dominantColour(pixels, inside) ?: background
+        // KMK <--
         val paint = flatFillMask(pixels, width, height, inside, bubble)
         var changed = false
         for (i in pixels.indices) {
@@ -346,6 +349,77 @@ internal object TextEraser {
         }
         if (changed) bitmap.setPixels(pixels, 0, width, box.left, box.top, width, height)
         return changed
+    }
+
+    /**
+     * Dominant colour of a band that starts [gapFor] pixels outside the OCR outline and is [bandFor] wide,
+     * taken all round it, so one odd side (a tail, the border) cannot decide the colour. Null when the band
+     * has too few pixels (outline against the page edge).
+     */
+    private fun surroundColour(bitmap: Bitmap, box: Rect, inside: BooleanArray): Int? {
+        val side = min(box.width(), box.height())
+        val gap = gapFor(side)
+        val reach = gap + bandFor(side)
+        val outer = Rect(box.left - reach, box.top - reach, box.right + reach, box.bottom + reach)
+        if (!outer.intersect(0, 0, bitmap.width, bitmap.height)) return null
+        val width = outer.width()
+        val height = outer.height()
+        val grid = BooleanArray(width * height)
+        for (y in 0 until box.height()) for (x in 0 until box.width()) {
+            if (!inside[y * box.width() + x]) continue
+            val gx = box.left + x - outer.left
+            val gy = box.top + y - outer.top
+            if (gx in 0 until width && gy in 0 until height) grid[gy * width + gx] = true
+        }
+        val ring = ringMask(grid, width, height, gap, reach)
+        if (ring.count { it } < MIN_RING_PIXELS) return null
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, outer.left, outer.top, width, height)
+        return dominantColour(pixels, ring)
+    }
+
+    internal fun gapFor(side: Int): Int = max(2, side / 8)
+
+    internal fun bandFor(side: Int): Int = (side / 3).coerceIn(4, 20)
+
+    /** Pixels farther than [gap] and at most [reach] (square distance) from [inside]. */
+    internal fun ringMask(inside: BooleanArray, width: Int, height: Int, gap: Int, reach: Int): BooleanArray {
+        val near = dilate(inside, width, height, gap)
+        val far = dilate(inside, width, height, reach)
+        return BooleanArray(inside.size) { far[it] && !near[it] }
+    }
+
+    private fun dilate(mask: BooleanArray, width: Int, height: Int, radius: Int): BooleanArray {
+        val horizontal = BooleanArray(mask.size)
+        for (y in 0 until height) {
+            var last = -1_000_000
+            val row = y * width
+            val reachedFromLeft = BooleanArray(width)
+            for (x in 0 until width) {
+                if (mask[row + x]) last = x
+                reachedFromLeft[x] = x - last <= radius
+            }
+            last = 1_000_000
+            for (x in width - 1 downTo 0) {
+                if (mask[row + x]) last = x
+                horizontal[row + x] = reachedFromLeft[x] || last - x <= radius
+            }
+        }
+        val out = BooleanArray(mask.size)
+        for (x in 0 until width) {
+            var last = -1_000_000
+            val fromTop = BooleanArray(height)
+            for (y in 0 until height) {
+                if (horizontal[y * width + x]) last = y
+                fromTop[y] = y - last <= radius
+            }
+            last = 1_000_000
+            for (y in height - 1 downTo 0) {
+                if (horizontal[y * width + x]) last = y
+                out[y * width + x] = fromTop[y] || last - y <= radius
+            }
+        }
+        return out
     }
 
     /**
@@ -478,5 +552,6 @@ internal object TextEraser {
     private const val ADAPTIVE_LIFT = 6.0 // KMK: how far above its neighbourhood a stroke pixel must be
     private const val MIN_LETTER_COVERAGE = 0.6 // KMK
     private const val MAX_BORDER_SHARE = 0.35 // KMK: more kept "border" than this means a wrong colour
+    private const val MIN_RING_PIXELS = 12 // KMK: fewer pixels outside the outline is not a sample
 }
 // KMK <--
