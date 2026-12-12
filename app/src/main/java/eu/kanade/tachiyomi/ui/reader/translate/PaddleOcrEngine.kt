@@ -574,7 +574,6 @@ class PaddleOcrEngine(
         }
     }
 
-    /** Evaluate both reading orientations only for vertical crops; keep the higher-confidence decode. */
     // KMK -->
     /** Columns to add on the left of a horizontal [box] so a cut first letter is read whole. */
     private fun leadingGrowth(bitmap: Bitmap, box: PaddleOcrMath.Box): Int {
@@ -593,6 +592,7 @@ class PaddleOcrEngine(
     }
     // KMK <--
 
+    /** Evaluate both reading orientations only for vertical crops; keep the higher-confidence decode. */
     private fun recogniseRotated(
         session: OrtSession,
         source: Bitmap,
