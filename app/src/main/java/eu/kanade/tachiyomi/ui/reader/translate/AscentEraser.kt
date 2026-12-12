@@ -89,7 +89,8 @@ internal object AscentEraser {
         }
 
         val scale = textScale(bounds, texts)
-        val context = (scale * 0.45f).roundToInt().coerceIn(12, 64)
+        // The scan-line geometry path in Ascent expands the work patch by about 1.6 text heights.
+        val context = (scale * 1.6f).roundToInt().coerceIn(12, 96)
         val work = Rect(bounds).apply {
             inset(-context, -context)
             intersect(0, 0, bitmap.width, bitmap.height)
@@ -112,7 +113,7 @@ internal object AscentEraser {
             }
 
             // Ascent works in a bounded region around the scan-line/text geometry, not the whole page.
-            val zoneRadius = (scale * 0.22f).roundToInt().coerceIn(4, 14)
+            val zoneRadius = (scale * 0.30f).roundToInt().coerceIn(4, 18)
             val zone = dilateMask(geometry, width, height, zoneRadius)
             val zoneCount = zone.count { it }
             if (zoneCount < MIN_MASK_PIXELS) {
