@@ -20,11 +20,11 @@ class PageRendererRotationFitTest {
 
     @Test
     fun `every target follows a real tilt, Arabic ignores only slight slopes`() {
-        PageRenderer.outputRotation("ar", 24f) shouldBe 24f
+        PageRenderer.outputRotation("ar", 24f) shouldBe 24f * PageRenderer.TILT_FOLLOW
         PageRenderer.outputRotation("ar", 5f) shouldBe 0f
-        PageRenderer.outputRotation("en", 24f) shouldBe 24f
-        PageRenderer.outputRotation("en", 80f) shouldBe 60f
-        PageRenderer.outputRotation("ar", -75f) shouldBe -60f
+        PageRenderer.outputRotation("en", 24f) shouldBe 24f * PageRenderer.TILT_FOLLOW
+        PageRenderer.outputRotation("en", 80f) shouldBe 60f * PageRenderer.TILT_FOLLOW
+        PageRenderer.outputRotation("ar", -75f) shouldBe -60f * PageRenderer.TILT_FOLLOW
     }
 
     @Test

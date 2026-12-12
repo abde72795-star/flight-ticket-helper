@@ -547,8 +547,12 @@ object PageRenderer {
     internal fun outputRotation(targetLanguage: String, sourceRotation: Float, translated: String = ""): Float {
         val limited = sourceRotation.coerceIn(-MAX_TEXT_TILT, MAX_TEXT_TILT)
         // A slight slope of a right-to-left line is measurement noise; a real tilt is followed up to the limit.
-        return if (isRtlTarget(targetLanguage, translated) && abs(limited) < RTL_MIN_TILT) 0f else limited
+        if (isRtlTarget(targetLanguage, translated) && abs(limited) < RTL_MIN_TILT) return 0f
+        // The new text follows 93% of the source slope, never the full angle.
+        return limited * TILT_FOLLOW
     }
+
+    internal const val TILT_FOLLOW = 0.93f
 
     internal const val MAX_TEXT_TILT = 60f
     private const val RTL_MIN_TILT = 8f
