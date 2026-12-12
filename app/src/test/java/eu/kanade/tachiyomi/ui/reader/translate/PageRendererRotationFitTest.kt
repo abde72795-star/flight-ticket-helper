@@ -19,9 +19,12 @@ class PageRendererRotationFitTest {
     }
 
     @Test
-    fun `Arabic translation ignores source slope while other targets preserve it`() {
-        PageRenderer.outputRotation("ar", 24f) shouldBe 0f
+    fun `every target follows a real tilt, Arabic ignores only slight slopes`() {
+        PageRenderer.outputRotation("ar", 24f) shouldBe 24f
+        PageRenderer.outputRotation("ar", 5f) shouldBe 0f
         PageRenderer.outputRotation("en", 24f) shouldBe 24f
+        PageRenderer.outputRotation("en", 80f) shouldBe 60f
+        PageRenderer.outputRotation("ar", -75f) shouldBe -60f
     }
 
     @Test
@@ -37,10 +40,11 @@ class PageRendererRotationFitTest {
 
 
     @Test
-    fun `every Arabic target code and Arabic text stays horizontal`() {
-        PageRenderer.outputRotation("ar-SA", 18f) shouldBe 0f
-        PageRenderer.outputRotation("fa", -12f) shouldBe 0f
-        PageRenderer.outputRotation("", 12f, "مرحبا") shouldBe 0f
+    fun `every Arabic target code and Arabic text follows a real tilt`() {
+        PageRenderer.outputRotation("ar-SA", 18f) shouldBe 18f
+        PageRenderer.outputRotation("fa", -12f) shouldBe -12f
+        PageRenderer.outputRotation("", 12f, "مرحبا") shouldBe 12f
+        PageRenderer.outputRotation("ar-SA", 3f) shouldBe 0f
         PageRenderer.outputRotation("fr", 12f, "Bonjour") shouldBe 12f
     }
 

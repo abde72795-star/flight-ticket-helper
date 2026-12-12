@@ -72,6 +72,8 @@ class TranslationPreferences(
     /** Delay between consecutive translation batches, independent from batch size. */
     fun translationSpeed() = preferenceStore.getInt("pref_page_translation_speed", 1)
     // KMK -->
+    /** Shows the advanced OCR controls; off by default, switched by a hidden gesture in the power settings. */
+    fun ocrAdvancedUnlocked() = preferenceStore.getBoolean(Preference.appStateKey("page_translation_ocr_advanced_unlocked"), false)
     /** Copies what OCR actually read on the visible page, before any grouping. */
     fun ocrDiagnostics() = preferenceStore.getBoolean("pref_page_translation_ocr_diagnostics", false)
     /** How many pages with text are kept translated ahead of the reader. */

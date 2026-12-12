@@ -268,6 +268,10 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
             )
         }
         // KMK <--
+        // KMK -->
+        val advancedOcr by prefs.ocrAdvancedUnlocked().collectAsState()
+        if (advancedOcr) {
+        // KMK <--
         val ocrItems = listOf(
             OcrEngineMode.PADDLE.id to "PP-OCRv6 · محلي",
             OcrEngineMode.PADDLE_MANGA_V6.id to "PP-OCRv6 Manga · محلي",
@@ -334,6 +338,9 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
         val scoutLevels = listOf("0" to "سريع", "1" to "متوسط")
         PopupChooser("الفحص الأولي للصفحات التالية", scoutLevels[scoutLevel.coerceIn(0, 1)].second, scoutLevels) {
             prefs.scoutLevel().set(it.toInt())
+        }
+        // KMK <--
+        // KMK -->
         }
         // KMK <--
         // KMK -->
@@ -646,7 +653,10 @@ private fun PopupPower() {
             // KMK <--
             Text("تُرسل جميع النصوص الصالحة التي يكتشفها OCR إلى محرك الترجمة دون تصنيفها إلى حوار أو سرد أو مؤثرات صوتية. عند اختيار PaddleOCR Cloud تُرسل صورة الصفحة إلى خوادم Paddle لتنفيذ OCR؛ أما المحركات المحلية فتعالج الصورة على الهاتف.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
-        PopupSection(stringResource(KMR.strings.translate_ocr_filter_title)) {
+        // KMK -->
+        val advancedUnlocked by prefs.ocrAdvancedUnlocked().collectAsState()
+        // KMK <--
+        if (advancedUnlocked) PopupSection(stringResource(KMR.strings.translate_ocr_filter_title)) { // KMK
             PopupSwitch("تفعيل الفلاتر الذكية", filtersEnabled) {
                 prefs.ocrQualityFiltersEnabled().set(it)
                 prefs.requestRetranslate()
@@ -699,7 +709,8 @@ private fun PopupPower() {
                 fontSize = 10.sp,
             )
         }
-        PopupSection("ذاكرة التخزين المؤقت") {
+        // KMK: seven quick taps on this title show or hide the advanced OCR controls.
+        PopupSection("ذاكرة التخزين المؤقت", onSecretTaps = { prefs.ocrAdvancedUnlocked().set(!prefs.ocrAdvancedUnlocked().get()) }) {
             Text("الحجم الأقصى: " + cacheMb.toString() + " MB", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             PlanetSlider(cacheMb.coerceIn(64, 1024).toFloat(), { prefs.cacheMaxMb().set(it.roundToInt().coerceIn(64, 1024)) }, valueRange = 64f..1024f, steps = 14)
         }
@@ -707,8 +718,10 @@ private fun PopupPower() {
 }
 
 @Composable
-private fun PopupSection(title: String, content: @Composable () -> Unit) {
+private fun PopupSection(title: String, onSecretTaps: (() -> Unit)? = null, content: @Composable () -> Unit) {
     var expanded by remember(title) { mutableStateOf(true) }
+    var taps by remember(title) { mutableStateOf(0) } // KMK
+    var lastTap by remember(title) { mutableStateOf(0L) } // KMK
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.055f))
@@ -717,7 +730,19 @@ private fun PopupSection(title: String, content: @Composable () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { expanded = !expanded }.padding(vertical = 4.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable {
+                // KMK -->
+                val now = System.currentTimeMillis()
+                taps = if (now - lastTap < 700) taps + 1 else 1
+                lastTap = now
+                if (onSecretTaps != null && taps >= 7) {
+                    taps = 0
+                    onSecretTaps()
+                } else {
+                    // KMK <--
+                    expanded = !expanded
+                }
+            }.padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(title, color = PopupAccent, fontSize = 13.sp, modifier = Modifier.weight(1f))
