@@ -41,11 +41,11 @@ class PageRendererRotationFitTest {
 
     @Test
     fun `every Arabic target code and Arabic text follows a real tilt`() {
-        PageRenderer.outputRotation("ar-SA", 18f) shouldBe 18f
-        PageRenderer.outputRotation("fa", -12f) shouldBe -12f
-        PageRenderer.outputRotation("", 12f, "مرحبا") shouldBe 12f
+        PageRenderer.outputRotation("ar-SA", 18f) shouldBe (18f * PageRenderer.TILT_FOLLOW)
+        PageRenderer.outputRotation("fa", -12f) shouldBe (-12f * PageRenderer.TILT_FOLLOW)
+        PageRenderer.outputRotation("", 12f, "مرحبا") shouldBe (12f * PageRenderer.TILT_FOLLOW)
         PageRenderer.outputRotation("ar-SA", 3f) shouldBe 0f
-        PageRenderer.outputRotation("fr", 12f, "Bonjour") shouldBe 12f
+        PageRenderer.outputRotation("fr", 12f, "Bonjour") shouldBe (12f * PageRenderer.TILT_FOLLOW)
     }
 
     @Test

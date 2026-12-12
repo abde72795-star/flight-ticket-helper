@@ -49,20 +49,17 @@ internal object UncertainTextDetector {
 internal class TextCrop(val bitmap: Bitmap, val left: Int, val top: Int, val factor: Float, val original: Rect) {
     fun recycle() = bitmap.recycle()
 
-    /** Page-space copy of a line read in this crop. */
-    fun toPage(line: TextBlock): TextBlock = line.copy(
-        box = Rect(
-            (line.box.left / factor).toInt() + left,
-            (line.box.top / factor).toInt() + top,
-            (line.box.right / factor).toInt() + left,
-            (line.box.bottom / factor).toInt() + top,
-        ),
-        corners = if (line.corners.size == 8) {
-            line.corners.mapIndexed { i, v -> v / factor + (if (i % 2 == 0) left else top) }
-        } else {
-            line.corners
-        },
-    )
+    /** Page-space copy of a line read in this crop, using the shared affine coordinate mapper. */
+    fun toPage(line: TextBlock): TextBlock {
+        val transform = OcrCoordinateTransform.cropToOriginalPage(factor, left, top)
+        val bounds = transform.mapBounds(line.box.left, line.box.top, line.box.right, line.box.bottom)
+        val corners = if (line.corners.size == 8) transform.mapCorners(line.corners) else line.corners
+        return line.copy(
+            box = Rect(bounds[0], bounds[1], bounds[2], bounds[3]),
+            corners = corners,
+            angle = if (corners.size == 8) TextGeometry.angleOf(corners) else transform.mapAngle(line.angle),
+        )
+    }
 }
 
 /** Cuts a doubtful line out of the untouched page, with a margin so no stroke is clipped. */

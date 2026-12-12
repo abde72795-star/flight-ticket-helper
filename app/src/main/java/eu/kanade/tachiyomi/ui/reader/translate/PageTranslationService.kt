@@ -1472,20 +1472,17 @@ object PageTranslationService {
         return PaddleOcrMath.orderBlocks(lines) to regions.size
     }
 
-    /** A line read in a crop enlarged by [factor] whose corner is at ([x], [y]) on the page, in page pixels. */
-    private fun TextBlock.fromCrop(factor: Float, x: Int, y: Int): TextBlock = copy(
-        box = Rect(
-            (box.left / factor).toInt() + x,
-            (box.top / factor).toInt() + y,
-            (box.right / factor).toInt() + x,
-            (box.bottom / factor).toInt() + y,
-        ),
-        corners = if (corners.size == 8) {
-            corners.mapIndexed { i, v -> v / factor + (if (i % 2 == 0) x else y) }
-        } else {
-            corners
-        },
-    )
+    /** A line read in an enlarged crop, mapped back to original-page pixels. */
+    private fun TextBlock.fromCrop(factor: Float, x: Int, y: Int): TextBlock {
+        val transform = OcrCoordinateTransform.cropToOriginalPage(factor, x, y)
+        val bounds = transform.mapBounds(box.left, box.top, box.right, box.bottom)
+        val mappedCorners = if (corners.size == 8) transform.mapCorners(corners) else corners
+        return copy(
+            box = Rect(bounds[0], bounds[1], bounds[2], bounds[3]),
+            corners = mappedCorners,
+            angle = if (mappedCorners.size == 8) TextGeometry.angleOf(mappedCorners) else transform.mapAngle(angle),
+        )
+    }
     // KMK <--
 
     private suspend fun recogniseTall(
