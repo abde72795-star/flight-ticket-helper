@@ -195,6 +195,17 @@ object PaddleOcrMath {
      * A lower value finds fainter or thinner lines (more complete, a little more noise, which the
      * confidence filters then remove); the fast level keeps the usual value.
      */
+    /**
+     * Lowest mean probability a detected box must have, by reading level. A lower detector threshold finds
+     * more lines and some noise, so the more careful levels also keep only boxes the detector is sure of;
+     * the fastest level keeps everything. A confidence filter set by hand can only raise this.
+     */
+    fun detectionBoxScoreFloor(level: Int): Float = when (level) {
+        0 -> 0f
+        1 -> 0.3f
+        else -> 0.4f
+    }
+
     fun detectionThreshold(level: Int, manga: Boolean): Float = when {
         manga -> when (level) {
             0 -> 0.15f

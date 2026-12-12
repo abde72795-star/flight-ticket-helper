@@ -20,5 +20,12 @@ class DetectionThresholdTest {
             PaddleOcrMath.detectionThreshold(2, manga) shouldBeLessThan PaddleOcrMath.detectionThreshold(1, manga)
         }
     }
+
+    @Test
+    fun `box score floor rises with the level and starts at zero`() {
+        PaddleOcrMath.detectionBoxScoreFloor(0) shouldBe 0f
+        PaddleOcrMath.detectionBoxScoreFloor(1) shouldBe 0.3f
+        PaddleOcrMath.detectionBoxScoreFloor(2) shouldBe 0.4f
+    }
 }
 // KMK <--

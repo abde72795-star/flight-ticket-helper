@@ -504,7 +504,9 @@ class PaddleOcrEngine(
                 val sy = bitmap.height.toFloat() / resizedHeight
                 val manga = profile == PaddleOcrModelProfile.MANGA_V6
                 val threshold = PaddleOcrMath.detectionThreshold(level, manga) // KMK
-                val minimumBoxScore = if (manga) max(0.25f, detectorConfidenceThreshold) else detectorConfidenceThreshold
+                // KMK: the level sets the floor; a confidence filter set by hand can only raise it.
+                val levelFloor = PaddleOcrMath.detectionBoxScoreFloor(level)
+                val minimumBoxScore = if (manga) max(0.25f, max(levelFloor, detectorConfidenceThreshold)) else max(levelFloor, detectorConfidenceThreshold)
                 return PaddleOcrMath.detectBoxes(
                     prob = prob,
                     w = resizedWidth,
