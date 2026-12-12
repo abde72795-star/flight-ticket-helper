@@ -540,7 +540,7 @@ object PageTranslationService {
             "ocr-pipeline=multiscript-union-post-group-filter-per-row-direction-v6-thin-stroke-confidence-retry",
             // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
             // from their stored (incomplete) text.
-            "ocr-reading=region-first-level-filters-v8",
+            "ocr-reading=region-first-closer-look-v9",
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK
@@ -651,6 +651,7 @@ object PageTranslationService {
                     // KMK <--
                     var quickAccurateAttempted = false
                     var accurateFullPageRetryAttempted = false
+                    var closerLookReport: List<String> = emptyList() // KMK
                     // KMK: the retranslate button reads with the full engine at the most accurate level, exhaustively.
                     // KMK -->
                     val readLevel = if (accurateRetranslate) OCR_LEVEL_ACCURATE else scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel()
@@ -681,6 +682,9 @@ object PageTranslationService {
                                 ?.also { regionCount = it.second }
                                 ?.first
                         }
+                        // KMK -->
+                        // Closer look: only the doubtful lines are cut from the original page and read again by
+                        // an independent engine; the better reading is kept. Off at the fastest level.
                         var lines = byRegions ?: recogniseWithRetry(
                             bitmap,
                             ocrLanguage,
@@ -689,6 +693,18 @@ object PageTranslationService {
                             exhaustive = accurateRetranslate,
                             betweenStrips = yieldGate,
                         )
+                        if (!accurateRetranslate && readLevel >= 1 && preferences.ocrCloserLook().get()) {
+                            val closer = CloserLook(
+                                primaryId = readEngine.id,
+                                secondary = if (readEngine === paddleSmallOcr) mlKitOcr else paddleSmallOcr,
+                                language = ocrLanguage,
+                                confidenceThreshold = preferences.ocrCloserLookConfidence().get().coerceIn(1, 99) / 100f,
+                                maxPixels = maxOcrRegionPixels,
+                            )
+                            lines = closer.refine(bitmap, lines, yieldGate)
+                            closerLookReport = closer.entries.map { it.asReportLine() }
+                        }
+                        // KMK <--
                         if (!accurateRetranslate && quickPage) {
                             // Ascent-style quick → accurate recovery: retain Tiny Quick's good boxes,
                             // then let the larger recogniser read only the regions it did not cover.
@@ -734,6 +750,7 @@ object PageTranslationService {
                     val retryReport = buildString {
                         if (quickAccurateAttempted) append("\nquick_to_accurate=performed")
                         if (accurateFullPageRetryAttempted) append("\naccurate_full_page_retry=performed")
+                        if (closerLookReport.isNotEmpty()) append("\n== CLOSER LOOK ==\n" + closerLookReport.joinToString("\n"))
                     }
                     // The report is made before grouping, which may change the blocks it is given.
                     val rawReport = if (diagnose) {
