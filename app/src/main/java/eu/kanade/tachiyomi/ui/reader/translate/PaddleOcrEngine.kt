@@ -75,13 +75,14 @@ class PaddleOcrEngine(
     }
 
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
+        val sensitivity = currentCoroutineContext()[DetectionLevel]?.level ?: 0 // KMK
         try {
             val blocks = try {
                 withMemoryRecovery {
                     lock.withLock {
                         latestOcrDiagnostics = null
                         withIOContext {
-                            run(bitmap, sourceLanguage).also {
+                            run(bitmap, sourceLanguage, sensitivity).also { // KMK
                                 latestOcrDiagnostics?.let { diagnostics ->
                                     currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
                                 }
@@ -127,7 +128,7 @@ class PaddleOcrEngine(
         }
     }
 
-    private fun run(bitmap: Bitmap, language: String): List<TextBlock> {
+    private fun run(bitmap: Bitmap, language: String, sensitivity: Int = 0): List<TextBlock> { // KMK
         val detectorRepository = when (profile) {
             PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
             PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
@@ -148,7 +149,7 @@ class PaddleOcrEngine(
         val modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
 
         val detectorStarted = SystemClock.elapsedRealtime()
-        val boxes = detect(det, bitmap, confidenceThresholdPercent().coerceIn(0, 100) / 100f, currentCoroutineContext()[DetectionLevel]?.level ?: 0) // KMK
+        val boxes = detect(det, bitmap, confidenceThresholdPercent().coerceIn(0, 100) / 100f, sensitivity) // KMK
         val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
         if (boxes.isEmpty()) {
             latestOcrDiagnostics = OcrRunDiagnostics(
