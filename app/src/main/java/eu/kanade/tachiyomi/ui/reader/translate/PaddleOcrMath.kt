@@ -128,6 +128,38 @@ object PaddleOcrMath {
 
     // KMK -->
     /**
+     * How many columns a box must grow to the left so a first letter cut by the detector is read whole.
+     * [gray] is a strip [width] wide that ends at the box's left edge (its last column touches the box).
+     * Ink is whatever differs strongly from the strip's median; the growth follows ink that continues
+     * from the edge, allowing a one column gap, and stops at the first wider empty space.
+     */
+    fun leadingStrokeExtension(gray: IntArray, width: Int, height: Int): Int {
+        if (width <= 0 || height <= 0 || gray.size < width * height) return 0
+        val sorted = gray.copyOf(width * height).also { it.sort() }
+        val median = sorted[sorted.size / 2]
+        fun inked(x: Int): Boolean {
+            for (y in 0 until height) if (kotlin.math.abs(gray[y * width + x] - median) > LEADING_INK_GAP) return true
+            return false
+        }
+        if (!inked(width - 1) && !(width > 1 && inked(width - 2))) return 0
+        var last = width
+        var gap = 0
+        for (x in width - 1 downTo 0) {
+            if (inked(x)) {
+                last = x
+                gap = 0
+            } else if (++gap > 1) {
+                break
+            }
+        }
+        return width - last
+    }
+
+    private const val LEADING_INK_GAP = 60
+    // KMK <--
+
+    // KMK -->
+    /**
      * Confidence at which the small, fast recogniser's reading of a line is kept instead of reading the
      * line again with the full recogniser (0 fast, 1 medium, 2 accurate). Above 1.0 means never keep it.
      */

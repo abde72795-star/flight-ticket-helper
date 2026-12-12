@@ -553,8 +553,11 @@ class PaddleOcrEngine(
         box: PaddleOcrMath.Box,
         dictionary: List<String>,
     ): Pair<String, Float> {
-        val sourceCrop = Bitmap.createBitmap(bitmap, box.left, box.top, box.width, box.height)
         val vertical = box.height > box.width * 1.3f
+        // KMK -->
+        val grown = if (vertical) 0 else leadingGrowth(bitmap, box)
+        val sourceCrop = Bitmap.createBitmap(bitmap, box.left - grown, box.top, box.width + grown, box.height)
+        // KMK <--
         if (vertical && profile != PaddleOcrModelProfile.V6) {
             return try {
                 val clockwise = recogniseRotated(session, sourceCrop, 270f, dictionary)
@@ -572,6 +575,24 @@ class PaddleOcrEngine(
     }
 
     /** Evaluate both reading orientations only for vertical crops; keep the higher-confidence decode. */
+    // KMK -->
+    /** Columns to add on the left of a horizontal [box] so a cut first letter is read whole. */
+    private fun leadingGrowth(bitmap: Bitmap, box: PaddleOcrMath.Box): Int {
+        val stripWidth = minOf((box.height * 0.7f).roundToInt(), box.left)
+        val margin = (box.height * 0.2f).roundToInt()
+        val top = box.top + margin
+        val height = box.height - 2 * margin
+        if (stripWidth < 2 || height < 2) return 0
+        val argb = IntArray(stripWidth * height)
+        bitmap.getPixels(argb, 0, stripWidth, box.left - stripWidth, top, stripWidth, height)
+        val gray = IntArray(argb.size) {
+            val p = argb[it]
+            ((p shr 16 and 0xFF) * 299 + (p shr 8 and 0xFF) * 587 + (p and 0xFF) * 114) / 1000
+        }
+        return PaddleOcrMath.leadingStrokeExtension(gray, stripWidth, height)
+    }
+    // KMK <--
+
     private fun recogniseRotated(
         session: OrtSession,
         source: Bitmap,
