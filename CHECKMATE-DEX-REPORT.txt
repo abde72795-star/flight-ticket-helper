@@ -1,0 +1,20 @@
+CHECKMATE - DEX VERIFICATION REPORT
+Date: 2026-12-11
+DEX files: 12
+Archive: dex-originals-complete.zip
+Archive integrity: PASSED
+SHA-256 comparison: PASSED
+
+Original checksums:
+70649e4b5f96fa38be31e0b8221181e8f139c511f4eb124619502883ad9f6061  dex-originals/base/classes7.dex
+14a7c8fbef1680d47beae93b7df8e06622daa53e7876c5ffb9a23c5a30239a98  dex-originals/base/classes3.dex
+3120f2272ad227ec2a1bce0eead9833edf7b93e63833eb32f085386c21458d5a  dex-originals/base/classes.dex
+a86c36fcaa4d2c55a605146fc24d72ea490aafccf79abad7963d2e8e162120ad  dex-originals/base/classes6.dex
+c2d7ad3e1d20b4aa3a3da12ab3fda65c28f326d2b8ae41ff4090929b2defd15a  dex-originals/base/webapk8.dex
+56d63c6858aba5fde07905b29524ba18ab49cc30ae4e7544f96dd67b4f42fc21  dex-originals/base/classes4.dex
+cd382ea683452781dda62d259b640536bd01a4377f47fdac00500dc05bb7dbc1  dex-originals/base/classes2.dex
+a1fdb655935215fd79eaa269c7d7fec2869bd77d28eb7c2cd7fa343b5b6d625d  dex-originals/base/classes5.dex
+c2d7ad3e1d20b4aa3a3da12ab3fda65c28f326d2b8ae41ff4090929b2defd15a  dex-originals/base-extra/assets/webapk8.dex
+215dbef81a8373f008ab324db1d90458ccd44273b3621c331fa1f42374b6a70a  dex-originals/base-extra/assets/audience_network/classes.dex
+f742cc33861d591bde9af4b319d3bfca6ae5a43120c9da6a3c7d954d838f49c7  dex-originals/chrome/classes.dex
+dd3d6c13974df5fc5296c42e95071ff217246d468b09adfcd28b8e06866df781  dex-originals/on-demand/classes.dex
