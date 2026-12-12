@@ -106,7 +106,17 @@ class MlKitOcrEngine : OcrEngine {
         // the other recognisers (for example, missing Korean must not discard Latin text).
         val candidates = ArrayList<ScriptReading>()
         val failures = ArrayList<Throwable>()
-        for (script in listOf(Script.LATIN, Script.JAPANESE, Script.KOREAN, Script.CHINESE)) {
+        // KMK -->
+        // A known source language needs only its own recogniser; four passes over a tall strip took seconds each.
+        val scripts = when (sourceLanguage) {
+            "ja" -> listOf(Script.JAPANESE)
+            "ko" -> listOf(Script.KOREAN)
+            "zh" -> listOf(Script.CHINESE)
+            "en", "fr", "de", "es", "pt", "it", "tr", "id", "vi" -> listOf(Script.LATIN)
+            else -> listOf(Script.LATIN, Script.JAPANESE, Script.KOREAN, Script.CHINESE)
+        }
+        // KMK <--
+        for (script in scripts) {
             try {
                 candidates += read(bitmap, script).map { ScriptReading(script, it) }
             } catch (error: kotlinx.coroutines.CancellationException) {
