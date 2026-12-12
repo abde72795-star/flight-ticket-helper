@@ -540,7 +540,7 @@ object PageTranslationService {
             "ocr-pipeline=multiscript-union-post-group-filter-per-row-direction-v6-thin-stroke-confidence-retry",
             // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
             // from their stored (incomplete) text.
-            "ocr-reading=det2048-line-split-latin-fix-v2",
+            "ocr-reading=region-first-all-engines-v3",
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK
@@ -671,10 +671,10 @@ object PageTranslationService {
                         // Region-first: a quick detector finds where lettering is, then each region is cropped,
                         // enlarged and read alone, as a hand-drawn selection is. The whole-page pass is kept for
                         // the exhaustive retranslate button and for when the locator finds nothing.
-                        val byRegions = if (accurateRetranslate || !autoModeSelected) {
-                            // Region location is part of Auto's mixed-engine coordinator only.
-                            // Manual choices read the page with the selected engine and do not
-                            // silently instantiate a second PP-OCR detector behind the user's back.
+                        // KMK: every engine reads by regions, not only Auto. The locator is a detector, never a
+                        // second recogniser; the chosen engine still does all the reading. If the locator model
+                        // is unavailable the page is read whole, as before.
+                        val byRegions = if (accurateRetranslate) {
                             null
                         } else {
                             recogniseByRegions(bitmap, ocrLanguage, readLevel, readEngine, yieldGate)
