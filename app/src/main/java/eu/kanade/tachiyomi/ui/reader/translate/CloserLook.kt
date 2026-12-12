@@ -22,7 +22,7 @@ internal object UncertainTextDetector {
         val oddSymbols = visible.count { !it.isLetterOrDigit() && it !in ".,!?'\"-:;…()~" }
         if (visible.isNotEmpty() && oddSymbols * 100 / visible.length >= 25) reasons += "unexpected symbols"
         if (visible.length >= 4 && visible.toSet().size == 1) reasons += "repeated character"
-        if (text.windowed(2).any { it[0].isLetter() && it[1].isDigit() || it[0].isDigit() && it[1].isLetter() } &&
+        if (text.windowed(2).any { (it[0].isLetter() && it[1].isDigit()) || (it[0].isDigit() && it[1].isLetter()) } &&
             visible.count { it.isDigit() } * 3 < visible.length
         ) {
             reasons += "letters mixed with digits"

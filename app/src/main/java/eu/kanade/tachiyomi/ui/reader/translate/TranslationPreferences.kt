@@ -60,10 +60,10 @@ class TranslationPreferences(
 
     /** When off, background and confidence filters are bypassed; text validity and geometry checks remain. */
     // KMK -->
-    /** Second look at doubtful OCR lines with another engine (balanced and accurate levels only). */
+    // Second look at doubtful OCR lines with another engine (balanced and accurate levels only).
     fun ocrCloserLook() = preferenceStore.getBoolean("pref_page_translation_ocr_closer_look", true)
 
-    /** Lines read below this confidence (percent) get a second look. */
+    // Lines read below this confidence (percent) get a second look.
     fun ocrCloserLookConfidence() = preferenceStore.getInt("pref_page_translation_ocr_closer_look_confidence", 75)
     // KMK <--
     fun ocrQualityFiltersEnabled() = preferenceStore.getBoolean("pref_page_translation_ocr_quality_filters_enabled", true)
