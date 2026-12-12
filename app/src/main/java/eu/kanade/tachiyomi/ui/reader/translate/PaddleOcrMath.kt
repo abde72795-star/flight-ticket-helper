@@ -128,6 +128,37 @@ object PaddleOcrMath {
 
     // KMK -->
     /**
+     * Confidence at which the small, fast recogniser's reading of a line is kept instead of reading the
+     * line again with the full recogniser (0 fast, 1 medium, 2 accurate). Above 1.0 means never keep it.
+     */
+    fun quickKeepThreshold(level: Int): Float = when (level) {
+        0 -> 0.85f
+        1 -> 0.97f
+        else -> 2.0f
+    }
+
+    /**
+     * A quick reading is trusted only when it is plain Latin text and punctuation, and no letter sits
+     * directly against a digit (the usual O/0 and I/1 confusions), so doubtful readings are read again.
+     */
+    fun isCleanQuickText(text: String): Boolean {
+        if (text.isBlank()) return false
+        var previous = ' '
+        for (c in text) {
+            val plain = c.code < 0x250 || c.code in 0x2000 until 0x2058
+            if (!plain) return false
+            if ((c.isDigit() && previous.isLetter()) || (c.isLetter() && previous.isDigit())) return false
+            previous = c
+        }
+        return true
+    }
+
+    fun keepQuickReading(text: String, confidence: Float, level: Int): Boolean =
+        confidence >= quickKeepThreshold(level) && isCleanQuickText(text)
+    // KMK <--
+
+    // KMK -->
+    /**
      * Probability above which a pixel counts as lettering, by reading level (0 fast, 1 medium, 2 accurate).
      * A lower value finds fainter or thinner lines (more complete, a little more noise, which the
      * confidence filters then remove); the fast level keeps the usual value.

@@ -181,8 +181,45 @@ class PaddleOcrEngine(
 
         val recogniserStarted = SystemClock.elapsedRealtime()
         val lines = ArrayList<TextBlock>()
+        // KMK -->
+        // Quick pass first, full recogniser only for lines the quick one is unsure about (Ascent's `sure`).
+        val cascade = profile == PaddleOcrModelProfile.V6 && recogniserRepository == PaddleOcrMath.DEFAULT_REC_REPO
+        val quickFirst = cascade && PaddleOcrMath.quickKeepThreshold(sensitivity) <= 1f
+        val full: Pair<OrtSession, List<String>>? by lazy {
+            if (!cascade) {
+                null
+            } else {
+                try {
+                    session(PaddleOcrMath.V6_SMALL_REC_REPO) to dictionary(PaddleOcrMath.V6_SMALL_REC_REPO, false)
+                } catch (e: Exception) {
+                    logcat(LogPriority.WARN, e) { "Full recogniser unavailable, keeping quick readings" }
+                    null
+                }
+            }
+        }
+        var quickKept = 0
+        var rereads = 0
+        // KMK <--
         for (box in boxes.take(MAX_LINES)) {
-            val (text, confidence) = recognise(rec, bitmap, box, dictionary)
+            // KMK -->
+            var (text, confidence) = if (cascade && !quickFirst) {
+                full?.let { recognise(it.first, bitmap, box, it.second) } ?: recognise(rec, bitmap, box, dictionary)
+            } else {
+                recognise(rec, bitmap, box, dictionary)
+            }
+            if (quickFirst) {
+                if (PaddleOcrMath.keepQuickReading(text, confidence, sensitivity)) {
+                    quickKept++
+                } else {
+                    full?.let {
+                        rereads++
+                        val again = recognise(it.first, bitmap, box, it.second)
+                        text = again.first
+                        confidence = again.second
+                    }
+                }
+            }
+            // KMK <--
             val clean = text.trim()
             if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) continue
             // KMK -->
@@ -202,6 +239,7 @@ class PaddleOcrEngine(
             // KMK <--
         }
         val ordered = PaddleOcrMath.orderBlocks(lines)
+        if (quickFirst) logcat(LogPriority.INFO) { "OCR quick pass: kept $quickKept, read again $rereads, level $sensitivity" } // KMK
         latestOcrDiagnostics = OcrRunDiagnostics(
             engineId = id,
             profile = profile.name,
