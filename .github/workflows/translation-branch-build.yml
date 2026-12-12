@@ -16,6 +16,7 @@ on:
       - truth/ascent-pipeline-cleanup
       - claude/spec-six-items
       - claude/ocr-regions-tilt
+      - claude/ascent-background-inpaint
       - ascent/checkmate-ocr-routing
       - ascent/checkmate-ocr-completion
     paths:

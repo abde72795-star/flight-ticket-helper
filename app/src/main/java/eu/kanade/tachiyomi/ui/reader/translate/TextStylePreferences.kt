@@ -147,7 +147,7 @@ class TextStylePreferences(
             constrainTextToBubble = constrainTextToBubble().get(),
             restoreBackground = true, // KMK: background restoration is always on
             inpaint = InpaintModel.fromId(inpaintModel().get())
-                .takeIf { HayaiEraser.isAvailable(it) }?.id ?: InpaintModel.OPENCV.id, // KMK
+                .takeIf { it.isAvailable() }?.id ?: InpaintModel.OPENCV.id, // KMK
         )
     }
 

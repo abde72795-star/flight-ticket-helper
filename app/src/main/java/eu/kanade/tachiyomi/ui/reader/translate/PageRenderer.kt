@@ -50,7 +50,9 @@ data class RenderStyle(
 object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
-    const val VERSION = 34 // KMK: OpenCV erase verified, dominant-colour flat fill, look-alike letters repaired
+    // KMK -->
+    const val VERSION = 35 // Ascent multiscale inpainting and OCR-geometry repair.
+    // KMK <--
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f

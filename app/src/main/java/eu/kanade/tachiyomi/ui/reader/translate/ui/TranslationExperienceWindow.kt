@@ -431,7 +431,7 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
             Text("Hayai Nano مدمج في التطبيق، يعمل بلا إنترنت", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
     }
     PopupButton("أعد القياس") {
-        HayaiEraser.retry()
+        if (shown == InpaintModel.HAYAI_NANO) HayaiEraser.retry()
         PageTranslationService.clearRestorations()
         redraw()
     }

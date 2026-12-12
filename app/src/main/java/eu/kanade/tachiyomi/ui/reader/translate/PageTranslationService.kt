@@ -978,7 +978,11 @@ object PageTranslationService {
                             cleanBackground.erase(modelPatches, page, area) { missing -> // KMK
                                 runBlocking { renderGate.yieldTo(priority) }
                                 val started = System.nanoTime()
-                                HayaiEraser.erase(page, missing, texts, outlines).also { // KMK
+                                when (inpaint) {
+                                    InpaintModel.ASCENT -> AscentEraser.erase(page, missing, texts, outlines)
+                                    InpaintModel.HAYAI_NANO -> HayaiEraser.erase(page, missing, texts, outlines)
+                                    InpaintModel.OPENCV -> false
+                                }.also { // KMK
                                     if (it) {
                                         restoreNanos += System.nanoTime() - started
                                         restored++

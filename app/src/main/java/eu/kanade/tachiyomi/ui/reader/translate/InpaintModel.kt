@@ -7,8 +7,7 @@ package eu.kanade.tachiyomi.ui.reader.translate
  */
 enum class InpaintModel(val id: String, val label: String) {
     HAYAI_NANO("hayai_nano", "Hayai Nano"),
-    OPENCV("opencv", "OpenCV"),
-    ;
+    OPENCV("opencv", "OpenCV");
 
     /** The next available backend in the two-engine cycle. */
     fun next(step: Int): InpaintModel = entries[(ordinal + step).mod(entries.size)]
