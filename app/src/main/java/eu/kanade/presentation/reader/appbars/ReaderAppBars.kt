@@ -2,6 +2,18 @@ package eu.kanade.presentation.reader.appbars
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import kotlinx.coroutines.delay
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.tween as coreTween
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -378,7 +390,53 @@ fun ReaderAppBars(
  * The drawn region uses purple/gold/red neon states while the selected bubble is processed.
  */
 @Composable
-private fun GlassToolHousing(tint: Color, content: @Composable () -> Unit) {
+@Composable
+private fun ScannerSweep(tint: Color) {
+    val progress by rememberInfiniteTransition(label = "glassScanner").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = coreTween(durationMillis = 920, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "glassScannerPosition",
+    )
+    Canvas(Modifier.fillMaxSize()) {
+        val corner = CornerRadius(8.dp.toPx())
+        // A soft full-surface tint keeps the whole glass tile illuminated.
+        drawRoundRect(
+            color = tint.copy(alpha = 0.16f),
+            cornerRadius = corner,
+        )
+        // A broad, full-height light field sweeps left-to-right; it is not a thin progress line.
+        val beamWidth = size.width * 0.82f
+        val beamLeft = -beamWidth + (size.width + beamWidth) * progress
+        val beam = Brush.horizontalGradient(
+            colors = listOf(
+                Color.Transparent,
+                tint.copy(alpha = 0.12f),
+                tint.copy(alpha = 0.52f),
+                tint.copy(alpha = 0.22f),
+                Color.Transparent,
+            ),
+            startX = beamLeft,
+            endX = beamLeft + beamWidth,
+        )
+        drawRoundRect(
+            brush = beam,
+            topLeft = Offset(beamLeft, 0f),
+            size = Size(beamWidth, size.height),
+            cornerRadius = corner,
+        )
+    }
+}
+
+@Composable
+private fun GlassToolHousing(
+    tint: Color,
+    scanning: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val shape = RoundedCornerShape(9.dp)
     Box(
         modifier = Modifier.size(32.dp)
@@ -406,6 +464,7 @@ private fun GlassToolHousing(tint: Color, content: @Composable () -> Unit) {
             ),
         contentAlignment = Alignment.Center,
     ) {
+        if (scanning) ScannerSweep(tint)
         Box(
             modifier = Modifier.fillMaxSize()
                 .background(Color.White.copy(alpha = 0.035f)),
@@ -462,8 +521,22 @@ private fun TranslationRetryButton(currentPage: Int) {
     val preferences = remember { Injekt.get<TranslationPreferences>() }
     val selectedEngine by preferences.engine().collectAsState()
     val retrying by TranslationWindowState.retrying.collectAsState()
+    val retryCompleted by TranslationWindowState.retryCompleted.collectAsState()
+    val status by PageTranslationService.status.collectAsState()
     var menuExpanded by remember { mutableStateOf(false) }
-    val tint = if (retrying) Color(0xFFB88AFF) else Color.White
+    val scanning = retrying || status is PageTranslationService.Status.Working
+    val successVisible = retryCompleted && !scanning
+    val tint = when {
+        scanning -> Color(0xFFB88AFF)
+        successVisible -> Color(0xFF35D07F)
+        else -> Color.White
+    }
+    LaunchedEffect(retryCompleted) {
+        if (retryCompleted) {
+            delay(1_000)
+            TranslationWindowState.clearRetryCompleted()
+        }
+    }
     val engines = listOf(
         TranslationEngine.ONLINE.id to "Google Translate",
         TranslationEngine.YANDEX.id to "Yandex Translate",
@@ -484,18 +557,14 @@ private fun TranslationRetryButton(currentPage: Int) {
             },
             contentAlignment = Alignment.Center,
         ) {
-            GlassToolHousing(tint.copy(alpha = 0.78f)) {
-                if (retrying) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(23.dp),
-                        color = tint,
-                        strokeWidth = 2.dp,
-                    )
+            GlassToolHousing(tint = tint, scanning = scanning) {
+                if (successVisible) {
+                    Text("✓", color = tint, fontSize = 21.sp)
                 } else {
                     Icon(
                         Icons.Outlined.Refresh,
-                        contentDescription = "إعادة ترجمة الصفحة الحالية",
-                        tint = tint,
+                        contentDescription = if (scanning) "إعادة ترجمة الصفحة قيد الفحص" else "إعادة ترجمة الصفحة الحالية",
+                        tint = Color.White,
                         modifier = Modifier.size(17.dp),
                     )
                 }
@@ -535,8 +604,8 @@ private fun TranslationFloatingButton() {
         OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
         OcrEngineMode.MLKIT.id to "Google ML Kit · محلي",
     )
-    val working = translationEnabled && status is PageTranslationService.Status.Working && !retrying
-    val completed = translationEnabled && (retryCompleted || status is PageTranslationService.Status.Done)
+    val working = translationEnabled && (status is PageTranslationService.Status.Working || retrying)
+    val completed = translationEnabled && status is PageTranslationService.Status.Done
     val failed = status is PageTranslationService.Status.Failed
     val failureMessage = (status as? PageTranslationService.Status.Failed)?.message.orEmpty()
     val compactFailure = when {
@@ -564,26 +633,20 @@ private fun TranslationFloatingButton() {
                 contentAlignment = Alignment.Center,
             ) {
             GlassToolHousing(
-                if (working) Color(0xFFD4AEFF) else tint.copy(alpha = 0.78f),
+                tint = if (working) Color(0xFFB88AFF) else tint.copy(alpha = 0.78f),
+                scanning = working,
             ) {
-                if (working) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(23.dp),
-                        color = Color(0xFFB88AFF),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    Icon(
-                        Icons.Outlined.Translate,
-                        contentDescription = when {
-                            !translationEnabled -> "Translation stopped"
-                            completed -> "Translation complete"
-                            else -> "افتح الإعدادات، أو اضغط مطولاً لعرض النص الأصلي"
-                        },
-                        tint = tint,
-                        modifier = Modifier.size(17.dp),
-                    )
-                }
+                Icon(
+                    Icons.Outlined.Translate,
+                    contentDescription = when {
+                        !translationEnabled -> "Translation stopped"
+                        completed -> "Translation complete"
+                        working -> "يفحص الصفحة ويترجم"
+                        else -> "افتح الإعدادات، أو اضغط مطولاً لعرض النص الأصلي"
+                    },
+                    tint = if (working) Color.White else tint,
+                    modifier = Modifier.size(17.dp),
+                )
             }
             DropdownMenu(
                 expanded = ocrMenuExpanded,
