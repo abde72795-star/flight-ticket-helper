@@ -304,7 +304,7 @@ class PagerPageHolder(
         val streamFn = page.stream ?: return false
         val streamFn2 = extraPage?.stream
 
-        try {
+        return try {
             val source = withIOContext {
                 streamFn().buffered(16).use { input ->
                     // SY -->
