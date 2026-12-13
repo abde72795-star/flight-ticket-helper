@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldBeLessThan
+import io.kotest.matchers.shouldBeGreaterThan
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.annotation.Config
@@ -85,6 +87,66 @@ class AscentEraserTest {
         bitmap.getPixel(40, 30) shouldBe Color.WHITE
         bitmap.getPixel(5, 5) shouldBe Color.WHITE
         bitmap.recycle()
+    }
+
+
+    @Test
+    fun localBackgroundSamplingPreservesBlueToWhiteBubbleGradient() {
+        val width = 60
+        val height = 32
+        val repairMask = BooleanArray(width * height)
+        val original = IntArray(width * height) { index ->
+            val x = index % width
+            val fraction = x / (width - 1f)
+            Color.rgb(
+                (32 + 218 * fraction).toInt(),
+                (92 + 156 * fraction).toInt(),
+                (188 + 67 * fraction).toInt(),
+            )
+        }
+        // Simulate dark glyphs after the OCR mask has been expanded around the full text.
+        for (y in 10..21) {
+            for (x in 18..42) {
+                val index = y * width + x
+                repairMask[index] = true
+                original[index] = Color.BLACK
+            }
+        }
+        val pyramidFallback = IntArray(original.size) { Color.GRAY }
+        val backgroundPalette = listOf(
+            Color.rgb(32, 92, 188),
+            Color.rgb(250, 244, 255),
+            Color.rgb(140, 168, 222),
+        )
+
+        val locallyRestored = AscentEraser.reconstructLocalBackground(
+            original = original,
+            pyramid = pyramidFallback,
+            repairMask = repairMask,
+            backgroundPalette = backgroundPalette,
+            width = width,
+            height = height,
+            textScale = 18,
+        )
+        val blurred = AscentEraser.blurReconstruction(
+            source = locallyRestored,
+            repairMask = repairMask,
+            width = width,
+            height = height,
+            passes = 3,
+        )
+
+        val expectedFraction = 30 / (width - 1f)
+        val expected = Color.rgb(
+            (32 + 218 * expectedFraction).toInt(),
+            (92 + 156 * expectedFraction).toInt(),
+            (188 + 67 * expectedFraction).toInt(),
+        )
+        val actual = blurred[15 * width + 30]
+        kotlin.math.abs(Color.red(actual) - Color.red(expected)) shouldBeLessThan 35
+        kotlin.math.abs(Color.green(actual) - Color.green(expected)) shouldBeLessThan 35
+        kotlin.math.abs(Color.blue(actual) - Color.blue(expected)) shouldBeLessThan 35
+        Color.red(blurred[15 * width + 38]) shouldBeGreaterThan Color.red(blurred[15 * width + 22])
     }
 
     @Test
