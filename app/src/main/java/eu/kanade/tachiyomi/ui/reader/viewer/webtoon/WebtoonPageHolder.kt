@@ -319,7 +319,7 @@ class WebtoonPageHolder(
 
         val streamFn = page?.stream ?: return false
 
-        try {
+        return try {
             val (source, isAnimated) = withIOContext {
                 val image = streamFn().use { process(Buffer().readFrom(it)) }
                 image to ImageUtil.isAnimatedAndSupported(image)
