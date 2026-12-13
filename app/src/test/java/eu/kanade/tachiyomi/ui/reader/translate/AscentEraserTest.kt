@@ -6,8 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.shouldBeLessThan
-import io.kotest.matchers.shouldBeGreaterThan
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.annotation.Config
@@ -143,10 +141,10 @@ class AscentEraserTest {
             (188 + 67 * expectedFraction).toInt(),
         )
         val actual = blurred[15 * width + 30]
-        kotlin.math.abs(Color.red(actual) - Color.red(expected)) shouldBeLessThan 35
-        kotlin.math.abs(Color.green(actual) - Color.green(expected)) shouldBeLessThan 35
-        kotlin.math.abs(Color.blue(actual) - Color.blue(expected)) shouldBeLessThan 35
-        Color.red(blurred[15 * width + 38]) shouldBeGreaterThan Color.red(blurred[15 * width + 22])
+        (kotlin.math.abs(Color.red(actual) - Color.red(expected)) < 35) shouldBe true
+        (kotlin.math.abs(Color.green(actual) - Color.green(expected)) < 35) shouldBe true
+        (kotlin.math.abs(Color.blue(actual) - Color.blue(expected)) < 35) shouldBe true
+        (Color.red(blurred[15 * width + 38]) > Color.red(blurred[15 * width + 22])) shouldBe true
     }
 
     @Test
