@@ -395,8 +395,7 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     fun apply(model: InpaintModel) {
         if (preference.get() != model.id) {
             preference.set(model.id)
-            HayaiEraser.retry()
-            if (model == InpaintModel.OPENCV) HayaiEraser.release()
+            if (model == InpaintModel.HAYAI_NANO) HayaiEraser.retry() else HayaiEraser.release()
             redraw()
         }
     }
@@ -422,7 +421,13 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     }
     when {
         shown == InpaintModel.OPENCV ->
-            Text("OpenCV يعمل محلياً بلا نموذج", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+            Text("OpenCV · محرك محلي احتياطي بلا نموذج", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+        shown == InpaintModel.ASCENT_UV ->
+            Text(
+                "Shinpo UV (Ascent) · ترميم محلي يستدل على ألوان الخلفية ويعيد بناء منطقة النص؛ يتحول إلى OpenCV إذا تعذر الإصلاح.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp,
+            )
         !HayaiEraser.isAvailable() ->
             Text("هذه النسخة بُنيت بدون نموذج Hayai؛ يُستعمل OpenCV", color = MaterialTheme.colorScheme.error, fontSize = 10.sp)
         failed ->
