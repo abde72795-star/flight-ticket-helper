@@ -80,7 +80,7 @@ class AscentAutoOcrEngineTest {
         assertEquals(0, paddle.fullPageCalls)
         assertEquals(1, engine.lastDecision?.mlKitBlocks)
         assertEquals(1, engine.lastDecision?.ppOcrBlocks)
-        assertTrue(engine.lastDecision?.reason?.contains("only regions ML Kit had not read") == true)
+        assertTrue(engine.lastDecision?.reason?.contains("1 ML Kit had not read") == true)
     }
 
     @Test
