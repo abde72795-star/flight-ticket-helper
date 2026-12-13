@@ -87,7 +87,7 @@ internal object AscentEraser {
         val bounds = Rect(area)
         if (!bounds.intersect(0, 0, bitmap.width, bitmap.height)) return false
         if (bounds.width().toLong() * bounds.height() > MAX_REGION_PIXELS) {
-            logSkip(bounds, "region exceeds 3,000,000 pixels")
+            logSkip(bounds, "region exceeds 2,000,000 pixels")
             return false
         }
 
