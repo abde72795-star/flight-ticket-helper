@@ -38,6 +38,7 @@ import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
+import eu.kanade.tachiyomi.util.system.toast
 import tachiyomi.decoder.ImageDecoder
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.injectLazy
@@ -89,6 +90,7 @@ class PagerPageHolder(
     private var originalPageBackground: android.graphics.drawable.Drawable? = null
     private var translatedPageBackground: android.graphics.drawable.Drawable? = null
     private var originalPreviewJob: Job? = null
+    private var selectionJob: Job? = null
     // KMK <--
 
     /**
@@ -124,6 +126,35 @@ class PagerPageHolder(
                 }
             }
         }
+        selectionJob = scope.launch {
+            TranslationWindowState.selections.collect { selection ->
+                val bytes = originalImageBytes ?: return@collect
+                val part = imageFractions(selection) ?: return@collect
+                if (previewConfig?.cropBorders == true) {
+                    context.toast("أوقف قص الحواف لاستعمال التحديد")
+                    return@collect
+                }
+                val mark = TranslationWindowState.addPending(selection)
+                launch {
+                    var failed = false
+                    try {
+                        val failure = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom)
+                        if (failure != null) {
+                            failed = true
+                        } else if (page.status == Page.State.Ready) {
+                            TranslationWindowState.markSucceeded(mark)
+                            setImage()
+                        }
+                    } finally {
+                        if (failed) {
+                            TranslationWindowState.markFailed(mark)
+                            delay(900)
+                        }
+                        TranslationWindowState.removePending(mark)
+                    }
+                }
+            }
+        }
         originalPreviewJob = scope.launch {
             TranslationWindowState.showOriginal.dropWhile { !it }.collectLatest { showOriginal ->
                 val bytes = if (showOriginal) originalImageBytes else translatedImageBytes ?: originalImageBytes
@@ -153,6 +184,8 @@ class PagerPageHolder(
         translationRetryJob = null
         originalPreviewJob?.cancel()
         originalPreviewJob = null
+        selectionJob?.cancel()
+        selectionJob = null
         originalImageBytes = null
         translatedImageBytes = null
         imageGeneration++

@@ -979,7 +979,6 @@ object PageTranslationService {
                                 runBlocking { renderGate.yieldTo(priority) }
                                 val started = System.nanoTime()
                                 when (inpaint) {
-                                    InpaintModel.ASCENT -> AscentEraser.erase(page, missing, texts, outlines)
                                     InpaintModel.HAYAI_NANO -> HayaiEraser.erase(page, missing, texts, outlines)
                                     InpaintModel.OPENCV -> false
                                 }.also { // KMK

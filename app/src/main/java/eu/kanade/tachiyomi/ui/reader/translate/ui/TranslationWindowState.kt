@@ -28,8 +28,13 @@ object TranslationWindowState {
     /** Bounds of the drawn circle in window pixels. */
     val selections = MutableSharedFlow<RectF>(extraBufferCapacity = 8)
 
-    /** A circled area that is still being read and translated; drawn as a glow until it is done. */
-    data class PendingMark(val id: Long, val bounds: RectF, val failed: Boolean = false)
+    /** A selected bubble: purple while processing, red on failure, gold during its successful redraw. */
+    data class PendingMark(
+        val id: Long,
+        val bounds: RectF,
+        val failed: Boolean = false,
+        val succeeded: Boolean = false,
+    )
 
     val pending = MutableStateFlow<List<PendingMark>>(emptyList())
     private var nextMarkId = 0L
@@ -41,7 +46,11 @@ object TranslationWindowState {
     }
 
     fun markFailed(id: Long) {
-        pending.value = pending.value.map { if (it.id == id) it.copy(failed = true) else it }
+        pending.value = pending.value.map { if (it.id == id) it.copy(failed = true, succeeded = false) else it }
+    }
+
+    fun markSucceeded(id: Long) {
+        pending.value = pending.value.map { if (it.id == id) it.copy(failed = false, succeeded = true) else it }
     }
 
     fun removePending(id: Long) {

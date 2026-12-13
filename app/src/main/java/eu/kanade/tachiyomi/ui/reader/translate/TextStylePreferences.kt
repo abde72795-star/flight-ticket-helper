@@ -146,8 +146,7 @@ class TextStylePreferences(
             opacity = opacity().get(),
             constrainTextToBubble = constrainTextToBubble().get(),
             restoreBackground = true, // KMK: background restoration is always on
-            inpaint = InpaintModel.fromId(inpaintModel().get())
-                .takeIf { it.isAvailable() }?.id ?: InpaintModel.OPENCV.id, // KMK
+            inpaint = InpaintModel.fromId(inpaintModel().get()).id, // KMK
         )
     }
 

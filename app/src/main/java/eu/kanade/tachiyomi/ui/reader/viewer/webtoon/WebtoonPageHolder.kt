@@ -166,6 +166,7 @@ class WebtoonPageHolder(
                         if (failure != null) {
                             failed = true
                         } else if (this@WebtoonPageHolder.page?.status == Page.State.Ready) {
+                            TranslationWindowState.markSucceeded(mark)
                             setImage()
                         }
                     } finally {

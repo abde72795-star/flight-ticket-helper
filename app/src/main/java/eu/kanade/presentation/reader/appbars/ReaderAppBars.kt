@@ -334,16 +334,12 @@ fun ReaderAppBars(
       }
 
       // KMK -->
-      // Translate + retry sit on the screen's right edge; the free-selection shortcut takes the left edge.
+      // Free selection is stacked directly above Translate on the same right-hand edge.
       val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
       val atTop = navBarType != NavBarType.Bottom
       val rightAlignment = when {
           atTop -> if (rtl) Alignment.TopStart else Alignment.TopEnd
           else -> if (rtl) Alignment.BottomStart else Alignment.BottomEnd
-      }
-      val leftAlignment = when {
-          atTop -> if (rtl) Alignment.TopEnd else Alignment.TopStart
-          else -> if (rtl) Alignment.BottomEnd else Alignment.BottomStart
       }
       val edgePadding = if (atTop) {
           androidx.compose.foundation.layout.PaddingValues(start = 8.dp, end = 8.dp, top = 42.dp)
@@ -356,21 +352,19 @@ fun ReaderAppBars(
           exit = fadeOut(animationSpec = readerBarsFadeAnimationSpec),
           modifier = Modifier.align(rightAlignment).padding(edgePadding),
       ) {
-          Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(3.dp),
+          Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(3.dp),
           ) {
-              TranslationFloatingButton()
-              TranslationRetryButton(currentPage)
+              FreeSelectButton()
+              Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(3.dp),
+              ) {
+                  TranslationFloatingButton()
+                  TranslationRetryButton(currentPage)
+              }
           }
-      }
-      AnimatedVisibility(
-          visible = visible,
-          enter = fadeIn(animationSpec = readerBarsFadeAnimationSpec),
-          exit = fadeOut(animationSpec = readerBarsFadeAnimationSpec),
-          modifier = Modifier.align(leftAlignment).padding(edgePadding),
-      ) {
-          FreeSelectButton()
       }
       // KMK <--
     }
@@ -379,9 +373,8 @@ fun ReaderAppBars(
 
 // KMK -->
 /**
- * Shortcut for "free selection": circle a bubble and only that bubble is translated. It wears the theme colour,
- * turns gold while waiting for the circle or while a circled area is being translated, then goes back.
- * Failures are already shown by the translation indicator, so nothing is repeated here.
+ * Free-selection shortcut: keeps the original Gesture glyph and tap behaviour, changing only its housing to a square.
+ * The drawn region uses purple/gold/red neon states while the selected bubble is processed.
  */
 @Composable
 private fun FreeSelectButton() {
@@ -413,9 +406,9 @@ private fun FreeSelectButton() {
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier.size(32.dp).clip(CircleShape)
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
                 .background(Color.White.copy(alpha = 0.16f))
-                .border(1.dp, tint.copy(alpha = if (busy) 0.85f else 0.35f), CircleShape),
+                .border(1.dp, tint.copy(alpha = if (busy) 0.85f else 0.35f), RoundedCornerShape(8.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(

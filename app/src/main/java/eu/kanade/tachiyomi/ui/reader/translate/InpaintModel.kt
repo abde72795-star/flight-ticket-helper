@@ -15,7 +15,7 @@ enum class InpaintModel(val id: String, val label: String) {
     companion object {
         /** LaMa was removed: every older model selection moves to Hayai Nano. */
         fun fromId(id: String) = when (id) {
-            "lama", "manga_lama", "hayai", "mat", "aot_gan" -> HAYAI_NANO
+            "lama", "manga_lama", "hayai", "mat", "aot_gan", "ascent" -> HAYAI_NANO
             else -> entries.firstOrNull { it.id == id } ?: OPENCV
         }
     }

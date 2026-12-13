@@ -57,26 +57,36 @@ private fun SelectionGlow() {
             origin[1] = position.y
         },
     ) {
-        val corner = CornerRadius(18.dp.toPx())
         marks.forEach { mark ->
-            val first = if (mark.failed) Color(0xFFFF5252) else Color(0xFF7C4DFF)
-            val second = if (mark.failed) Color(0xFFFF5252) else Color(0xFF00E5FF)
+            val (first, second) = when {
+                mark.failed -> Color(0xFFFF3D4F) to Color(0xFFFF8A80)
+                mark.succeeded -> Color(0xFFFFC533) to Color(0xFFFFF1A8)
+                else -> Color(0xFF8B4DFF) to Color(0xFFD39BFF)
+            }
             val topLeft = Offset(mark.bounds.left - origin[0], mark.bounds.top - origin[1])
             val area = Size(mark.bounds.width(), mark.bounds.height())
+            val markCorner = CornerRadius(minOf(area.width, area.height).coerceAtLeast(0f) * 0.10f)
             for (ring in 3 downTo 1) {
                 val grow = ring * 5.dp.toPx()
                 drawRoundRect(
-                    color = first.copy(alpha = 0.10f * pulse),
+                    color = first.copy(alpha = 0.12f * pulse),
                     topLeft = topLeft - Offset(grow, grow),
                     size = Size(area.width + 2 * grow, area.height + 2 * grow),
-                    cornerRadius = corner,
+                    cornerRadius = markCorner,
                 )
             }
+            drawRoundRect(
+                color = first.copy(alpha = 0.30f * pulse),
+                topLeft = topLeft,
+                size = area,
+                cornerRadius = markCorner,
+                style = Stroke(width = 8.dp.toPx()),
+            )
             drawRoundRect(
                 brush = Brush.linearGradient(listOf(first, second)),
                 topLeft = topLeft,
                 size = area,
-                cornerRadius = corner,
+                cornerRadius = markCorner,
                 alpha = pulse,
                 style = Stroke(width = 3.dp.toPx()),
             )
@@ -92,6 +102,12 @@ fun SelectionOverlay() {
     if (!selecting) return
     val points = remember { mutableStateListOf<Offset>() }
     val origin = remember { floatArrayOf(0f, 0f) }
+    val drawPulse by rememberInfiniteTransition(label = "selectionDrawGlow").animateFloat(
+        initialValue = 0.62f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(780), RepeatMode.Reverse),
+        label = "selectionDrawPulse",
+    )
     BackHandler { TranslationWindowState.selecting.value = false }
     Box(
         Modifier.fillMaxSize()
@@ -128,15 +144,61 @@ fun SelectionOverlay() {
     ) {
         Canvas(Modifier.fillMaxSize()) {
             if (points.size > 1) {
+                // Quadratic mid-point smoothing removes sharp corners from raw finger samples.
                 val path = Path().apply {
                     moveTo(points.first().x, points.first().y)
-                    points.drop(1).forEach { lineTo(it.x, it.y) }
+                    if (points.size == 2) {
+                        lineTo(points.last().x, points.last().y)
+                    } else {
+                        for (index in 1 until points.lastIndex) {
+                            val current = points[index]
+                            val next = points[index + 1]
+                            val midpoint = Offset(
+                                (current.x + next.x) * 0.5f,
+                                (current.y + next.y) * 0.5f,
+                            )
+                            quadraticTo(current.x, current.y, midpoint.x, midpoint.y)
+                        }
+                        lineTo(points.last().x, points.last().y)
+                    }
                 }
-                drawPath(path, Color(0xFF00E5FF), style = Stroke(width = 4.dp.toPx()))
+                val gold = Brush.linearGradient(
+                    colors = listOf(Color(0xFFFFE69A), Color(0xFFFFB800), Color(0xFFFFF4C2)),
+                    start = points.first(),
+                    end = points.last(),
+                )
+                drawPath(
+                    path,
+                    color = Color(0xFFFFC43D).copy(alpha = 0.27f * drawPulse),
+                    style = Stroke(
+                        width = 14.dp.toPx(),
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                    ),
+                )
+                drawPath(
+                    path,
+                    brush = gold,
+                    alpha = drawPulse,
+                    style = Stroke(
+                        width = 4.dp.toPx(),
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                    ),
+                )
+                drawPath(
+                    path,
+                    color = Color.White.copy(alpha = 0.68f * drawPulse),
+                    style = Stroke(
+                        width = 1.1.dp.toPx(),
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                    ),
+                )
             }
         }
         Text(
-            "ارسم دائرة حول الفقاعة · اضغط هنا للإلغاء",
+            "ارسم حول الفقاعة لتحديدها · اضغط هنا للإلغاء",
             color = Color.White,
             fontSize = 13.sp,
             modifier = Modifier.align(Alignment.TopCenter)
