@@ -521,9 +521,10 @@ private fun TranslationRetryButton(currentPage: Int) {
     val retrying by TranslationWindowState.retrying.collectAsState()
     val retryCompleted by TranslationWindowState.retryCompleted.collectAsState()
     val status by PageTranslationService.status.collectAsState()
+    val lookaheadInProgress by PageTranslationService.lookaheadInProgress.collectAsState()
     var menuExpanded by remember { mutableStateOf(false) }
-    val scanning = retrying || status is PageTranslationService.Status.Working
-    val successVisible = retryCompleted && !scanning
+    val successVisible = retryCompleted
+    val scanning = !successVisible && (retrying || status is PageTranslationService.Status.Working || lookaheadInProgress > 0)
     val tint = when {
         scanning -> Color(0xFFB88AFF)
         successVisible -> Color(0xFF35D07F)
@@ -592,6 +593,7 @@ private fun TranslationFloatingButton() {
     val translationEnabled by preferences.enabled().collectAsState()
     val status by PageTranslationService.status.collectAsState()
     val retrying by TranslationWindowState.retrying.collectAsState()
+    val lookaheadInProgress by PageTranslationService.lookaheadInProgress.collectAsState()
     val ocrEngine by preferences.ocrEngine().collectAsState()
     var ocrMenuExpanded by remember { mutableStateOf(false) }
     val ocrEngines = listOf(
@@ -601,8 +603,9 @@ private fun TranslationFloatingButton() {
         OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
         OcrEngineMode.MLKIT.id to "Google ML Kit · محلي",
     )
-    val working = translationEnabled && (status is PageTranslationService.Status.Working || retrying)
-    val completed = translationEnabled && status is PageTranslationService.Status.Done
+    val working = translationEnabled &&
+        (status is PageTranslationService.Status.Working || retrying || lookaheadInProgress > 0)
+    val completed = translationEnabled && status is PageTranslationService.Status.Done && lookaheadInProgress == 0
     val failed = status is PageTranslationService.Status.Failed
     val failureMessage = (status as? PageTranslationService.Status.Failed)?.message.orEmpty()
     val compactFailure = when {

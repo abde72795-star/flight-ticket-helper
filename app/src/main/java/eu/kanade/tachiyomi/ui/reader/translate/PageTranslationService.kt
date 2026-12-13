@@ -486,6 +486,11 @@ object PageTranslationService {
 
     private val running = MutableStateFlow(0)
 
+    // Counts lookahead page jobs without polluting the visible-page status. The reader toolbar uses
+    // this to keep its scanner active while the chapter reserve is being prepared in the background.
+    private val _lookaheadInProgress = MutableStateFlow(0)
+    val lookaheadInProgress: StateFlow<Int> = _lookaheadInProgress
+
     private val noTextPages = ConcurrentHashMap.newKeySet<String>()
 
     // KMK -->
@@ -525,9 +530,14 @@ object PageTranslationService {
     /** Translate a page the reader has not reached yet, without touching the reader status. */
     suspend fun pretranslate(bytes: ByteArray, seriesId: Long?, scan: Scan, priority: () -> Int) {
         if (!preferences.enabled().get() || bytes.isEmpty()) return
-        // KMK: diagnostics no longer stop reading ahead; the report of a page read ahead is kept for when it is reached.
-        val result = translateBytes(bytes, publishStatus = false, seriesId = seriesId, priority = priority, scan = scan)
-        if (result != null) scan.onRecognised(true)
+        _lookaheadInProgress.update { it + 1 }
+        try {
+            // Diagnostics never stop reading ahead; each report is kept until that page is reached.
+            val result = translateBytes(bytes, publishStatus = false, seriesId = seriesId, priority = priority, scan = scan)
+            if (result != null) scan.onRecognised(true)
+        } finally {
+            _lookaheadInProgress.update { (it - 1).coerceAtLeast(0) }
+        }
     }
     // KMK <--
 

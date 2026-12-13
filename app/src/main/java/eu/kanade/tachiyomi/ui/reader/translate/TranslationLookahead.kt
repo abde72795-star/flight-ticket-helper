@@ -19,10 +19,10 @@ import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.injectLazy
 
 /**
- * Translates the chapter ahead of the reader in fixed page pairs (1-2, 3-4, ...), each pair finished before
- * the next starts, through to the end of the chapter and into the next one. Blank pages are skipped without
- * OCR. Scheduling of the OCR strength is selectable: sequential first-two-page quick OCR, or hybrid
- * quick-lookahead OCR with accurate recovery for pages the quick pass reads as empty.
+ * Keeps a continuous translation reserve ahead of the reader: every remaining page of the active chapter,
+ * then the first page of the next chapter. Work already scheduled is allowed to finish when the reader moves;
+ * the latest position is queued and handled next. Blank pages are skipped without OCR. Ascent's configured
+ * OCR schedule and engine routing remain authoritative.
  */
 class TranslationLookahead(
     private val scope: CoroutineScope,
@@ -38,9 +38,6 @@ class TranslationLookahead(
     /** Pages that already had their strong reading, as (chapter id, page index). */
     private val readStrongly = HashSet<Pair<Long?, Int>>()
 
-    @Volatile
-    private var latest: Request? = null
-
     init {
         scope.launch(Dispatchers.IO) {
             for (request in requests) process(request)
@@ -50,7 +47,6 @@ class TranslationLookahead(
     fun onPageSelected(page: ReaderPage, next: ReaderChapter?) {
         PageOrder.moveTo(page.chapter.chapter.id, page.index, next?.chapter?.id)
         val request = Request(page, next)
-        latest = request
         requests.trySend(request)
     }
 
@@ -60,19 +56,17 @@ class TranslationLookahead(
         val current = request.page.chapter
         val pages = current.pages ?: return
         val mode = OcrScheduleMode.fromId(preferences.ocrScheduleMode().get())
-        // Pages go in fixed pairs: 1-2 first, then 3-4, then 5-6 ... Each pair is read, translated, erased and
-        // drawn before the next one starts, and the work carries on to the end of the chapter (then into the
-        // next one) while the reader reads, so pages are ready before they are reached. The page on screen is
-        // handled by its own holder; pages already passed are not redone.
+        // Work the current chapter's remaining pages in pairs, then reserve the first page of the next chapter.
+        // A new page selection updates PageOrder immediately but never cancels this reserve-building pass.
+        // The conflated channel keeps only the newest position to process after this pass finishes.
         val here = request.page.index
         val firstPair = here - here % 2
         val ahead = (firstPair until pages.size).filter { it > here }.map { false to it }
-        val next = if (request.next == null) emptyList() else (0 until NEXT_CHAPTER_PAGES).map { true to it }
+        val next = if (request.next == null) emptyList() else listOf(true to 0)
         val pairs = (firstPair until pages.size step 2).map { pairStart ->
             ahead.filter { (_, index) -> index == pairStart || index == pairStart + 1 }
         }.filter { it.isNotEmpty() } + next.chunked(PAIR)
         for (pair in pairs) {
-            if (latest !== request) return
             val loaded = coroutineScope {
                 pair.map { (inNext, index) -> async(Dispatchers.IO) {
                     val chapter = if (inNext) request.next else current
@@ -100,7 +94,7 @@ class TranslationLookahead(
                 quick && !outcome.blank && outcome.found != true &&
                     (target.chapter.chapter.id to target.index) !in readStrongly
             }.map { it.first }
-            if (misses.isNotEmpty() && latest === request) {
+            if (misses.isNotEmpty()) {
                 coroutineScope {
                     misses.map { target -> async(Dispatchers.IO) {
                         val outcome = read(target, ACCURATE_LEVEL, final = true, quick = false) {
@@ -117,7 +111,19 @@ class TranslationLookahead(
     private class Outcome(val found: Boolean?, val blank: Boolean)
 
     private suspend fun load(chapter: ReaderChapter, index: Int, inNext: Boolean): Target? = try {
-        if (inNext) preload(chapter)
+        if (inNext) {
+            preload(chapter)
+            // preload() can return immediately when the chapter is already Loading. Wait for the same
+            // chapter object to finish, rather than silently skipping its first page and losing the reserve.
+            if (chapter.state !is ReaderChapter.State.Loaded) {
+                val state = withTimeoutOrNull(CHAPTER_LOAD_TIMEOUT_MS) {
+                    chapter.stateFlow.first {
+                        it is ReaderChapter.State.Loaded || it is ReaderChapter.State.Error
+                    }
+                }
+                if (state !is ReaderChapter.State.Loaded) return null
+            }
+        }
         chapter.pages?.getOrNull(index)?.takeIf { awaitReady(it) }?.let { Target(chapter, it, index) }
     } catch (e: CancellationException) {
         throw e
@@ -167,7 +173,8 @@ class TranslationLookahead(
         const val LOAD_TIMEOUT_MS = 20_000L
         const val QUICK_PAGES = 2
         const val PAIR = 2
-        const val NEXT_CHAPTER_PAGES = 4
+        const val NEXT_CHAPTER_PAGES = 1
+        const val CHAPTER_LOAD_TIMEOUT_MS = 45_000L
         const val QUICK_LEVEL = 0
         const val ACCURATE_LEVEL = 2
     }
