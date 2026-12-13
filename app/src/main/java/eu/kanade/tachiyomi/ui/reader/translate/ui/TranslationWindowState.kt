@@ -68,5 +68,10 @@ object TranslationWindowState {
         retrying.value = false
         retryCompleted.value = success
     }
+
+    /** Clears the one-second success acknowledgement on the retry button. */
+    fun clearRetryCompleted() {
+        retryCompleted.value = false
+    }
 }
 // KMK <--
