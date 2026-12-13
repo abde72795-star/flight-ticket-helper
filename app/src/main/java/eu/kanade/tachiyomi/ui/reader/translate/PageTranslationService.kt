@@ -294,47 +294,55 @@ object PageTranslationService {
                 corners = pageOutline,
             )
 
-            // When the chosen translation provider uses vision, it receives only this selected crop,
-            // never a full-page strip containing unrelated speech bubbles.
-            val visionPadX = (width * 0.08f).toInt()
-            val visionPadY = (height * 0.08f).toInt()
-            val visionLeft = (x - visionPadX).coerceAtLeast(0)
-            val visionTop = (y - visionPadY).coerceAtLeast(0)
-            val visionRight = (x + width + visionPadX).coerceAtMost(bitmap.width)
-            val visionBottom = (y + height + visionPadY).coerceAtMost(bitmap.height)
-            val visionWidth = visionRight - visionLeft
-            val visionHeight = visionBottom - visionTop
-            val visionScale = min(1f, VISION_MAX_SIDE.toFloat() / max(visionWidth, visionHeight))
-            val visionBitmap = Bitmap.createBitmap(
-                bitmap,
-                visionLeft,
-                visionTop,
-                visionWidth,
-                visionHeight,
-                Matrix().apply { setScale(visionScale, visionScale) },
-                true,
-            )
-            val visionBlock = block.copy(
-                box = Rect(
-                    ((block.box.left - visionLeft) * visionScale).toInt(),
-                    ((block.box.top - visionTop) * visionScale).toInt(),
-                    ((block.box.right - visionLeft) * visionScale).toInt(),
-                    ((block.box.bottom - visionTop) * visionScale).toInt(),
-                ),
-                corners = block.corners.mapIndexed { index, value ->
-                    (value - if (index % 2 == 0) visionLeft.toFloat() else visionTop.toFloat()) * visionScale
-                },
-            )
-            val translated = try {
-                translateAll(
-                    visionBitmap,
-                    listOf(visionBlock),
-                    listOf(LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(text), source)),
-                    source,
-                    target,
-                ).texts.firstOrNull().orEmpty()
-            } finally {
-                visionBitmap.recycle()
+            val textToTranslate = LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(text), source)
+            val wantsVision = preferences.engine().get() == TranslationEngine.AI.id &&
+                preferences.visionEnabled().get()
+            val translated = if (!wantsVision) {
+                // Text-only providers need no image copy at all.
+                translateAll(bitmap, listOf(block), listOf(textToTranslate), source, target)
+                    .texts.firstOrNull().orEmpty()
+            } else {
+                // Vision providers receive only this selected crop, never an unrelated page strip.
+                val visionPadX = (width * 0.08f).toInt()
+                val visionPadY = (height * 0.08f).toInt()
+                val visionLeft = (x - visionPadX).coerceAtLeast(0)
+                val visionTop = (y - visionPadY).coerceAtLeast(0)
+                val visionRight = (x + width + visionPadX).coerceAtMost(bitmap.width)
+                val visionBottom = (y + height + visionPadY).coerceAtMost(bitmap.height)
+                val visionWidth = visionRight - visionLeft
+                val visionHeight = visionBottom - visionTop
+                val visionScale = min(1f, VISION_MAX_SIDE.toFloat() / max(visionWidth, visionHeight))
+                val visionBitmap = Bitmap.createBitmap(
+                    bitmap,
+                    visionLeft,
+                    visionTop,
+                    visionWidth,
+                    visionHeight,
+                    Matrix().apply { setScale(visionScale, visionScale) },
+                    true,
+                )
+                val visionBlock = block.copy(
+                    box = Rect(
+                        ((block.box.left - visionLeft) * visionScale).toInt(),
+                        ((block.box.top - visionTop) * visionScale).toInt(),
+                        ((block.box.right - visionLeft) * visionScale).toInt(),
+                        ((block.box.bottom - visionTop) * visionScale).toInt(),
+                    ),
+                    corners = block.corners.mapIndexed { index, value ->
+                        (value - if (index % 2 == 0) visionLeft.toFloat() else visionTop.toFloat()) * visionScale
+                    },
+                )
+                try {
+                    translateAll(
+                        visionBitmap,
+                        listOf(visionBlock),
+                        listOf(textToTranslate),
+                        source,
+                        target,
+                    ).texts.firstOrNull().orEmpty()
+                } finally {
+                    visionBitmap.recycle()
+                }
             }
             if (translated.isBlank()) return RegionResult(null, "المترجم أعاد ردا فارغا")
 
