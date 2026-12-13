@@ -41,6 +41,7 @@ import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationLookahead
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerViewer
@@ -244,6 +245,12 @@ class ReaderViewModel @JvmOverloads constructor(
 
     // KMK -->
     private val translationLookahead by lazy { TranslationLookahead(viewModelScope, ::preload) }
+
+    /** Reading ahead and the OCR models stand down while the reader is not on screen. */
+    fun onReaderVisible(visible: Boolean) {
+        translationLookahead.setVisible(visible)
+        PageTranslationService.onReaderVisible(visible)
+    }
     // KMK <--
 
     /**

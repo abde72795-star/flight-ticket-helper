@@ -543,6 +543,18 @@ class ReaderActivity : BaseActivity() {
         readingModeToast?.cancel()
     }
 
+    // KMK -->
+    override fun onStart() {
+        super.onStart()
+        viewModel.onReaderVisible(true)
+    }
+
+    override fun onStop() {
+        viewModel.onReaderVisible(false)
+        super.onStop()
+    }
+    // KMK <--
+
     override fun onPause() {
         lifecycleScope.launchNonCancellable {
             viewModel.updateHistory()

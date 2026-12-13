@@ -2,9 +2,15 @@ package eu.kanade.tachiyomi.ui.reader.translate
 
 // KMK -->
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -74,6 +80,23 @@ internal object UncertainTextDetector {
 /** A crop of the original page and how to bring its readings back to page coordinates. */
 internal class TextCrop(val bitmap: Bitmap, val left: Int, val top: Int, val factor: Float, val original: Rect) {
     fun recycle() = bitmap.recycle()
+
+    /** A copy turned by minus [angle] degrees, so a tilted line lies level for the reader (Ascent's level look). */
+    fun levelled(angle: Float): Bitmap {
+        val matrix = Matrix().apply { postRotate(-angle) }
+        val bounds = RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat()).also { matrix.mapRect(it) }
+        val turned = Bitmap.createBitmap(
+            ceil(bounds.width()).toInt().coerceAtLeast(1),
+            ceil(bounds.height()).toInt().coerceAtLeast(1),
+            Bitmap.Config.ARGB_8888,
+        )
+        // The corners the turn uncovers take the colour of the crop's own corner, not black.
+        val canvas = Canvas(turned)
+        canvas.drawColor(bitmap.getPixel(0, 0))
+        matrix.postTranslate(-bounds.left, -bounds.top)
+        canvas.drawBitmap(bitmap, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
+        return turned
+    }
 
     /** Page-space copy of a line read in this crop, using the shared affine coordinate mapper. */
     fun toPage(line: TextBlock): TextBlock {
@@ -283,9 +306,17 @@ internal class CloserLook(
                 val entry: CloserLookEntry = try {
                     val area = TextRegionExtractor.area(line, boxes, page.width, page.height) ?: continue
                     crop = TextRegionExtractor.extract(page, area, line.box, maxPixels)
-                    val read = secondary.recognise(crop.bitmap, language)
-                        .filter { it.text.isNotBlank() }
-                        .map { crop.toPage(it) }
+                    // A line tilted by 4 to 50 degrees is turned level first; its places then mean nothing on the
+                    // page, so only its words and confidence are used and the line keeps its own box.
+                    val turned = abs(line.angle) in LEVEL_MIN..LEVEL_MAX
+                    val level = if (turned) crop.levelled(line.angle) else null
+                    val read = try {
+                        secondary.recognise(level ?: crop.bitmap, language)
+                            .filter { it.text.isNotBlank() }
+                            .let { found -> if (turned) found else found.map { crop.toPage(it) } }
+                    } finally {
+                        level?.recycle()
+                    }
                     val text = read.joinToString(" ") { it.text.trim() }
                     val confidence = read.mapNotNull { it.confidence?.takeIf(Float::isFinite) }.minOrNull() ?: 0f
                     val script = UncertainTextDetector.scriptOf(line, language)
@@ -294,7 +325,7 @@ internal class CloserLook(
                     if (at >= 0) {
                         if (decision == CloserLookDecision.TAKEN) {
                             val union = Rect(read.first().box).apply { read.forEach { union(it.box) } }
-                            val longer = text.filter { it.isLetterOrDigit() }.length > line.text.filter { it.isLetterOrDigit() }.length
+                            val longer = !turned && text.filter { it.isLetterOrDigit() }.length > line.text.filter { it.isLetterOrDigit() }.length
                             result[at] = if (longer) {
                                 line.copy(text = text, confidence = confidence, box = union, angle = read.first().angle, corners = read.first().corners)
                             } else {
@@ -331,6 +362,10 @@ internal class CloserLook(
     companion object {
         const val MAX_REGIONS = 12
         const val ROUNDS = 2
+
+        /** Tilts, in degrees, that Ascent turns level before reading again. */
+        const val LEVEL_MIN = 4f
+        const val LEVEL_MAX = 50f
     }
 }
 // KMK <--

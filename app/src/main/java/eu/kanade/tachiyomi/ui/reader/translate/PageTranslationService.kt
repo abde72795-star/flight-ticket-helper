@@ -159,6 +159,33 @@ object PageTranslationService {
     // KMK -->
     /** Runs the page analysis beside OCR. */
     private val analysisScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    // KMK -->
+    @Volatile private var readerVisible = true
+    private var idleRelease: kotlinx.coroutines.Job? = null
+
+    /**
+     * Called as the reader goes out of or comes back into sight. Once it has been out of sight and nothing is
+     * being read, the OCR and eraser models are released, so the app no longer holds their memory and threads.
+     */
+    @Synchronized
+    fun onReaderVisible(visible: Boolean) {
+        readerVisible = visible
+        idleRelease?.cancel()
+        if (visible) return
+        idleRelease = analysisScope.launch {
+            repeat(IDLE_RELEASE_TRIES) {
+                delay(IDLE_RELEASE_STEP_MS)
+                if (readerVisible) return@launch
+                if (running.value == 0 && _lookaheadInProgress.value == 0) {
+                    PaddleOcrEngine.releaseForMemoryPressure("reader out of sight")
+                    HayaiEraser.release()
+                    return@launch
+                }
+            }
+        }
+    }
+    // KMK <--
     // KMK <--
 
     /** Bubbles the reader circled by hand, kept per page image and target language. */
@@ -1740,6 +1767,8 @@ object PageTranslationService {
 
     private const val OCR_LEVEL_FAST = 0 // KMK
     private const val OCR_LEVEL_ACCURATE = 2 // KMK
+    private const val IDLE_RELEASE_STEP_MS = 10_000L // KMK
+    private const val IDLE_RELEASE_TRIES = 12 // KMK
     private const val MAX_PIXELS = 40_000_000L
     private const val BLOCKS_CACHE_BYTES = 32L * 1024 * 1024
     private const val MAX_RETRY_PIXELS = 12_000_000L

@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -33,6 +34,9 @@ class TranslationLookahead(
     private class Target(val chapter: ReaderChapter, val page: ReaderPage, val index: Int)
 
     private val requests = Channel<Request>(Channel.CONFLATED)
+
+    /** False while the reader is out of sight: reading ahead waits, so the phone is not kept busy in the background. */
+    private val visible = MutableStateFlow(true)
     private val preferences: TranslationPreferences by injectLazy()
 
     /** Pages that already had their strong reading, as (chapter id, page index). */
@@ -44,6 +48,11 @@ class TranslationLookahead(
         }
     }
 
+    /** Pauses or resumes reading ahead; work already started finishes, the next page waits. */
+    fun setVisible(value: Boolean) {
+        visible.value = value
+    }
+
     fun onPageSelected(page: ReaderPage, next: ReaderChapter?) {
         PageOrder.moveTo(page.chapter.chapter.id, page.index, next?.chapter?.id)
         val request = Request(page, next)
@@ -52,6 +61,7 @@ class TranslationLookahead(
 
     private suspend fun process(request: Request) {
         // KMK: OCR diagnostics no longer switch reading ahead off; each page keeps its report until it is reached.
+        visible.first { it }
         if (!preferences.enabled().get()) return
         val current = request.page.chapter
         val pages = current.pages ?: return
@@ -67,6 +77,7 @@ class TranslationLookahead(
             ahead.filter { (_, index) -> index == pairStart || index == pairStart + 1 }
         }.filter { it.isNotEmpty() } + next.chunked(PAIR)
         for (pair in pairs) {
+            visible.first { it }
             val loaded = coroutineScope {
                 pair.map { (inNext, index) -> async(Dispatchers.IO) {
                     val chapter = if (inNext) request.next else current
