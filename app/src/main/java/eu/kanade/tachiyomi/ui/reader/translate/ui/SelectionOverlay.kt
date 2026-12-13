@@ -36,7 +36,6 @@ import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import eu.kanade.tachiyomi.R
-import kotlin.math.max
 import kotlin.math.roundToInt
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -79,12 +78,13 @@ private fun SelectionGlow() {
             val width = mark.bounds.width().coerceAtLeast(1f)
             val height = mark.bounds.height().coerceAtLeast(1f)
 
-            // The supplied square rune frame follows the freehand region while keeping its own proportions.
-            val diameter = max(width, height) * 1.14f
+            // The supplied rune frame expands with the actual freehand bounds, including rectangles.
+            val markerWidth = width + 28.dp.toPx()
+            val markerHeight = height + 28.dp.toPx()
             val centerX = left + width / 2f
             val centerY = top + height / 2f
-            val baseLeft = centerX - diameter / 2f
-            val baseTop = centerY - diameter / 2f
+            val baseLeft = centerX - markerWidth / 2f
+            val baseTop = centerY - markerHeight / 2f
 
             // Only the surrounding aura breathes; the original marker image stays at full opacity.
             for (ring in 3 downTo 1) {
@@ -96,8 +96,8 @@ private fun SelectionGlow() {
                         (baseTop - grow).roundToInt(),
                     ),
                     dstSize = IntSize(
-                        (diameter + grow * 2).roundToInt().coerceAtLeast(1),
-                        (diameter + grow * 2).roundToInt().coerceAtLeast(1),
+                        (markerWidth + grow * 2).roundToInt().coerceAtLeast(1),
+                        (markerHeight + grow * 2).roundToInt().coerceAtLeast(1),
                     ),
                     alpha = 0.045f * ring * pulse,
                 )
@@ -105,7 +105,7 @@ private fun SelectionGlow() {
             drawImage(
                 image = marker,
                 dstOffset = IntOffset(baseLeft.roundToInt(), baseTop.roundToInt()),
-                dstSize = IntSize(diameter.roundToInt().coerceAtLeast(1), diameter.roundToInt().coerceAtLeast(1)),
+                dstSize = IntSize(markerWidth.roundToInt().coerceAtLeast(1), markerHeight.roundToInt().coerceAtLeast(1)),
                 alpha = 1f,
             )
         }
