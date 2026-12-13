@@ -32,7 +32,9 @@ internal object AscentEraser {
     private const val PALETTE_SEPARATION = 120
     private const val RESIDUAL_INK_DISTANCE = 160
     private const val MIN_BORDER_SAMPLES = 12
-    private const val MAX_BACKGROUND_COLOURS = 5
+    private const val MAX_BACKGROUND_COLOURS = 7
+    private const val MAX_CONTEXT_SAMPLES = 6_000
+    private const val LOCAL_BLUR_PASSES = 3
     private const val MAX_INK_COLOURS = 3
     private const val MIN_MASK_PIXELS = 3
     private const val MAX_MASK_SHARE = 0.72f
@@ -121,9 +123,25 @@ internal object AscentEraser {
                 return false
             }
 
-            val borderSamples = collectBorderSamples(original, width, height)
-            if (borderSamples.size < MIN_BORDER_SAMPLES) {
-                collectInteriorSamples(original, width, height, zone, borderSamples)
+            // Sample a ring around the actual OCR geometry, not only the outside edge of its crop.
+            // This avoids borrowing ink/near-letter pixels and captures the bubble's local colour field.
+            val contextRadius = (scale * 1.05f).roundToInt().coerceIn(zoneRadius + 2, 48)
+            val contextSamples = collectGeometryRingSamples(
+                original,
+                width,
+                height,
+                geometry,
+                zone,
+                contextRadius,
+            )
+            val borderSamples = if (contextSamples.size >= MIN_BORDER_SAMPLES) {
+                contextSamples
+            } else {
+                collectBorderSamples(original, width, height).also { fallback ->
+                    if (fallback.size < MIN_BORDER_SAMPLES) {
+                        collectInteriorSamples(original, width, height, zone, fallback)
+                    }
+                }
             }
             val backgroundPalette = clusterColours(borderSamples, BACKGROUND_CLUSTER_DISTANCE)
                 .take(MAX_BACKGROUND_COLOURS)
@@ -233,11 +251,18 @@ internal object AscentEraser {
                 return false
             }
 
-            val reconstructed = reconstructPyramid(original, repairMask, width, height)
-            if (reconstructed == null) {
+            val pyramid = reconstructPyramid(original, repairMask, width, height)
+            if (pyramid == null) {
                 logSkip(bounds, "multiscale propagation had no trusted colour seeds")
                 return false
             }
+            // Preserve horizontal/vertical colour transitions from the safe pixels around the OCR mask.
+            // This repairs flat white bubbles and blue-white gradients without copying an adjacent glyph edge.
+            val localField = reconstructLocalBackground(original, pyramid, repairMask, width, height, scale)
+            // Blur the reconstructed field more in the interior of a text mask and less at its boundary.
+            val smoothed = blurReconstruction(localField, repairMask, width, height, LOCAL_BLUR_PASSES)
+            // Feather only the outer edge inside OCR's bounded context zone, so repairs blend into artwork.
+            val reconstructed = featherRepairBoundary(original, smoothed, repairMask, zone, width, height)
 
             // Ascent also has a post-pass for tiny residual connected specks. Keep it tightly bounded
             // to the OCR zone and only accept components matching the detected ink palette.
@@ -402,6 +427,36 @@ internal object AscentEraser {
                 samples.add(pixels[y * width + left])
                 samples.add(pixels[y * width + right])
             }
+        }
+        return samples
+    }
+
+
+    /**
+     * Collects background samples from a ring surrounding OCR geometry.
+     * The inner exclusion zone removes glyph edges and antialiasing; the outer limit avoids bubble borders
+     * and unrelated artwork. Samples are evenly capped to keep the operation inexpensive on phones.
+     */
+    private fun collectGeometryRingSamples(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        geometry: BooleanArray,
+        innerZone: BooleanArray,
+        outerRadius: Int,
+    ): MutableList<Int> {
+        val outer = dilateMask(geometry, width, height, outerRadius)
+        var ringCount = 0
+        for (index in outer.indices) if (outer[index] && !innerZone[index]) ringCount++
+        if (ringCount == 0) return mutableListOf()
+
+        val stride = max(1, ringCount / MAX_CONTEXT_SAMPLES)
+        val samples = ArrayList<Int>(min(MAX_CONTEXT_SAMPLES, ringCount))
+        var seen = 0
+        for (index in outer.indices) {
+            if (!outer[index] || innerZone[index]) continue
+            if (seen % stride == 0) samples.add(pixels[index])
+            seen++
         }
         return samples
     }
@@ -863,6 +918,235 @@ internal object AscentEraser {
             }
             for (index in repairMask.indices) if (repairMask[index]) level.colours[index] = next[index]
         }
+    }
+
+
+    /**
+     * Reconstructs masked pixels from opposing samples outside the glyph mask.
+     *
+     * Four directional rays estimate the local colour field. Opposing samples are interpolated by
+     * their distances, which retains horizontal and vertical gradients (for example blue fading to white).
+     * The multiscale pyramid is the fallback where a side is clipped or no clean sample exists.
+     */
+    internal fun reconstructLocalBackground(
+        original: IntArray,
+        pyramid: IntArray,
+        repairMask: BooleanArray,
+        width: Int,
+        height: Int,
+        textScale: Int,
+    ): IntArray {
+        require(original.size == width * height)
+        require(pyramid.size == original.size)
+        require(repairMask.size == original.size)
+
+        val output = pyramid.copyOf()
+        val minimumGap = (textScale * 0.12f).roundToInt().coerceIn(2, 6)
+        val maximumSearch = (textScale * 1.0f).roundToInt().coerceIn(10, 28)
+
+        for (index in repairMask.indices) {
+            if (!repairMask[index]) continue
+            val x = index % width
+            val y = index / width
+            val left = sampleRay(original, repairMask, width, height, x, y, -1, 0, minimumGap, maximumSearch)
+            val right = sampleRay(original, repairMask, width, height, x, y, 1, 0, minimumGap, maximumSearch)
+            val up = sampleRay(original, repairMask, width, height, x, y, 0, -1, minimumGap, maximumSearch)
+            val down = sampleRay(original, repairMask, width, height, x, y, 0, 1, minimumGap, maximumSearch)
+
+            val horizontal = interpolateSamples(left, right)
+            val vertical = interpolateSamples(up, down)
+            val local = when {
+                horizontal != null && vertical != null -> mixColour(horizontal, vertical, 0.5f)
+                horizontal != null -> horizontal
+                vertical != null -> vertical
+                else -> null
+            } ?: continue
+
+            val support = listOf(left, right, up, down).count { it != NO_SAMPLE }
+            val localWeight = when (support) {
+                4 -> 0.88f
+                3 -> 0.84f
+                2 -> 0.78f
+                else -> 0.62f
+            }
+            output[index] = mixColour(pyramid[index], local, localWeight)
+        }
+        return output
+    }
+
+    /** A packed directional sample: distance in the high 32 bits, ARGB in the low 32 bits. */
+    private const val NO_SAMPLE = 0L
+
+    private fun sampleRay(
+        pixels: IntArray,
+        repairMask: BooleanArray,
+        width: Int,
+        height: Int,
+        startX: Int,
+        startY: Int,
+        directionX: Int,
+        directionY: Int,
+        minimumGap: Int,
+        maximumSearch: Int,
+    ): Long {
+        val tangentX = -directionY
+        val tangentY = directionX
+        for (distance in minimumGap..maximumSearch) {
+            val x = startX + directionX * distance
+            val y = startY + directionY * distance
+            if (x !in 0 until width || y !in 0 until height) return NO_SAMPLE
+            val centreIndex = y * width + x
+            if (repairMask[centreIndex]) continue
+
+            // The centre sample has double weight; two tangent samples suppress isolated dots/halftone specks.
+            val centre = pixels[centreIndex]
+            var red = Color.red(centre) * 2
+            var green = Color.green(centre) * 2
+            var blue = Color.blue(centre) * 2
+            var totalWeight = 2
+            for (side in -1..1 step 2) {
+                val sx = x + tangentX * side
+                val sy = y + tangentY * side
+                if (sx !in 0 until width || sy !in 0 until height) continue
+                val sideIndex = sy * width + sx
+                if (repairMask[sideIndex]) continue
+                val colour = pixels[sideIndex]
+                red += Color.red(colour)
+                green += Color.green(colour)
+                blue += Color.blue(colour)
+                totalWeight++
+            }
+            val sampled = Color.rgb(red / totalWeight, green / totalWeight, blue / totalWeight)
+            return (distance.toLong() shl 32) or (sampled.toLong() and 0xFFFFFFFFL)
+        }
+        return NO_SAMPLE
+    }
+
+    private fun interpolateSamples(first: Long, second: Long): Int? {
+        if (first == NO_SAMPLE && second == NO_SAMPLE) return null
+        if (first == NO_SAMPLE) return second.toInt()
+        if (second == NO_SAMPLE) return first.toInt()
+        val firstDistance = (first ushr 32).toInt().coerceAtLeast(1)
+        val secondDistance = (second ushr 32).toInt().coerceAtLeast(1)
+        val fraction = firstDistance.toFloat() / (firstDistance + secondDistance)
+        return mixColour(first.toInt(), second.toInt(), fraction)
+    }
+
+    /**
+     * Applies a short Gaussian-like blur only inside the repair mask.
+     * Interior pixels receive a stronger blend; the outer mask row is left nearly sharp to protect edges.
+     */
+    internal fun blurReconstruction(
+        source: IntArray,
+        repairMask: BooleanArray,
+        width: Int,
+        height: Int,
+        passes: Int,
+    ): IntArray {
+        require(source.size == width * height)
+        require(repairMask.size == source.size)
+        var current = source.copyOf()
+        val weights = intArrayOf(1, 2, 3, 2, 1)
+
+        repeat(passes.coerceIn(0, 5)) {
+            val next = current.copyOf()
+            for (index in repairMask.indices) {
+                if (!repairMask[index]) continue
+                val x = index % width
+                val y = index / width
+                var red = 0L
+                var green = 0L
+                var blue = 0L
+                var total = 0L
+                var edge = false
+                for (dy in -2..2) {
+                    val ny = y + dy
+                    if (ny !in 0 until height) {
+                        edge = true
+                        continue
+                    }
+                    for (dx in -2..2) {
+                        val nx = x + dx
+                        if (nx !in 0 until width) {
+                            edge = true
+                            continue
+                        }
+                        val neighbour = ny * width + nx
+                        if (!repairMask[neighbour]) {
+                            edge = true
+                            continue
+                        }
+                        val weight = (weights[dx + 2] * weights[dy + 2]).toLong()
+                        val colour = current[neighbour]
+                        red += Color.red(colour).toLong() * weight
+                        green += Color.green(colour).toLong() * weight
+                        blue += Color.blue(colour).toLong() * weight
+                        total += weight
+                    }
+                }
+                if (total == 0L) continue
+                val blurred = Color.rgb(
+                    (red / total).toInt(),
+                    (green / total).toInt(),
+                    (blue / total).toInt(),
+                )
+                val amount = if (edge) 0.16f else 0.34f
+                next[index] = mixColour(current[index], blurred, amount)
+            }
+            current = next
+        }
+        return current
+    }
+
+    /**
+     * Fades reconstructed pixels into nearby unmasked artwork over two pixels, constrained to OCR's zone.
+     * The blend is intentionally small: it softens a seam without repainting a bubble outline or nearby ink.
+     */
+    private fun featherRepairBoundary(
+        original: IntArray,
+        reconstructed: IntArray,
+        repairMask: BooleanArray,
+        allowed: BooleanArray,
+        width: Int,
+        height: Int,
+    ): IntArray {
+        val expanded = dilateMask(repairMask, width, height, 2, allowed)
+        val output = reconstructed.copyOf()
+        for (index in expanded.indices) {
+            if (!expanded[index] || repairMask[index]) continue
+            val x = index % width
+            val y = index / width
+            var red = 0L
+            var green = 0L
+            var blue = 0L
+            var total = 0L
+            var nearestDistance = 3
+            for (dy in -2..2) for (dx in -2..2) {
+                val nx = x + dx
+                val ny = y + dy
+                if (nx !in 0 until width || ny !in 0 until height) continue
+                val neighbour = ny * width + nx
+                if (!repairMask[neighbour]) continue
+                val distance = max(abs(dx), abs(dy))
+                if (distance > 2) continue
+                nearestDistance = min(nearestDistance, distance)
+                val weight = (3 - distance).toLong()
+                val colour = reconstructed[neighbour]
+                red += Color.red(colour).toLong() * weight
+                green += Color.green(colour).toLong() * weight
+                blue += Color.blue(colour).toLong() * weight
+                total += weight
+            }
+            if (total == 0L) continue
+            val local = Color.rgb(
+                (red / total).toInt(),
+                (green / total).toInt(),
+                (blue / total).toInt(),
+            )
+            val amount = if (nearestDistance <= 1) 0.18f else 0.08f
+            output[index] = mixColour(original[index], local, amount)
+        }
+        return output
     }
 
     private fun mixColour(first: Int, second: Int, amount: Float): Int = Color.rgb(
