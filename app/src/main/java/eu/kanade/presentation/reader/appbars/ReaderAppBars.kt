@@ -11,7 +11,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +54,8 @@ import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
@@ -377,6 +378,45 @@ fun ReaderAppBars(
  * The drawn region uses purple/gold/red neon states while the selected bubble is processed.
  */
 @Composable
+private fun GlassToolHousing(tint: Color, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(9.dp)
+    Box(
+        modifier = Modifier.size(32.dp)
+            .shadow(8.dp, shape)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.22f),
+                        Color.White.copy(alpha = 0.10f),
+                        Color.Black.copy(alpha = 0.13f),
+                    ),
+                ),
+            )
+            .border(
+                1.dp,
+                Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.58f),
+                        tint.copy(alpha = 0.72f),
+                        Color.White.copy(alpha = 0.16f),
+                    ),
+                ),
+                shape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize()
+                .background(Color.White.copy(alpha = 0.035f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
 private fun FreeSelectButton() {
     val preferences = remember { Injekt.get<TranslationPreferences>() }
     val enabled by preferences.enabled().collectAsState()
@@ -405,12 +445,7 @@ private fun FreeSelectButton() {
         },
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
-                .background(Color.White.copy(alpha = 0.16f))
-                .border(1.dp, tint.copy(alpha = if (busy) 0.85f else 0.35f), RoundedCornerShape(8.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
+        GlassToolHousing(tint.copy(alpha = if (busy) 0.95f else 0.72f)) {
             Icon(
                 Icons.Outlined.Gesture,
                 contentDescription = "تحديد حر: ترجم فقاعة",
@@ -449,12 +484,7 @@ private fun TranslationRetryButton(currentPage: Int) {
             },
             contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier.size(32.dp).clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .border(1.dp, tint.copy(alpha = 0.3f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
+            GlassToolHousing(tint.copy(alpha = 0.78f)) {
                 if (retrying) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(23.dp),
@@ -533,11 +563,8 @@ private fun TranslationFloatingButton() {
                 },
                 contentAlignment = Alignment.Center,
             ) {
-            Box(
-                modifier = Modifier.size(32.dp).clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .border(1.dp, if (working) Color(0xFFB88AFF).copy(alpha = 0.85f) else tint.copy(alpha = 0.24f), CircleShape),
-                contentAlignment = Alignment.Center,
+            GlassToolHousing(
+                if (working) Color(0xFFD4AEFF) else tint.copy(alpha = 0.78f),
             ) {
                 if (working) {
                     CircularProgressIndicator(
