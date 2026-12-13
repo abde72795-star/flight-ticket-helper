@@ -258,7 +258,7 @@ internal object AscentEraser {
             }
             // Preserve horizontal/vertical colour transitions from the safe pixels around the OCR mask.
             // This repairs flat white bubbles and blue-white gradients without copying an adjacent glyph edge.
-            val localField = reconstructLocalBackground(original, pyramid, repairMask, width, height, scale)
+            val localField = reconstructLocalBackground(original, pyramid, repairMask, backgrounds, width, height, scale)
             // Blur the reconstructed field more in the interior of a text mask and less at its boundary.
             val smoothed = blurReconstruction(localField, repairMask, width, height, LOCAL_BLUR_PASSES)
             // Feather only the outer edge inside OCR's bounded context zone, so repairs blend into artwork.
@@ -932,6 +932,7 @@ internal object AscentEraser {
         original: IntArray,
         pyramid: IntArray,
         repairMask: BooleanArray,
+        backgroundPalette: List<Int>,
         width: Int,
         height: Int,
         textScale: Int,
@@ -939,6 +940,7 @@ internal object AscentEraser {
         require(original.size == width * height)
         require(pyramid.size == original.size)
         require(repairMask.size == original.size)
+        require(backgroundPalette.isNotEmpty())
 
         val output = pyramid.copyOf()
         val minimumGap = (textScale * 0.12f).roundToInt().coerceIn(2, 6)
@@ -948,10 +950,10 @@ internal object AscentEraser {
             if (!repairMask[index]) continue
             val x = index % width
             val y = index / width
-            val left = sampleRay(original, repairMask, width, height, x, y, -1, 0, minimumGap, maximumSearch)
-            val right = sampleRay(original, repairMask, width, height, x, y, 1, 0, minimumGap, maximumSearch)
-            val up = sampleRay(original, repairMask, width, height, x, y, 0, -1, minimumGap, maximumSearch)
-            val down = sampleRay(original, repairMask, width, height, x, y, 0, 1, minimumGap, maximumSearch)
+            val left = sampleRay(original, repairMask, backgroundPalette, width, height, x, y, -1, 0, minimumGap, maximumSearch)
+            val right = sampleRay(original, repairMask, backgroundPalette, width, height, x, y, 1, 0, minimumGap, maximumSearch)
+            val up = sampleRay(original, repairMask, backgroundPalette, width, height, x, y, 0, -1, minimumGap, maximumSearch)
+            val down = sampleRay(original, repairMask, backgroundPalette, width, height, x, y, 0, 1, minimumGap, maximumSearch)
 
             val horizontal = interpolateSamples(left, right)
             val vertical = interpolateSamples(up, down)
@@ -962,7 +964,10 @@ internal object AscentEraser {
                 else -> null
             } ?: continue
 
-            val support = listOf(left, right, up, down).count { it != NO_SAMPLE }
+            val support = (if (left != NO_SAMPLE) 1 else 0) +
+                (if (right != NO_SAMPLE) 1 else 0) +
+                (if (up != NO_SAMPLE) 1 else 0) +
+                (if (down != NO_SAMPLE) 1 else 0)
             val localWeight = when (support) {
                 4 -> 0.88f
                 3 -> 0.84f
@@ -980,6 +985,7 @@ internal object AscentEraser {
     private fun sampleRay(
         pixels: IntArray,
         repairMask: BooleanArray,
+        backgroundPalette: List<Int>,
         width: Int,
         height: Int,
         startX: Int,
@@ -1000,6 +1006,8 @@ internal object AscentEraser {
 
             // The centre sample has double weight; two tangent samples suppress isolated dots/halftone specks.
             val centre = pixels[centreIndex]
+            // Ignore nearby ink or border pixels even if they fall just outside the OCR dilation.
+            if (nearestDistance(centre, backgroundPalette) > 170) continue
             var red = Color.red(centre) * 2
             var green = Color.green(centre) * 2
             var blue = Color.blue(centre) * 2
@@ -1011,6 +1019,7 @@ internal object AscentEraser {
                 val sideIndex = sy * width + sx
                 if (repairMask[sideIndex]) continue
                 val colour = pixels[sideIndex]
+                if (nearestDistance(colour, backgroundPalette) > 190) continue
                 red += Color.red(colour)
                 green += Color.green(colour)
                 blue += Color.blue(colour)
