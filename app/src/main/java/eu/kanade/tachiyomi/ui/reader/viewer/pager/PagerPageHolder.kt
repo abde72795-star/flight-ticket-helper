@@ -138,12 +138,22 @@ class PagerPageHolder(
                 launch {
                     var failed = false
                     try {
-                        val failure = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom)
-                        if (failure != null) {
+                        val result = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom)
+                        val renderedBytes = result.imageBytes
+                        val config = previewConfig
+                        if (renderedBytes == null || config == null) {
                             failed = true
                         } else if (page.status == Page.State.Ready) {
+                            imageGeneration++
+                            translatedImageBytes = renderedBytes
+                            translatedPageBackground = originalPageBackground
                             TranslationWindowState.markSucceeded(mark)
-                            setImage()
+                            val showOriginal = TranslationWindowState.showOriginal.value
+                            withUIContext {
+                                setImage(Buffer().write(if (showOriginal) bytes else renderedBytes), false, config)
+                                pageBackground = if (showOriginal) originalPageBackground else translatedPageBackground
+                                removeErrorLayout()
+                            }
                         }
                     } finally {
                         if (failed) {

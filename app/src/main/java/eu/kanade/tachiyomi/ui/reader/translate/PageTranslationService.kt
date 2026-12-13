@@ -98,6 +98,9 @@ object PageTranslationService {
     /** Original and translated text of the page translated last, for the reader window. */
     data class RecentPage(val items: List<Pair<String, String>>, val profileName: String, val usedVision: Boolean)
 
+    /** Rendered result of a hand-selected bubble; null image means the selected region failed. */
+    data class RegionResult(val imageBytes: ByteArray?, val failure: String?)
+
     private val _recent = MutableStateFlow<RecentPage?>(null)
     val recent: StateFlow<RecentPage?> = _recent
 
@@ -183,17 +186,17 @@ object PageTranslationService {
      * Reads and translates only the part of the page inside the given fractions of its size.
      * Returns null on success, otherwise the message to show.
      */
-    suspend fun translateRegion(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float): String? =
+    suspend fun translateRegion(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float): RegionResult =
         try {
             withIOContext { readRegion(bytes, left, top, right, bottom) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             logcat(LogPriority.WARN, e) { "Selection translation failed" }
-            e.message ?: e.javaClass.simpleName
+            RegionResult(null, e.message ?: e.javaClass.simpleName)
         }
 
-    private suspend fun readRegion(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float): String? {
+    private suspend fun readRegion(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float): RegionResult {
         val source = preferences.sourceLanguage().get()
         val ocrLanguage = preferences.ocrRecognitionLanguage().get().let { if (it == TranslationLanguages.AUTO) source else it }
         val target = preferences.targetLanguage().get()
@@ -203,7 +206,7 @@ object PageTranslationService {
             val y = (top * bitmap.height).toInt().coerceIn(0, bitmap.height - 1)
             val width = ((right - left) * bitmap.width).toInt().coerceIn(1, bitmap.width - x)
             val height = ((bottom - top) * bitmap.height).toInt().coerceIn(1, bitmap.height - y)
-            if (width < 16 || height < 16) return "التحديد صغير جدا"
+            if (width < 16 || height < 16) return RegionResult(null, "التحديد صغير جدا")
             // Read the circled patch with every help that is cheap: a margin so no letter is cut, a larger
             // copy for small lettering, then the plain tight crop. Only lines centred inside the circle count.
             var lines: List<TextBlock> = emptyList()
@@ -262,7 +265,7 @@ object PageTranslationService {
                     break
                 }
             }
-            if (lines.isEmpty()) return "لم يقرأ OCR نصا داخل التحديد"
+            if (lines.isEmpty()) return RegionResult(null, "لم يقرأ OCR نصا داخل التحديد")
             val merged = PaddleOcrMath.mergeLines(lines, joinStacked = true, sameSpeechRegion = { _, _ -> true })
             val parts = PaddleOcrMath.orderBlocks(
                 if (merged.any { isCjk(it.text) }) PaddleOcrMath.mergeVerticalColumns(merged) { _, _ -> true } else merged,
@@ -279,21 +282,109 @@ object PageTranslationService {
             val cjk = parts.all { isCjk(it.text) }
             val text = parts.joinToString(if (cjk) "" else " ") { it.text.replace("\n", " ") }
             val imageHash = TranslatedPageCache.sha256(bytes)
-            val block = TextBlock(box, text, verticalSource = parts.any { it.verticalSource })
-            val translated = translateAll(bitmap, listOf(block), listOf(LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(text), source)), source, target)
-                .texts.firstOrNull().orEmpty()
-            if (translated.isBlank()) return "المترجم أعاد ردا فارغا"
-            val kept = manualBlocks(imageHash, target).filterNot { Rect.intersects(Rect(it.left, it.top, it.right, it.bottom), box) }
+            val (_, blockAngle, cropOutline) = mergedGeometry(parts)
+            val pageOutline = cropOutline.mapIndexed { index, value ->
+                value / scale + if (index % 2 == 0) originX.toFloat() else originY.toFloat()
+            }
+            val block = TextBlock(
+                box = box,
+                text = text,
+                verticalSource = parts.any { it.verticalSource },
+                angle = blockAngle,
+                corners = pageOutline,
+            )
+
+            // When the chosen translation provider uses vision, it receives only this selected crop,
+            // never a full-page strip containing unrelated speech bubbles.
+            val visionPadX = (width * 0.08f).toInt()
+            val visionPadY = (height * 0.08f).toInt()
+            val visionLeft = (x - visionPadX).coerceAtLeast(0)
+            val visionTop = (y - visionPadY).coerceAtLeast(0)
+            val visionRight = (x + width + visionPadX).coerceAtMost(bitmap.width)
+            val visionBottom = (y + height + visionPadY).coerceAtMost(bitmap.height)
+            val visionBitmap = Bitmap.createBitmap(
+                bitmap,
+                visionLeft,
+                visionTop,
+                visionRight - visionLeft,
+                visionBottom - visionTop,
+            )
+            val visionBlock = block.copy(
+                box = Rect(block.box).apply { offset(-visionLeft, -visionTop) },
+                corners = block.corners.mapIndexed { index, value ->
+                    value - if (index % 2 == 0) visionLeft.toFloat() else visionTop.toFloat()
+                },
+            )
+            val translated = try {
+                translateAll(
+                    visionBitmap,
+                    listOf(visionBlock),
+                    listOf(LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(text), source)),
+                    source,
+                    target,
+                ).texts.firstOrNull().orEmpty()
+            } finally {
+                visionBitmap.recycle()
+            }
+            if (translated.isBlank()) return RegionResult(null, "المترجم أعاد ردا فارغا")
+
+            val kept = manualBlocks(imageHash, target).filterNot {
+                Rect.intersects(Rect(it.left, it.top, it.right, it.bottom), box)
+            }
             val stored = StoredBlock(
                 box.left, box.top, box.right, box.bottom, text, translated,
-                "${imageHash.take(16)}:manual:${box.left}:${box.top}", 10_000 + kept.size, block.verticalSource,
+                "${imageHash.take(16)}:manual:${box.left}:${box.top}",
+                10_000 + kept.size,
+                block.verticalSource,
+                block.angle,
+                block.corners,
             )
-            manualCache.put(manualKey(imageHash, target), json.encodeToString(kept + stored).toByteArray(Charsets.UTF_8))
-            return null
+            val updatedManual = kept + stored
+            // Render just the manually translated blocks onto the original page. This avoids calling the
+            // full-page OCR pipeline again after a successful single-bubble translation.
+            val renderedBytes = renderManualSelection(bitmap, updatedManual, target)
+            manualCache.put(
+                manualKey(imageHash, target),
+                json.encodeToString(updatedManual).toByteArray(Charsets.UTF_8),
+            )
+            return RegionResult(renderedBytes, null)
         } finally {
             bitmap.recycle()
         }
     }
+
+    /** Draw cached manual bubbles only; this path deliberately does not invoke page OCR. */
+    private suspend fun renderManualSelection(
+        source: Bitmap,
+        manual: List<StoredBlock>,
+        target: String,
+    ): ByteArray {
+        val blocks = withManual(emptyList(), manual)
+        if (blocks.isEmpty()) throw PageTranslationException("لا توجد ترجمة جاهزة للمنطقة المحددة")
+        val style = textStyle.renderStyle(target, fonts)
+        val inpaint = InpaintModel.fromId(style.inpaint)
+
+        renderGate.acquire { -1 }
+        try {
+            val rendered = PageRenderer.render(
+                source = source,
+                blocks = blocks,
+                style = style,
+                targetLanguage = target,
+                modelErase = { page, area, texts, outlines ->
+                    if (inpaint == InpaintModel.OPENCV) {
+                        false
+                    } else {
+                        HayaiEraser.erase(page, area, texts, outlines)
+                    }
+                },
+            )
+            return encode(rendered)
+        } finally {
+            renderGate.release()
+        }
+    }
+
     // KMK <--
 
     /** Forgets drawn pages and rebuilt art, so every way is timed on real work again. */
