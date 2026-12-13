@@ -406,17 +406,37 @@ private fun InpaintChooser(textStyle: TextStylePreferences) {
     // Closing the popup keeps the last choice shown.
     DisposableEffect(Unit) { onDispose { apply(shown) } }
     val hayaiFailed = shown == InpaintModel.HAYAI_NANO && (failed || !HayaiEraser.isAvailable())
+    var modelMenuExpanded by remember { mutableStateOf(false) }
 
     Text("محرك ترميم الخلفية", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         PopupButton("‹") { shown = shown.next(-1) }
-        Text(
-            text = shown.label,
-            color = if (hayaiFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-            fontSize = 14.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.weight(1f),
-        )
+        Box(Modifier.weight(1f)) {
+            Text(
+                text = shown.label,
+                color = if (hayaiFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(9.dp))
+                    .clickable { modelMenuExpanded = true }
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+            )
+            DropdownMenu(
+                expanded = modelMenuExpanded,
+                onDismissRequest = { modelMenuExpanded = false },
+            ) {
+                InpaintModel.entries.forEach { model ->
+                    DropdownMenuItem(
+                        text = { Text(if (model == shown) "✓ ${model.label}" else model.label) },
+                        onClick = {
+                            shown = model
+                            modelMenuExpanded = false
+                        },
+                    )
+                }
+            }
+        }
         PopupButton("›") { shown = shown.next(1) }
     }
     when {
