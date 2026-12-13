@@ -151,20 +151,21 @@ class WebtoonPageHolder(
         selectionJob = scope.launch {
             TranslationWindowState.selections.collect { selection ->
                 val bytes = originalImageBytes ?: return@collect
-                val part = frame.imageFractions(selection) ?: return@collect
+                val part = frame.imageFractions(selection.bounds) ?: return@collect
+                val shape = frame.imageOutline(selection.outline)
                 // Cropped borders shift the shown image against the file, so the circle cannot be placed.
                 if (previewConfig?.cropBorders == true) {
                     frame.context.toast("أوقف قص الحواف لاستعمال التحديد")
                     return@collect
                 }
                 // The glow over the circle shows the work; a failure turns it red and it fades, with no words.
-                val mark = TranslationWindowState.addPending(selection)
+                val mark = TranslationWindowState.addPending(selection.bounds, selection.outline)
                 val selectionGeneration = ++imageGeneration
                 // Keep the normal page translation running after the single-bubble correction.
                 launch {
                     var failed = false
                     try {
-                        val result = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom) {
+                        val result = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom, shape) {
                             TranslationWindowState.markSucceeded(mark)
                         }
                         val config = previewConfig
@@ -191,6 +192,10 @@ class WebtoonPageHolder(
                             }
                         }
                     } finally {
+                        if (!failed) {
+                            // The gold frame stays a moment on the finished bubble.
+                            runCatching { kotlinx.coroutines.delay(1_100) }
+                        }
                         if (failed) {
                             TranslationWindowState.markFailed(mark)
                             kotlinx.coroutines.delay(900)

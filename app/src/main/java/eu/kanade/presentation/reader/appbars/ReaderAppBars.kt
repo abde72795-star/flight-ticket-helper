@@ -5,8 +5,13 @@ import androidx.compose.animation.core.tween
 import kotlinx.coroutines.delay
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.CornerRadius
+import android.graphics.RectF
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.infiniteRepeatable
@@ -383,55 +388,47 @@ fun ReaderAppBars(
 
 
 // KMK -->
+private val TRANSLATE_DONE_COLOUR = Color(0xFF35D07F)
+private val TRANSLATE_FAILED_COLOUR = Color(0xFFFF4D5A)
+private val RETRY_SCAN_COLOUR = Color(0xFFFF2BD6)
+
 /**
- * Free-selection shortcut: keeps the original Gesture glyph and tap behaviour, changing only its housing to a square.
- * The drawn region uses purple/gold/red neon states while the selected bubble is processed.
+ * A small light scanner that runs inside a tool icon, only while the tool is working: a bright line with a fading
+ * trail travels over the glyph, downwards or upwards, then starts again.
  */
 @Composable
-private fun ScannerSweep(tint: Color) {
-    val progress by rememberInfiniteTransition(label = "glassScanner").animateFloat(
+private fun IconScanner(tint: Color, upward: Boolean) {
+    val progress by rememberInfiniteTransition(label = "iconScanner").animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 920, easing = LinearEasing),
+            animation = tween(durationMillis = 1_100, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
-        label = "glassScannerPosition",
+        label = "iconScannerPosition",
     )
-    Canvas(Modifier.fillMaxSize()) {
-        val corner = CornerRadius(8.dp.toPx())
-        // A soft full-surface tint keeps the whole glass tile illuminated.
-        drawRoundRect(
-            color = tint.copy(alpha = 0.16f),
-            cornerRadius = corner,
-        )
-        // A broad, full-height light field sweeps left-to-right; it is not a thin progress line.
-        val beamWidth = size.width * 0.82f
-        val beamLeft = -beamWidth + (size.width + beamWidth) * progress
-        val beam = Brush.horizontalGradient(
-            colors = listOf(
-                Color.Transparent,
-                tint.copy(alpha = 0.12f),
-                tint.copy(alpha = 0.52f),
-                tint.copy(alpha = 0.22f),
-                Color.Transparent,
-            ),
-            startX = beamLeft,
-            endX = beamLeft + beamWidth,
-        )
-        drawRoundRect(
-            brush = beam,
-            topLeft = Offset(beamLeft, 0f),
-            size = Size(beamWidth, size.height),
-            cornerRadius = corner,
-        )
+    Canvas(Modifier.size(22.dp)) {
+        val lead = if (upward) size.height * (1f - progress) else size.height * progress
+        val trail = size.height * 0.6f
+        val trailTop = if (upward) lead else lead - trail
+        val fade = if (upward) listOf(tint.copy(alpha = 0.55f), Color.Transparent) else listOf(Color.Transparent, tint.copy(alpha = 0.55f))
+        clipRect(0f, 0f, size.width, size.height) {
+            drawRect(
+                brush = Brush.verticalGradient(colors = fade, startY = trailTop, endY = trailTop + trail),
+                topLeft = Offset(0f, trailTop),
+                size = Size(size.width, trail),
+            )
+            drawLine(tint.copy(alpha = 0.35f), Offset(0f, lead), Offset(size.width, lead), 4.dp.toPx(), StrokeCap.Round)
+            drawLine(tint, Offset(0f, lead), Offset(size.width, lead), 1.5.dp.toPx(), StrokeCap.Round)
+        }
     }
 }
 
 @Composable
 private fun GlassToolHousing(
     tint: Color,
-    scanning: Boolean = false,
+    scanColour: Color? = null,
+    scanUpward: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(9.dp)
@@ -461,7 +458,6 @@ private fun GlassToolHousing(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (scanning) ScannerSweep(tint)
         Box(
             modifier = Modifier.fillMaxSize()
                 .background(Color.White.copy(alpha = 0.035f)),
@@ -469,6 +465,7 @@ private fun GlassToolHousing(
         ) {
             content()
         }
+        if (scanColour != null) IconScanner(scanColour, scanUpward)
     }
 }
 
@@ -479,12 +476,19 @@ private fun FreeSelectButton() {
     val selecting by TranslationWindowState.selecting.collectAsState()
     val pending by TranslationWindowState.pending.collectAsState()
     val busy = selecting || pending.any { !it.failed }
+    // The drawing layer covers the toolbar, so it needs to know where this button is to let a tap on it through.
+    DisposableEffect(Unit) {
+        onDispose { TranslationWindowState.selectButtonBounds = null }
+    }
     val tint = when {
         busy -> Color(0xFFFFC83D)
         else -> MaterialTheme.colorScheme.primary
     }
     Box(
-        modifier = Modifier.size(42.dp).pointerInput(enabled, busy) {
+        modifier = Modifier.size(42.dp).onGloballyPositioned {
+            val bounds = it.boundsInWindow()
+            TranslationWindowState.selectButtonBounds = RectF(bounds.left, bounds.top, bounds.right, bounds.bottom)
+        }.pointerInput(enabled, busy) {
             detectTapGestures(
                 onTap = {
                     if (enabled) {
@@ -522,13 +526,8 @@ private fun TranslationRetryButton(currentPage: Int) {
     val status by PageTranslationService.status.collectAsState()
     val lookaheadInProgress by PageTranslationService.lookaheadInProgress.collectAsState()
     var menuExpanded by remember { mutableStateOf(false) }
-    val successVisible = retryCompleted
-    val scanning = !successVisible && (retrying || status is PageTranslationService.Status.Working || lookaheadInProgress > 0)
-    val tint = when {
-        scanning -> Color(0xFFB88AFF)
-        successVisible -> Color(0xFF35D07F)
-        else -> Color.White
-    }
+    // The scanner runs only for a retranslation this button was pressed for, never for the automatic reading.
+    val scanning = retrying
     LaunchedEffect(retryCompleted) {
         if (retryCompleted) {
             delay(1_000)
@@ -555,17 +554,17 @@ private fun TranslationRetryButton(currentPage: Int) {
             },
             contentAlignment = Alignment.Center,
         ) {
-            GlassToolHousing(tint = tint, scanning = scanning) {
-                if (successVisible) {
-                    Text("✓", color = tint, fontSize = 21.sp)
-                } else {
-                    Icon(
-                        Icons.Outlined.Refresh,
-                        contentDescription = if (scanning) "إعادة ترجمة الصفحة قيد الفحص" else "إعادة ترجمة الصفحة الحالية",
-                        tint = Color.White,
-                        modifier = Modifier.size(17.dp),
-                    )
-                }
+            GlassToolHousing(
+                tint = if (scanning) RETRY_SCAN_COLOUR else Color.White,
+                scanColour = if (scanning) RETRY_SCAN_COLOUR else null,
+                scanUpward = true,
+            ) {
+                Icon(
+                    Icons.Outlined.Refresh,
+                    contentDescription = if (scanning) "إعادة ترجمة الصفحة قيد الفحص" else "إعادة ترجمة الصفحة الحالية",
+                    tint = Color.White,
+                    modifier = Modifier.size(17.dp),
+                )
             }
         }
         DropdownMenu(
@@ -613,11 +612,11 @@ private fun TranslationFloatingButton() {
         failureMessage.contains("OCR", ignoreCase = true) -> "تعذّر OCR"
         else -> "فشلت الترجمة"
     }
+    // Green once the page is translated, red when translation is off or did not work, white while idle.
     val tint = when {
-        !translationEnabled -> Color(0xFFFF4D5A)
-        working -> Color(0xFFB88AFF)
-        completed -> Color(0xFF35D07F)
-        failed -> Color(0xFFFF667A)
+        !translationEnabled -> TRANSLATE_FAILED_COLOUR
+        completed -> TRANSLATE_DONE_COLOUR
+        failed -> TRANSLATE_FAILED_COLOUR
         else -> Color.White
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -632,8 +631,8 @@ private fun TranslationFloatingButton() {
                 contentAlignment = Alignment.Center,
             ) {
             GlassToolHousing(
-                tint = if (working) Color(0xFFB88AFF) else tint.copy(alpha = 0.78f),
-                scanning = working,
+                tint = if (working) TRANSLATE_DONE_COLOUR else tint.copy(alpha = 0.78f),
+                scanColour = if (working) TRANSLATE_DONE_COLOUR else null,
             ) {
                 Icon(
                     Icons.Outlined.Translate,

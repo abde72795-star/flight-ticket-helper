@@ -130,19 +130,20 @@ class PagerPageHolder(
         selectionJob = scope.launch {
             TranslationWindowState.selections.collect { selection ->
                 val bytes = originalImageBytes ?: return@collect
-                val part = imageFractions(selection) ?: return@collect
+                val part = imageFractions(selection.bounds) ?: return@collect
+                val shape = imageOutline(selection.outline)
                 if (previewConfig?.cropBorders == true) {
                     context.toast("أوقف قص الحواف لاستعمال التحديد")
                     return@collect
                 }
-                val mark = TranslationWindowState.addPending(selection)
+                val mark = TranslationWindowState.addPending(selection.bounds, selection.outline)
                 // Invalidate any page render already in flight. We immediately restart the normal,
                 // cache-aware page pipeline after storing this one manual bubble.
                 val selectionGeneration = ++imageGeneration
                 launch {
                     var failed = false
                     try {
-                        val result = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom) {
+                        val result = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom, shape) {
                             TranslationWindowState.markSucceeded(mark)
                         }
                         val config = previewConfig
@@ -170,6 +171,10 @@ class PagerPageHolder(
                             }
                         }
                     } finally {
+                        if (!failed) {
+                            // The gold frame stays a moment on the finished bubble.
+                            runCatching { delay(1_100) }
+                        }
                         if (failed) {
                             TranslationWindowState.markFailed(mark)
                             delay(900)

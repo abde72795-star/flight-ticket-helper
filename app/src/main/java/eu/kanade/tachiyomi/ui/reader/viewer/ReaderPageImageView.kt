@@ -89,18 +89,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
      */
     fun imageFractions(window: RectF): RectF? {
         val view = pageView as? SubsamplingScaleImageView ?: return null
-        if (!view.isReady || view.sWidth <= 0 || view.sHeight <= 0) return null
-        // View to window, including the reader's zoom and scroll.
-        val matrix = Matrix()
-        var current: View = view
-        while (true) {
-            matrix.postConcat(current.matrix)
-            val parent = current.parent as? View ?: break
-            matrix.postTranslate((current.left - parent.scrollX).toFloat(), (current.top - parent.scrollY).toFloat())
-            current = parent
-        }
-        val inverse = Matrix()
-        if (!matrix.invert(inverse)) return null
+        val inverse = windowToView(view) ?: return null
         val local = RectF(window)
         inverse.mapRect(local)
         if (!RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()).contains(local.centerX(), local.centerY())) return null
@@ -112,6 +101,37 @@ open class ReaderPageImageView @JvmOverloads constructor(
             (last.x / view.sWidth).coerceIn(0f, 1f),
             (last.y / view.sHeight).coerceIn(0f, 1f),
         )
+    }
+
+    /** The outline [window] (x, y pairs in window pixels) as x, y pairs of fractions of the shown image. */
+    fun imageOutline(window: List<Float>): List<Float>? {
+        if (window.size < 6) return null
+        val view = pageView as? SubsamplingScaleImageView ?: return null
+        val inverse = windowToView(view) ?: return null
+        val points = FloatArray(window.size) { window[it] }
+        inverse.mapPoints(points)
+        val result = ArrayList<Float>(points.size)
+        for (i in 0 until points.size / 2) {
+            val source = view.viewToSourceCoord(points[i * 2], points[i * 2 + 1]) ?: return null
+            result += (source.x / view.sWidth).coerceIn(0f, 1f)
+            result += (source.y / view.sHeight).coerceIn(0f, 1f)
+        }
+        return result
+    }
+
+    /** The matrix taking window pixels to this image view's own pixels, including the reader's zoom and scroll. */
+    private fun windowToView(view: SubsamplingScaleImageView): Matrix? {
+        if (!view.isReady || view.sWidth <= 0 || view.sHeight <= 0) return null
+        val matrix = Matrix()
+        var current: View = view
+        while (true) {
+            matrix.postConcat(current.matrix)
+            val parent = current.parent as? View ?: break
+            matrix.postTranslate((current.left - parent.scrollX).toFloat(), (current.top - parent.scrollY).toFloat())
+            current = parent
+        }
+        val inverse = Matrix()
+        return if (matrix.invert(inverse)) inverse else null
     }
     // KMK <--
 

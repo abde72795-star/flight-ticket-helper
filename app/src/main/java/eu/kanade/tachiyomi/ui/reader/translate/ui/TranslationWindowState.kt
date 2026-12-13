@@ -25,13 +25,21 @@ object TranslationWindowState {
     /** True while the reader waits for a circle drawn around a bubble. */
     val selecting = MutableStateFlow(false)
 
-    /** Bounds of the drawn circle in window pixels. */
-    val selections = MutableSharedFlow<RectF>(extraBufferCapacity = 8)
+    /** A drawn selection: the bounds of the shape and its outline, both in window pixels. */
+    class Selection(val bounds: RectF, val outline: List<Float> = emptyList())
+
+    val selections = MutableSharedFlow<Selection>(extraBufferCapacity = 8)
+
+    /** Where the free-selection button is in the window, so a tap on it reaches it through the drawing layer. */
+    @Volatile
+    var selectButtonBounds: RectF? = null
 
     /** A selected bubble: purple while processing, red on failure, gold during its successful redraw. */
     data class PendingMark(
         val id: Long,
         val bounds: RectF,
+        /** The drawn outline as x, y pairs in window pixels; empty means the bounds themselves. */
+        val outline: List<Float> = emptyList(),
         val failed: Boolean = false,
         val succeeded: Boolean = false,
     )
@@ -39,18 +47,18 @@ object TranslationWindowState {
     val pending = MutableStateFlow<List<PendingMark>>(emptyList())
     private var nextMarkId = 0L
 
-    fun addPending(bounds: RectF): Long {
+    fun addPending(bounds: RectF, outline: List<Float> = emptyList()): Long {
         val id = ++nextMarkId
-        pending.value = pending.value + PendingMark(id, bounds)
+        pending.value = pending.value + PendingMark(id, bounds, outline)
         return id
-    }
-
-    fun markFailed(id: Long) {
-        pending.value = pending.value.map { if (it.id == id) it.copy(failed = true, succeeded = false) else it }
     }
 
     fun markSucceeded(id: Long) {
         pending.value = pending.value.map { if (it.id == id) it.copy(failed = false, succeeded = true) else it }
+    }
+
+    fun markFailed(id: Long) {
+        pending.value = pending.value.map { if (it.id == id) it.copy(failed = true, succeeded = false) else it }
     }
 
     fun removePending(id: Long) {
