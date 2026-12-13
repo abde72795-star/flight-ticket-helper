@@ -62,7 +62,7 @@ class TranslationLookahead(
         val here = request.page.index
         val firstPair = here - here % 2
         val ahead = (firstPair until pages.size).filter { it > here }.map { false to it }
-        val next = if (request.next == null) emptyList() else listOf(true to 0)
+        val next = if (request.next == null) emptyList() else (0 until NEXT_CHAPTER_PAGES).map { true to it }
         val pairs = (firstPair until pages.size step 2).map { pairStart ->
             ahead.filter { (_, index) -> index == pairStart || index == pairStart + 1 }
         }.filter { it.isNotEmpty() } + next.chunked(PAIR)
@@ -110,26 +110,29 @@ class TranslationLookahead(
     /** Result of reading one page ahead. [found]: text (true), none (false), unknown (null). */
     private class Outcome(val found: Boolean?, val blank: Boolean)
 
-    private suspend fun load(chapter: ReaderChapter, index: Int, inNext: Boolean): Target? = try {
-        if (inNext) {
-            preload(chapter)
-            // preload() can return immediately when the chapter is already Loading. Wait for the same
-            // chapter object to finish, rather than silently skipping its first page and losing the reserve.
-            if (chapter.state !is ReaderChapter.State.Loaded) {
-                val state = withTimeoutOrNull(CHAPTER_LOAD_TIMEOUT_MS) {
-                    chapter.stateFlow.first {
-                        it is ReaderChapter.State.Loaded || it is ReaderChapter.State.Error
+    private suspend fun load(chapter: ReaderChapter, index: Int, inNext: Boolean): Target? {
+        return try {
+            if (inNext) {
+                preload(chapter)
+                // preload() can return immediately when the chapter is already Loading. Wait for the same
+                // chapter object to finish, rather than silently skipping its first page and losing the reserve.
+                if (chapter.state is ReaderChapter.State.Loading) {
+                    val state = withTimeoutOrNull(CHAPTER_LOAD_TIMEOUT_MS) {
+                        chapter.stateFlow.first {
+                            it is ReaderChapter.State.Loaded || it is ReaderChapter.State.Error
+                        }
                     }
+                    if (state !is ReaderChapter.State.Loaded) return null
                 }
-                if (state !is ReaderChapter.State.Loaded) return null
+                if (chapter.state !is ReaderChapter.State.Loaded) return null
             }
+            chapter.pages?.getOrNull(index)?.takeIf { awaitReady(it) }?.let { Target(chapter, it, index) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logcat(LogPriority.WARN, e) { "Could not load an upcoming page" }
+            null
         }
-        chapter.pages?.getOrNull(index)?.takeIf { awaitReady(it) }?.let { Target(chapter, it, index) }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Throwable) {
-        logcat(LogPriority.WARN, e) { "Could not load an upcoming page" }
-        null
     }
 
     /**
