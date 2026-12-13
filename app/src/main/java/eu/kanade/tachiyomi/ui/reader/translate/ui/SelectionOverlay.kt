@@ -28,21 +28,27 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import eu.kanade.tachiyomi.R
+import kotlin.math.roundToInt
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** A pulsing glow over each circled area while it is read and translated (red and silent if it fails). */
+/** Shows the original manga marker artwork in purple, red, or gold. */
 @Composable
 private fun SelectionGlow() {
     val marks by TranslationWindowState.pending.collectAsState()
     if (marks.isEmpty()) return
+
+    val purpleMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_purple)
+    val redMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_red)
+    val goldMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_gold)
     val origin = remember { floatArrayOf(0f, 0f) }
     val pulse by rememberInfiniteTransition(label = "selectionGlow").animateFloat(
         initialValue = 0.35f,
@@ -50,6 +56,7 @@ private fun SelectionGlow() {
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
         label = "selectionPulse",
     )
+
     Canvas(
         Modifier.fillMaxSize().onGloballyPositioned {
             val position = it.positionInWindow()
@@ -58,37 +65,37 @@ private fun SelectionGlow() {
         },
     ) {
         marks.forEach { mark ->
-            val (first, second) = when {
-                mark.failed -> Color(0xFFFF3D4F) to Color(0xFFFF8A80)
-                mark.succeeded -> Color(0xFFFFC533) to Color(0xFFFFF1A8)
-                else -> Color(0xFF8B4DFF) to Color(0xFFD39BFF)
+            val marker = when {
+                mark.failed -> redMarker
+                mark.succeeded -> goldMarker
+                else -> purpleMarker
             }
-            val topLeft = Offset(mark.bounds.left - origin[0], mark.bounds.top - origin[1])
-            val area = Size(mark.bounds.width(), mark.bounds.height())
-            val markCorner = CornerRadius(minOf(area.width, area.height).coerceAtLeast(0f) * 0.10f)
+            val left = mark.bounds.left - origin[0]
+            val top = mark.bounds.top - origin[1]
+            val width = mark.bounds.width().coerceAtLeast(1f)
+            val height = mark.bounds.height().coerceAtLeast(1f)
+
+            // A few faint copies create a soft neon halo without replacing the supplied artwork.
             for (ring in 3 downTo 1) {
                 val grow = ring * 5.dp.toPx()
-                drawRoundRect(
-                    color = first.copy(alpha = 0.12f * pulse),
-                    topLeft = topLeft - Offset(grow, grow),
-                    size = Size(area.width + 2 * grow, area.height + 2 * grow),
-                    cornerRadius = markCorner,
+                drawImage(
+                    image = marker,
+                    dstOffset = IntOffset(
+                        (left - grow).roundToInt(),
+                        (top - grow).roundToInt(),
+                    ),
+                    dstSize = IntSize(
+                        (width + grow * 2).roundToInt().coerceAtLeast(1),
+                        (height + grow * 2).roundToInt().coerceAtLeast(1),
+                    ),
+                    alpha = 0.10f * pulse,
                 )
             }
-            drawRoundRect(
-                color = first.copy(alpha = 0.30f * pulse),
-                topLeft = topLeft,
-                size = area,
-                cornerRadius = markCorner,
-                style = Stroke(width = 8.dp.toPx()),
-            )
-            drawRoundRect(
-                brush = Brush.linearGradient(listOf(first, second)),
-                topLeft = topLeft,
-                size = area,
-                cornerRadius = markCorner,
+            drawImage(
+                image = marker,
+                dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+                dstSize = IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1)),
                 alpha = pulse,
-                style = Stroke(width = 3.dp.toPx()),
             )
         }
     }
@@ -142,58 +149,38 @@ fun SelectionOverlay() {
                 }
             },
     ) {
+        val purpleMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_purple)
         Canvas(Modifier.fillMaxSize()) {
             if (points.size > 1) {
-                // Quadratic mid-point smoothing removes sharp corners from raw finger samples.
-                val path = Path().apply {
-                    moveTo(points.first().x, points.first().y)
-                    if (points.size == 2) {
-                        lineTo(points.last().x, points.last().y)
-                    } else {
-                        for (index in 1 until points.lastIndex) {
-                            val current = points[index]
-                            val next = points[index + 1]
-                            val midpoint = Offset(
-                                (current.x + next.x) * 0.5f,
-                                (current.y + next.y) * 0.5f,
-                            )
-                            quadraticTo(current.x, current.y, midpoint.x, midpoint.y)
-                        }
-                        lineTo(points.last().x, points.last().y)
-                    }
+                // The same freehand selection bounds expand with the user's finger;
+                // only the visual marker is replaced by the supplied purple artwork.
+                val left = points.minOf { it.x }
+                val top = points.minOf { it.y }
+                val right = points.maxOf { it.x }
+                val bottom = points.maxOf { it.y }
+                val width = (right - left).coerceAtLeast(1f)
+                val height = (bottom - top).coerceAtLeast(1f)
+
+                for (ring in 2 downTo 1) {
+                    val grow = ring * 5.dp.toPx()
+                    drawImage(
+                        image = purpleMarker,
+                        dstOffset = IntOffset(
+                            (left - grow).roundToInt(),
+                            (top - grow).roundToInt(),
+                        ),
+                        dstSize = IntSize(
+                            (width + grow * 2).roundToInt().coerceAtLeast(1),
+                            (height + grow * 2).roundToInt().coerceAtLeast(1),
+                        ),
+                        alpha = 0.12f * drawPulse,
+                    )
                 }
-                val gold = Brush.linearGradient(
-                    colors = listOf(Color(0xFFFFE69A), Color(0xFFFFB800), Color(0xFFFFF4C2)),
-                    start = points.first(),
-                    end = points.last(),
-                )
-                drawPath(
-                    path,
-                    color = Color(0xFFFFC43D).copy(alpha = 0.27f * drawPulse),
-                    style = Stroke(
-                        width = 14.dp.toPx(),
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                        join = androidx.compose.ui.graphics.StrokeJoin.Round,
-                    ),
-                )
-                drawPath(
-                    path,
-                    brush = gold,
+                drawImage(
+                    image = purpleMarker,
+                    dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+                    dstSize = IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1)),
                     alpha = drawPulse,
-                    style = Stroke(
-                        width = 4.dp.toPx(),
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                        join = androidx.compose.ui.graphics.StrokeJoin.Round,
-                    ),
-                )
-                drawPath(
-                    path,
-                    color = Color.White.copy(alpha = 0.68f * drawPulse),
-                    style = Stroke(
-                        width = 1.1.dp.toPx(),
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                        join = androidx.compose.ui.graphics.StrokeJoin.Round,
-                    ),
                 )
             }
         }
