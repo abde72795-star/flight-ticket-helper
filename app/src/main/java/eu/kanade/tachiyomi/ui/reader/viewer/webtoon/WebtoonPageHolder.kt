@@ -158,24 +158,35 @@ class WebtoonPageHolder(
                 }
                 // The glow over the circle shows the work; a failure turns it red and it fades, with no words.
                 val mark = TranslationWindowState.addPending(selection)
-                // Launched apart, so a second circle is placed at once, before the page moves.
+                val selectionGeneration = ++imageGeneration
+                // Keep the normal page translation running after the single-bubble correction.
                 launch {
                     var failed = false
                     try {
                         val result = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom) {
                             TranslationWindowState.markSucceeded(mark)
                         }
-                        val renderedBytes = result.imageBytes
                         val config = previewConfig
-                        if (renderedBytes == null || config == null) {
+                        val selectedPage = this@WebtoonPageHolder.page
+                        if (!result.success || config == null) {
                             failed = true
-                        } else if (this@WebtoonPageHolder.page?.status == Page.State.Ready) {
-                            imageGeneration++
-                            translatedImageBytes = renderedBytes
-                            val showOriginal = TranslationWindowState.showOriginal.value
-                            withUIContext {
-                                frame.setImage(Buffer().write(if (showOriginal) bytes else renderedBytes), false, config)
-                                removeErrorLayout()
+                        } else if (selectedPage?.status == Page.State.Ready && selectionGeneration == imageGeneration) {
+                            // This is a non-forced pass: translated OCR blocks are reused from cache.
+                            // The page is only newly scanned when it has no stored OCR/translation data yet.
+                            val rebuiltBytes = PageTranslationService.translateBytes(
+                                bytes,
+                                forceRetranslate = false,
+                                seriesId = selectedPage.chapter?.chapter?.manga_id,
+                            ) { PageOrder.rank(selectedPage.chapter?.chapter?.id, selectedPage.index) }
+                            if (rebuiltBytes == null || selectionGeneration != imageGeneration) {
+                                failed = true
+                            } else {
+                                translatedImageBytes = rebuiltBytes
+                                val showOriginal = TranslationWindowState.showOriginal.value
+                                withUIContext {
+                                    frame.setImage(Buffer().write(if (showOriginal) bytes else rebuiltBytes), false, config)
+                                    removeErrorLayout()
+                                }
                             }
                         }
                     } finally {
