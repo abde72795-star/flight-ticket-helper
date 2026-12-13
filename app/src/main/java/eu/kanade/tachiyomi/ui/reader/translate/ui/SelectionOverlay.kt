@@ -50,9 +50,9 @@ private fun SelectionGlow() {
     val marks by TranslationWindowState.pending.collectAsState()
     if (marks.isEmpty()) return
 
-    val purpleMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_purple)
-    val redMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_red)
-    val goldMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_gold)
+    val purpleMarker = ImageBitmap.imageResource(R.drawable.shinpo_marker_purple)
+    val redMarker = ImageBitmap.imageResource(R.drawable.shinpo_marker_red)
+    val goldMarker = ImageBitmap.imageResource(R.drawable.shinpo_marker_gold)
     val origin = remember { floatArrayOf(0f, 0f) }
     val pulse by rememberInfiniteTransition(label = "selectionGlow").animateFloat(
         initialValue = 0.30f,
@@ -79,8 +79,8 @@ private fun SelectionGlow() {
             val width = mark.bounds.width().coerceAtLeast(1f)
             val height = mark.bounds.height().coerceAtLeast(1f)
 
-            // Keep the supplied magic circle round, sized to the larger dimension of the freehand shape.
-            val diameter = max(width, height) * 1.12f
+            // The supplied square rune frame follows the freehand region while keeping its own proportions.
+            val diameter = max(width, height) * 1.14f
             val centerX = left + width / 2f
             val centerY = top + height / 2f
             val baseLeft = centerX - diameter / 2f
@@ -112,7 +112,7 @@ private fun SelectionGlow() {
     }
 }
 
-/** Lets the user trace any shape with a golden magical stroke before the selected bubble is processed. */
+/** Lets the user trace a freehand region with a simple gold stroke before the selected bubble is processed. */
 @Composable
 fun SelectionOverlay() {
     SelectionGlow()
@@ -120,12 +120,6 @@ fun SelectionOverlay() {
     if (!selecting) return
     val points = remember { mutableStateListOf<Offset>() }
     val origin = remember { floatArrayOf(0f, 0f) }
-    val drawPulse by rememberInfiniteTransition(label = "selectionDrawGlow").animateFloat(
-        initialValue = 0.42f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(780), RepeatMode.Reverse),
-        label = "selectionStrokeAura",
-    )
     BackHandler { TranslationWindowState.selecting.value = false }
     Box(
         Modifier.fillMaxSize()
@@ -171,17 +165,7 @@ fun SelectionOverlay() {
                 }
                 drawPath(
                     path = path,
-                    color = Color(0xFFFFB52E).copy(alpha = 0.18f + 0.16f * drawPulse),
-                    style = Stroke(width = 22.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-                drawPath(
-                    path = path,
-                    color = Color(0xFFFFD45E).copy(alpha = 0.48f + 0.20f * drawPulse),
-                    style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-                drawPath(
-                    path = path,
-                    color = Color(0xFFFFF0B0),
+                    color = Color(0xFFD9A62E),
                     style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
