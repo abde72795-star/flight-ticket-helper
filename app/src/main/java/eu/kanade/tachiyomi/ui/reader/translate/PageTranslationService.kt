@@ -195,15 +195,29 @@ object PageTranslationService {
         right: Float,
         bottom: Float,
         onTranslationReady: () -> Unit = {},
-    ): RegionResult =
+    ): RegionResult {
+        val active = running.updateAndGet { it + 1 }
+        _status.value = Status.Working(active, Status.Stage.OCR)
+        var success = false
         try {
-            withIOContext { readRegion(bytes, left, top, right, bottom, onTranslationReady) }
+            val result = withIOContext { readRegion(bytes, left, top, right, bottom, onTranslationReady) }
+            success = result.success
+            return result
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             logcat(LogPriority.WARN, e) { "Selection translation failed" }
-            RegionResult(false, e.message ?: e.javaClass.simpleName)
+            return RegionResult(false, e.message ?: e.javaClass.simpleName)
+        } finally {
+            val leftRunning = running.updateAndGet { (it - 1).coerceAtLeast(0) }
+            if (leftRunning == 0) {
+                if (success) _status.value = Status.Done(cached = false)
+                else if (_status.value is Status.Working) _status.value = Status.Idle
+            } else {
+                _status.value = Status.Working(leftRunning)
+            }
         }
+    }
 
     private suspend fun readRegion(
         bytes: ByteArray,
@@ -310,6 +324,7 @@ object PageTranslationService {
                 corners = pageOutline,
             )
 
+            _status.value = Status.Working(running.value, Status.Stage.TRANSLATING)
             val textToTranslate = LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(text), source)
             val wantsVision = preferences.engine().get() == TranslationEngine.AI.id &&
                 preferences.visionEnabled().get()
@@ -578,8 +593,13 @@ object PageTranslationService {
             return null
         } finally {
             if (publishStatus) {
-                val left = running.updateAndGet { it - 1 }
-                if (left == 0 && _status.value is Status.Working) _status.value = Status.Idle
+                val left = running.updateAndGet { (it - 1).coerceAtLeast(0) }
+                if (left == 0) {
+                    if (_status.value is Status.Working) _status.value = Status.Idle
+                } else if (_status.value !is Status.Working) {
+                    // One page may finish while another page or a manual selection is still scanning.
+                    _status.value = Status.Working(left)
+                }
             }
         }
     }
