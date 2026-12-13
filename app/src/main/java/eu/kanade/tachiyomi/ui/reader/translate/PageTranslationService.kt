@@ -697,11 +697,31 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blocksKey = TranslatedPageCache.sha256("$imageHash|$cacheOcrId|$source|$target|$signature|series=$seriesId|ocr-layout-v16-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1")
+        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v16-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1"
+        val blocksKey = TranslatedPageCache.sha256("$imageHash|$cacheOcrId$blockCacheSuffix")
+        // A page can reach the reader from Ascent's quick lookahead pass. Its OCR and translated blocks
+        // are still valid for the same image/settings, even when the visible-page OCR level differs.
+        // Search the compatible quick/accurate cache identities before deciding to OCR the page again.
+        val blockCacheKeys = buildList {
+            add(blocksKey)
+            if (scan == null) {
+                for (level in 0..2) {
+                    add(TranslatedPageCache.sha256("$imageHash|${ocr.id}-level$level$blockCacheSuffix"))
+                }
+                if (autoModeSelected) {
+                    for (level in 0..1) {
+                        val quickId = "${paddleTinyQuickOcr.id}-level$level+accurate-fallback-${ocr.id}"
+                        add(TranslatedPageCache.sha256("$imageHash|$quickId$blockCacheSuffix"))
+                    }
+                }
+            }
+        }.distinct()
         // A manual retry should also retry OCR for pages previously classified as having no text.
         if (forceRetranslate) noTextPages.remove(blocksKey)
         // Pages without detected text are normal reader content, not translation failures.
-        if (!forceRetranslate && manual.isEmpty() && noTextPages.contains(blocksKey)) {
+        if (!forceRetranslate && manual.isEmpty() && blockCacheKeys.none { noTextPages.contains(it) } &&
+            noTextPages.contains(blocksKey)
+        ) {
             scan?.onRecognised?.invoke(false)
             return null
         }
@@ -728,8 +748,22 @@ object PageTranslationService {
             // KMK -->
             // The gate covers only the memory and CPU heavy steps, not the wait for the translator.
             // A page whose text is already known only needs drawing, not the OCR queue.
-            val stored = if (forceRetranslate) null else blocksCache.get(blocksKey)?.let {
-                runCatching { json.decodeFromString<List<StoredBlock>>(String(it, Charsets.UTF_8)) }.getOrNull()
+            var storedCacheKey = blocksKey
+            val stored = if (forceRetranslate) {
+                null
+            } else {
+                blockCacheKeys.firstNotNullOfOrNull { candidateKey ->
+                    blocksCache.get(candidateKey)?.let { bytes ->
+                        runCatching {
+                            json.decodeFromString<List<StoredBlock>>(String(bytes, Charsets.UTF_8))
+                        }.getOrNull()?.also { storedCacheKey = candidateKey }
+                    }
+                }
+            }
+            // Promote the already-translated lookahead result to the visible-page cache identity. Later
+            // redraws and manual bubble overrides can now reuse it without revisiting OCR or the provider.
+            if (stored != null && storedCacheKey != blocksKey) {
+                blocksCache.put(blocksKey, json.encodeToString(stored).toByteArray(Charsets.UTF_8))
             }
             var gateHeld = false
             var renderHeld = false
