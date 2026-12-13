@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
  */
 internal object AscentEraser {
 
-    private const val MAX_REGION_PIXELS = 3_000_000
+    private const val MAX_REGION_PIXELS = 2_000_000
     private const val MAX_READ_PIXELS = 500_000
     private const val BACKGROUND_CLUSTER_DISTANCE = 40
     private const val INK_CLUSTER_DISTANCE = 110
@@ -34,6 +34,7 @@ internal object AscentEraser {
     private const val MIN_BORDER_SAMPLES = 12
     private const val MAX_BACKGROUND_COLOURS = 7
     private const val MAX_CONTEXT_SAMPLES = 6_000
+    private const val MAX_LOCAL_RECONSTRUCTION_PIXELS = 350_000
     private const val LOCAL_BLUR_PASSES = 3
     private const val MAX_INK_COLOURS = 3
     private const val MIN_MASK_PIXELS = 3
@@ -258,9 +259,19 @@ internal object AscentEraser {
             }
             // Preserve horizontal/vertical colour transitions from the safe pixels around the OCR mask.
             // This repairs flat white bubbles and blue-white gradients without copying an adjacent glyph edge.
-            val localField = reconstructLocalBackground(original, pyramid, repairMask, backgrounds, width, height, scale)
-            // Blur the reconstructed field more in the interior of a text mask and less at its boundary.
-            val smoothed = blurReconstruction(localField, repairMask, width, height, LOCAL_BLUR_PASSES)
+            val localField = if (repairCount <= MAX_LOCAL_RECONSTRUCTION_PIXELS) {
+                reconstructLocalBackground(original, pyramid, repairMask, backgrounds, width, height, scale)
+            } else {
+                // Large paragraph-sized masks use the multiscale fallback to keep CPU and memory bounded.
+                pyramid
+            }
+            // Larger masks get fewer blur passes; small speech bubbles receive the full soft reconstruction.
+            val blurPasses = when {
+                repairCount <= 100_000 -> LOCAL_BLUR_PASSES
+                repairCount <= MAX_LOCAL_RECONSTRUCTION_PIXELS -> 2
+                else -> 1
+            }
+            val smoothed = blurReconstruction(localField, repairMask, width, height, blurPasses)
             // Feather only the outer edge inside OCR's bounded context zone, so repairs blend into artwork.
             val reconstructed = featherRepairBoundary(original, smoothed, repairMask, zone, width, height)
 
@@ -942,7 +953,9 @@ internal object AscentEraser {
         require(repairMask.size == original.size)
         require(backgroundPalette.isNotEmpty())
 
-        val output = pyramid.copyOf()
+        // The pyramid output is private to this render pass, so refine it in place and avoid
+        // allocating another full-size ARGB buffer on memory-constrained phones.
+        val output = pyramid
         val minimumGap = (textScale * 0.12f).roundToInt().coerceIn(2, 6)
         val maximumSearch = (textScale * 1.0f).roundToInt().coerceIn(10, 28)
 
@@ -1054,11 +1067,12 @@ internal object AscentEraser {
     ): IntArray {
         require(source.size == width * height)
         require(repairMask.size == source.size)
-        var current = source.copyOf()
+        var current = source
+        var next = source.copyOf()
         val weights = intArrayOf(1, 2, 3, 2, 1)
 
         repeat(passes.coerceIn(0, 5)) {
-            val next = current.copyOf()
+            // Pixels outside the mask remain unchanged in both buffers.
             for (index in repairMask.indices) {
                 if (!repairMask[index]) continue
                 val x = index % width
@@ -1102,7 +1116,9 @@ internal object AscentEraser {
                 val amount = if (edge) 0.16f else 0.34f
                 next[index] = mixColour(current[index], blurred, amount)
             }
+            val previous = current
             current = next
+            next = previous
         }
         return current
     }
@@ -1120,7 +1136,9 @@ internal object AscentEraser {
         height: Int,
     ): IntArray {
         val expanded = dilateMask(repairMask, width, height, 2, allowed)
-        val output = reconstructed.copyOf()
+        // Outside-mask pixels only read from the immutable repair mask, so writing this buffer
+        // in place is safe and avoids a second page-patch allocation.
+        val output = reconstructed
         for (index in expanded.indices) {
             if (!expanded[index] || repairMask[index]) continue
             val x = index % width
