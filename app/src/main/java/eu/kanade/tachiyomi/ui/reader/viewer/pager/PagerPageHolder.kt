@@ -118,10 +118,11 @@ class PagerPageHolder(
         translationRetryJob = scope.launch {
             TranslationWindowState.retryRequest.drop(1).collectLatest {
                 if (TranslationWindowState.retryPageIndex.value == page.index && page.status == Page.State.Ready) {
+                    var success = false
                     try {
-                        setImage(forceRetranslate = true)
+                        success = setImage(forceRetranslate = true)
                     } finally {
-                        TranslationWindowState.finishRetry(translatedImageBytes != null)
+                        TranslationWindowState.finishRetry(success)
                     }
                 }
             }
@@ -291,15 +292,16 @@ class PagerPageHolder(
     /**
      * Called when the page is ready.
      */
-    private suspend fun setImage(forceRetranslate: Boolean = false) {
+    private suspend fun setImage(forceRetranslate: Boolean = false): Boolean {
         val generation = ++imageGeneration
+        var translationSucceeded = false
         if (extraPage == null) {
             progressIndicator?.setProgress(0)
         } else {
             progressIndicator?.setProgress(95)
         }
 
-        val streamFn = page.stream ?: return
+        val streamFn = page.stream ?: return false
         val streamFn2 = extraPage?.stream
 
         try {
@@ -373,9 +375,11 @@ class PagerPageHolder(
                         pageBackground = if (showOriginal) originalBackground else translatedBackground
                         removeErrorLayout()
                     }
+                    translationSucceeded = true
                 }
 
             }
+            translationSucceeded
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -383,6 +387,7 @@ class PagerPageHolder(
             withUIContext {
                 setError(e)
             }
+            false
         }
     }
 

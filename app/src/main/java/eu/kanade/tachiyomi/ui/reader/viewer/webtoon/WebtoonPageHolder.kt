@@ -138,10 +138,11 @@ class WebtoonPageHolder(
             TranslationWindowState.retryRequest.drop(1).collectLatest {
                 val current = this@WebtoonPageHolder.page
                 if (current != null && TranslationWindowState.retryPageIndex.value == current.index && current.status == Page.State.Ready) {
+                    var success = false
                     try {
-                        setImage(forceRetranslate = true)
+                        success = setImage(forceRetranslate = true)
                     } finally {
-                        TranslationWindowState.finishRetry(translatedImageBytes != null)
+                        TranslationWindowState.finishRetry(success)
                     }
                 }
             }
@@ -311,11 +312,12 @@ class WebtoonPageHolder(
     /**
      * Called when the page is ready.
      */
-    private suspend fun setImage(forceRetranslate: Boolean = false) {
+    private suspend fun setImage(forceRetranslate: Boolean = false): Boolean {
         val generation = ++imageGeneration
+        var translationSucceeded = false
         progressIndicator.setProgress(0)
 
-        val streamFn = page?.stream ?: return
+        val streamFn = page?.stream ?: return false
 
         try {
             val (source, isAnimated) = withIOContext {
@@ -364,9 +366,11 @@ class WebtoonPageHolder(
                         frame.setImage(Buffer().write(visibleBytes), false, config)
                         removeErrorLayout()
                     }
+                    translationSucceeded = true
                 }
 
             }
+            translationSucceeded
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -374,6 +378,7 @@ class WebtoonPageHolder(
             withUIContext {
                 setError(e)
             }
+            false
         }
     }
 
