@@ -78,7 +78,7 @@ internal object HayaiEraser {
 
     /** The model is built into the APK; false only for a build made without it. */
     fun isAvailable(model: InpaintModel = InpaintModel.HAYAI_NANO): Boolean {
-        if (model == InpaintModel.OPENCV) return true
+        if (model != InpaintModel.HAYAI_NANO) return true
         bundled?.let { return it }
         val found = runCatching {
             application.assets.list(ASSET.substringBeforeLast('/'))?.contains(ASSET.substringAfterLast('/')) == true
