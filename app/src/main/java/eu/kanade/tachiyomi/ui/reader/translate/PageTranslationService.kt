@@ -406,10 +406,10 @@ object PageTranslationService {
                 style = style,
                 targetLanguage = target,
                 modelErase = { page, area, texts, outlines ->
-                    if (inpaint == InpaintModel.OPENCV) {
-                        false
-                    } else {
-                        HayaiEraser.erase(page, area, texts, outlines)
+                    when (inpaint) {
+                        InpaintModel.HAYAI_NANO -> HayaiEraser.erase(page, area, texts, outlines)
+                        InpaintModel.ASCENT_UV -> AscentEraser.erase(page, area, texts, outlines)
+                        InpaintModel.OPENCV -> false
                     }
                 },
             )
@@ -1105,6 +1105,7 @@ object PageTranslationService {
                                 val started = System.nanoTime()
                                 when (inpaint) {
                                     InpaintModel.HAYAI_NANO -> HayaiEraser.erase(page, missing, texts, outlines)
+                                    InpaintModel.ASCENT_UV -> AscentEraser.erase(page, missing, texts, outlines)
                                     InpaintModel.OPENCV -> false
                                 }.also { // KMK
                                     if (it) {
