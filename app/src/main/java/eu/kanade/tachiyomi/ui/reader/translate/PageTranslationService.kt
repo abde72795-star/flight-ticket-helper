@@ -719,9 +719,7 @@ object PageTranslationService {
         // A manual retry should also retry OCR for pages previously classified as having no text.
         if (forceRetranslate) noTextPages.remove(blocksKey)
         // Pages without detected text are normal reader content, not translation failures.
-        if (!forceRetranslate && manual.isEmpty() && blockCacheKeys.none { noTextPages.contains(it) } &&
-            noTextPages.contains(blocksKey)
-        ) {
+        if (!forceRetranslate && manual.isEmpty() && blockCacheKeys.any { noTextPages.contains(it) }) {
             scan?.onRecognised?.invoke(false)
             return null
         }
