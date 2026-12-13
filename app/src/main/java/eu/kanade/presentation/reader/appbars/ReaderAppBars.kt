@@ -8,7 +8,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.Canvas
-import androidx.compose.animation.core.tween as coreTween
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.animateFloat
@@ -390,13 +389,12 @@ fun ReaderAppBars(
  * The drawn region uses purple/gold/red neon states while the selected bubble is processed.
  */
 @Composable
-@Composable
 private fun ScannerSweep(tint: Color) {
     val progress by rememberInfiniteTransition(label = "glassScanner").animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = coreTween(durationMillis = 920, easing = LinearEasing),
+            animation = tween(durationMillis = 920, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "glassScannerPosition",
@@ -594,7 +592,6 @@ private fun TranslationFloatingButton() {
     val translationEnabled by preferences.enabled().collectAsState()
     val status by PageTranslationService.status.collectAsState()
     val retrying by TranslationWindowState.retrying.collectAsState()
-    val retryCompleted by TranslationWindowState.retryCompleted.collectAsState()
     val ocrEngine by preferences.ocrEngine().collectAsState()
     var ocrMenuExpanded by remember { mutableStateOf(false) }
     val ocrEngines = listOf(
