@@ -28,10 +28,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import eu.kanade.tachiyomi.R
+import kotlin.math.max
 import kotlin.math.roundToInt
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -39,7 +44,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Shows the original manga marker artwork in purple, red, or gold. */
+/** Shows the supplied marker artwork with a pulsing aura; the artwork itself stays still. */
 @Composable
 private fun SelectionGlow() {
     val marks by TranslationWindowState.pending.collectAsState()
@@ -50,10 +55,10 @@ private fun SelectionGlow() {
     val goldMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_gold)
     val origin = remember { floatArrayOf(0f, 0f) }
     val pulse by rememberInfiniteTransition(label = "selectionGlow").animateFloat(
-        initialValue = 0.35f,
+        initialValue = 0.30f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "selectionPulse",
+        label = "selectionAuraPulse",
     )
 
     Canvas(
@@ -74,33 +79,40 @@ private fun SelectionGlow() {
             val width = mark.bounds.width().coerceAtLeast(1f)
             val height = mark.bounds.height().coerceAtLeast(1f)
 
-            // A few faint copies create a soft neon halo without replacing the supplied artwork.
+            // Keep the supplied magic circle round, sized to the larger dimension of the freehand shape.
+            val diameter = max(width, height) * 1.12f
+            val centerX = left + width / 2f
+            val centerY = top + height / 2f
+            val baseLeft = centerX - diameter / 2f
+            val baseTop = centerY - diameter / 2f
+
+            // Only the surrounding aura breathes; the original marker image stays at full opacity.
             for (ring in 3 downTo 1) {
-                val grow = ring * 5.dp.toPx()
+                val grow = ring * 7.dp.toPx()
                 drawImage(
                     image = marker,
                     dstOffset = IntOffset(
-                        (left - grow).roundToInt(),
-                        (top - grow).roundToInt(),
+                        (baseLeft - grow).roundToInt(),
+                        (baseTop - grow).roundToInt(),
                     ),
                     dstSize = IntSize(
-                        (width + grow * 2).roundToInt().coerceAtLeast(1),
-                        (height + grow * 2).roundToInt().coerceAtLeast(1),
+                        (diameter + grow * 2).roundToInt().coerceAtLeast(1),
+                        (diameter + grow * 2).roundToInt().coerceAtLeast(1),
                     ),
-                    alpha = 0.10f * pulse,
+                    alpha = 0.045f * ring * pulse,
                 )
             }
             drawImage(
                 image = marker,
-                dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
-                dstSize = IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1)),
-                alpha = pulse,
+                dstOffset = IntOffset(baseLeft.roundToInt(), baseTop.roundToInt()),
+                dstSize = IntSize(diameter.roundToInt().coerceAtLeast(1), diameter.roundToInt().coerceAtLeast(1)),
+                alpha = 1f,
             )
         }
     }
 }
 
-/** Covers the reader while the user draws a circle around an untranslated bubble. */
+/** Lets the user trace any shape with a golden magical stroke before the selected bubble is processed. */
 @Composable
 fun SelectionOverlay() {
     SelectionGlow()
@@ -109,10 +121,10 @@ fun SelectionOverlay() {
     val points = remember { mutableStateListOf<Offset>() }
     val origin = remember { floatArrayOf(0f, 0f) }
     val drawPulse by rememberInfiniteTransition(label = "selectionDrawGlow").animateFloat(
-        initialValue = 0.62f,
+        initialValue = 0.42f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(780), RepeatMode.Reverse),
-        label = "selectionDrawPulse",
+        label = "selectionStrokeAura",
     )
     BackHandler { TranslationWindowState.selecting.value = false }
     Box(
@@ -148,43 +160,34 @@ fun SelectionOverlay() {
                 }
             },
     ) {
-        val purpleMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_purple)
         Canvas(Modifier.fillMaxSize()) {
             if (points.size > 1) {
-                // The same freehand selection bounds expand with the user's finger;
-                // only the visual marker is replaced by the supplied purple artwork.
-                val left = points.minOf { it.x }
-                val top = points.minOf { it.y }
-                val right = points.maxOf { it.x }
-                val bottom = points.maxOf { it.y }
-                val width = (right - left).coerceAtLeast(1f)
-                val height = (bottom - top).coerceAtLeast(1f)
-
-                for (ring in 2 downTo 1) {
-                    val grow = ring * 5.dp.toPx()
-                    drawImage(
-                        image = purpleMarker,
-                        dstOffset = IntOffset(
-                            (left - grow).roundToInt(),
-                            (top - grow).roundToInt(),
-                        ),
-                        dstSize = IntSize(
-                            (width + grow * 2).roundToInt().coerceAtLeast(1),
-                            (height + grow * 2).roundToInt().coerceAtLeast(1),
-                        ),
-                        alpha = 0.12f * drawPulse,
-                    )
+                // The golden trace follows the exact freehand path, rather than filling its bounding box.
+                val path = Path().apply {
+                    moveTo(points.first().x, points.first().y)
+                    for (index in 1 until points.size) {
+                        lineTo(points[index].x, points[index].y)
+                    }
                 }
-                drawImage(
-                    image = purpleMarker,
-                    dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
-                    dstSize = IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1)),
-                    alpha = drawPulse,
+                drawPath(
+                    path = path,
+                    color = Color(0xFFFFB52E).copy(alpha = 0.18f + 0.16f * drawPulse),
+                    style = Stroke(width = 22.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawPath(
+                    path = path,
+                    color = Color(0xFFFFD45E).copy(alpha = 0.48f + 0.20f * drawPulse),
+                    style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawPath(
+                    path = path,
+                    color = Color(0xFFFFF0B0),
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
         }
         Text(
-            "ارسم حول الفقاعة لتحديدها · اضغط هنا للإلغاء",
+            "ارسم بالشكل الذي تريده حول الفقاعة · اضغط هنا للإلغاء",
             color = Color.White,
             fontSize = 13.sp,
             modifier = Modifier.align(Alignment.TopCenter)
