@@ -135,25 +135,37 @@ class PagerPageHolder(
                     return@collect
                 }
                 val mark = TranslationWindowState.addPending(selection)
+                // Invalidate any page render already in flight. We immediately restart the normal,
+                // cache-aware page pipeline after storing this one manual bubble.
+                val selectionGeneration = ++imageGeneration
                 launch {
                     var failed = false
                     try {
                         val result = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom) {
                             TranslationWindowState.markSucceeded(mark)
                         }
-                        val renderedBytes = result.imageBytes
                         val config = previewConfig
-                        if (renderedBytes == null || config == null) {
+                        if (!result.success || config == null) {
                             failed = true
-                        } else if (page.status == Page.State.Ready) {
-                            imageGeneration++
-                            translatedImageBytes = renderedBytes
-                            translatedPageBackground = originalPageBackground
-                            val showOriginal = TranslationWindowState.showOriginal.value
-                            withUIContext {
-                                setImage(Buffer().write(if (showOriginal) bytes else renderedBytes), false, config)
-                                pageBackground = if (showOriginal) originalPageBackground else translatedPageBackground
-                                removeErrorLayout()
+                        } else if (page.status == Page.State.Ready && selectionGeneration == imageGeneration) {
+                            // Rebuild the page with all prior translated blocks plus the manual override.
+                            // Existing OCR/provider results are reused; only an unseen page needs OCR.
+                            val rebuiltBytes = PageTranslationService.translateBytes(
+                                bytes,
+                                forceRetranslate = false,
+                                seriesId = page.chapter.chapter.manga_id,
+                            ) { PageOrder.rank(page.chapter.chapter.id, page.index) }
+                            if (rebuiltBytes == null || selectionGeneration != imageGeneration) {
+                                failed = true
+                            } else {
+                                translatedImageBytes = rebuiltBytes
+                                translatedPageBackground = originalPageBackground
+                                val showOriginal = TranslationWindowState.showOriginal.value
+                                withUIContext {
+                                    setImage(Buffer().write(if (showOriginal) bytes else rebuiltBytes), false, config)
+                                    pageBackground = if (showOriginal) originalPageBackground else translatedPageBackground
+                                    removeErrorLayout()
+                                }
                             }
                         }
                     } finally {
