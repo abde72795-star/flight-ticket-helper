@@ -509,9 +509,13 @@ object PageTranslationService {
     // KMK <--
     // KMK <--
     // KMK -->
-    /** OCR and drawing are memory heavy: one page at a time, the page nearest to the reader first. */
+    /**
+     * OCR and drawing have separate bounded queues. This lets OCR for page N+1 overlap Ascent/OpenCV
+     * restoration for page N, but each Bitmap is still read or mutated by only one stage at a time.
+     * The two-page prefetch permit below keeps this page-level overlap within a safe memory budget.
+     */
     private val gate = PriorityGate()
-    /** Drawing has its own queue, so a finished translation never waits behind another page's OCR. */
+    /** One restoration/render pass at a time; OCR may continue on a different page bitmap. */
     private val renderGate = PriorityGate()
     /** Two pages ahead, so the next one is read while the previous waits for its translation. */
     private val prefetchPermit = Semaphore(2)
