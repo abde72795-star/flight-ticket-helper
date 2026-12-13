@@ -45,9 +45,9 @@ private fun SelectionGlow() {
     val marks by TranslationWindowState.pending.collectAsState()
     if (marks.isEmpty()) return
 
-    val purpleMarker = remember { ImageBitmap.imageResource(R.drawable.ocr_marker_purple) }
-    val redMarker = remember { ImageBitmap.imageResource(R.drawable.ocr_marker_red) }
-    val goldMarker = remember { ImageBitmap.imageResource(R.drawable.ocr_marker_gold) }
+    val purpleMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_purple)
+    val redMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_red)
+    val goldMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_gold)
     val origin = remember { floatArrayOf(0f, 0f) }
     val pulse by rememberInfiniteTransition(label = "selectionGlow").animateFloat(
         initialValue = 0.35f,
