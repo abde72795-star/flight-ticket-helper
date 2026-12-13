@@ -162,7 +162,9 @@ class WebtoonPageHolder(
                 launch {
                     var failed = false
                     try {
-                        val result = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom)
+                        val result = PageTranslationService.translateRegion(bytes, part.left, part.top, part.right, part.bottom) {
+                            TranslationWindowState.markSucceeded(mark)
+                        }
                         val renderedBytes = result.imageBytes
                         val config = previewConfig
                         if (renderedBytes == null || config == null) {
@@ -170,7 +172,6 @@ class WebtoonPageHolder(
                         } else if (this@WebtoonPageHolder.page?.status == Page.State.Ready) {
                             imageGeneration++
                             translatedImageBytes = renderedBytes
-                            TranslationWindowState.markSucceeded(mark)
                             val showOriginal = TranslationWindowState.showOriginal.value
                             withUIContext {
                                 frame.setImage(Buffer().write(if (showOriginal) bytes else renderedBytes), false, config)

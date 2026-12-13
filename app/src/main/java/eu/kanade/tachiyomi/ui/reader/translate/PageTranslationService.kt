@@ -186,9 +186,16 @@ object PageTranslationService {
      * Reads and translates only the part of the page inside the given fractions of its size.
      * Returns null on success, otherwise the message to show.
      */
-    suspend fun translateRegion(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float): RegionResult =
+    suspend fun translateRegion(
+        bytes: ByteArray,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        onTranslationReady: () -> Unit = {},
+    ): RegionResult =
         try {
-            withIOContext { readRegion(bytes, left, top, right, bottom) }
+            withIOContext { readRegion(bytes, left, top, right, bottom, onTranslationReady) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -196,7 +203,14 @@ object PageTranslationService {
             RegionResult(null, e.message ?: e.javaClass.simpleName)
         }
 
-    private suspend fun readRegion(bytes: ByteArray, left: Float, top: Float, right: Float, bottom: Float): RegionResult {
+    private suspend fun readRegion(
+        bytes: ByteArray,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        onTranslationReady: () -> Unit,
+    ): RegionResult {
         val source = preferences.sourceLanguage().get()
         val ocrLanguage = preferences.ocrRecognitionLanguage().get().let { if (it == TranslationLanguages.AUTO) source else it }
         val target = preferences.targetLanguage().get()
@@ -360,6 +374,8 @@ object PageTranslationService {
             val updatedManual = kept + stored
             // Render just the manually translated blocks onto the original page. This avoids calling the
             // full-page OCR pipeline again after a successful single-bubble translation.
+            // The translation is ready; show the gold marker while the final page redraw is running.
+            onTranslationReady()
             val renderedBytes = renderManualSelection(bitmap, updatedManual, target)
             manualCache.put(
                 manualKey(imageHash, target),
