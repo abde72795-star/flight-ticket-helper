@@ -25,9 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.imageResource
@@ -47,9 +45,9 @@ private fun SelectionGlow() {
     val marks by TranslationWindowState.pending.collectAsState()
     if (marks.isEmpty()) return
 
-    val purpleMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_purple)
-    val redMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_red)
-    val goldMarker = ImageBitmap.imageResource(R.drawable.ocr_marker_gold)
+    val purpleMarker = remember { ImageBitmap.imageResource(R.drawable.ocr_marker_purple) }
+    val redMarker = remember { ImageBitmap.imageResource(R.drawable.ocr_marker_red) }
+    val goldMarker = remember { ImageBitmap.imageResource(R.drawable.ocr_marker_gold) }
     val origin = remember { floatArrayOf(0f, 0f) }
     val pulse by rememberInfiniteTransition(label = "selectionGlow").animateFloat(
         initialValue = 0.35f,

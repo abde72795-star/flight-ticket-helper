@@ -302,17 +302,27 @@ object PageTranslationService {
             val visionTop = (y - visionPadY).coerceAtLeast(0)
             val visionRight = (x + width + visionPadX).coerceAtMost(bitmap.width)
             val visionBottom = (y + height + visionPadY).coerceAtMost(bitmap.height)
+            val visionWidth = visionRight - visionLeft
+            val visionHeight = visionBottom - visionTop
+            val visionScale = min(1f, VISION_MAX_SIDE.toFloat() / max(visionWidth, visionHeight))
             val visionBitmap = Bitmap.createBitmap(
                 bitmap,
                 visionLeft,
                 visionTop,
-                visionRight - visionLeft,
-                visionBottom - visionTop,
+                visionWidth,
+                visionHeight,
+                Matrix().apply { setScale(visionScale, visionScale) },
+                true,
             )
             val visionBlock = block.copy(
-                box = Rect(block.box).apply { offset(-visionLeft, -visionTop) },
+                box = Rect(
+                    ((block.box.left - visionLeft) * visionScale).toInt(),
+                    ((block.box.top - visionTop) * visionScale).toInt(),
+                    ((block.box.right - visionLeft) * visionScale).toInt(),
+                    ((block.box.bottom - visionTop) * visionScale).toInt(),
+                ),
                 corners = block.corners.mapIndexed { index, value ->
-                    value - if (index % 2 == 0) visionLeft.toFloat() else visionTop.toFloat()
+                    (value - if (index % 2 == 0) visionLeft.toFloat() else visionTop.toFloat()) * visionScale
                 },
             )
             val translated = try {
