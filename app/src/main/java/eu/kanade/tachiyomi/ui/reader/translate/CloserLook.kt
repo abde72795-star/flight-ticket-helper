@@ -33,11 +33,26 @@ internal object UncertainTextDetector {
         if (floor <= 0f || text.isBlank()) return emptyList()
         val reasons = ArrayList<String>()
         if (looksMisread(text)) reasons += "suspect marks"
+        if (suspectBrackets(text)) reasons += "suspect brackets"
         val confidence = line.confidence
         if (confidence == null || !confidence.isFinite() || confidence < floor) {
             reasons += "confidence ${confidence ?: "none"} under $floor"
         }
         return reasons
+    }
+
+    /** A bracket pair whose content is only look-alike marks or stray symbols, which no speech holds. */
+    fun suspectBrackets(text: String): Boolean {
+        var from = 0
+        while (true) {
+            val open = text.indexOfAny(charArrayOf('(', '（'), from)
+            if (open < 0) return false
+            val close = text.indexOfAny(charArrayOf(')', '）'), open + 1)
+            if (close < 0) return false
+            val inside = text.substring(open + 1, close).filterNot { it.isWhitespace() }
+            if (inside.isNotEmpty() && inside.all { it in "1lI|!/\\_~`" }) return true
+            from = close + 1
+        }
     }
 
     /** A 1, l, I or | right after a kana or kanji, with nothing readable after it, is a long-vowel mark misread. */
@@ -177,10 +192,36 @@ internal object OcrResultResolver {
 
     private fun plain(text: String) = text.filterNot { it.isWhitespace() }
 
+    /** A Japanese second reading is also taken when it is clearly surer than the first and says nearly the same. */
+    const val JAPANESE_GAIN = 0.15f
+    const val JAPANESE_SURE = 0.65f
+
+    /** Share of the longer text that the two readings have in common, in order. */
+    fun similarity(a: String, b: String): Float {
+        val x = plain(a)
+        val y = plain(b)
+        if (x.isEmpty() || y.isEmpty()) return 0f
+        var previous = IntArray(y.length + 1)
+        for (i in 1..x.length) {
+            val row = IntArray(y.length + 1)
+            for (j in 1..y.length) {
+                row[j] = if (x[i - 1] == y[j - 1]) previous[j - 1] + 1 else max(previous[j], row[j - 1])
+            }
+            previous = row
+        }
+        return previous[y.length].toFloat() / max(x.length, y.length)
+    }
+
     fun decide(original: TextBlock, candidate: String?, confidence: Float, script: Script): CloserLookDecision {
         if (candidate.isNullOrBlank()) return CloserLookDecision.KEPT
         if (plain(candidate) == plain(original.text)) return CloserLookDecision.AGREED
-        if (confidence < TAKE_CONFIDENCE || !fitsScript(candidate, script)) return CloserLookDecision.KEPT
+        if (!fitsScript(candidate, script)) return CloserLookDecision.KEPT
+        if (confidence < TAKE_CONFIDENCE) {
+            val before = original.confidence ?: 0f
+            val surer = script == Script.JAPANESE && confidence >= JAPANESE_SURE &&
+                confidence - before >= JAPANESE_GAIN && similarity(original.text, candidate) >= 0.5f
+            if (!surer) return CloserLookDecision.KEPT
+        }
         val letters = candidate.filter { it.isLetter() }
         if (letters.length < 2) {
             val lone = letters.firstOrNull() ?: return CloserLookDecision.KEPT
@@ -221,55 +262,63 @@ internal class CloserLook(
     val entries = ArrayList<CloserLookEntry>()
 
     suspend fun refine(page: Bitmap, lines: List<TextBlock>, betweenRegions: suspend () -> Unit): List<TextBlock> {
-        val doubtful = lines.mapNotNull { line ->
-            UncertainTextDetector.reasons(line, language).takeIf { it.isNotEmpty() }?.let { line to it }
-        }.take(maxRegions)
-        if (doubtful.isEmpty()) return lines
         val boxes = lines.map { it.box }
         val result = lines.toMutableList()
-        for ((index, item) in doubtful.withIndex()) {
-            val (line, reasons) = item
-            if (index > 0) betweenRegions()
-            val started = SystemClock.elapsedRealtime()
-            var crop: TextCrop? = null
-            val entry: CloserLookEntry = try {
-                val area = TextRegionExtractor.area(line, boxes, page.width, page.height) ?: continue
-                crop = TextRegionExtractor.extract(page, area, line.box, maxPixels)
-                val read = secondary.recognise(crop.bitmap, language)
-                    .filter { it.text.isNotBlank() }
-                    .map { crop.toPage(it) }
-                val text = read.joinToString(" ") { it.text.trim() }
-                val confidence = read.mapNotNull { it.confidence?.takeIf(Float::isFinite) }.minOrNull() ?: 0f
-                val script = UncertainTextDetector.scriptOf(line, language)
-                val decision = OcrResultResolver.decide(line, text, confidence, script)
-                val at = result.indexOf(line)
-                if (at >= 0) {
-                    if (decision == CloserLookDecision.TAKEN) {
-                        val union = Rect(read.first().box).apply { read.forEach { union(it.box) } }
-                        val longer = text.filter { it.isLetterOrDigit() }.length > line.text.filter { it.isLetterOrDigit() }.length
-                        result[at] = if (longer) {
-                            line.copy(text = text, confidence = confidence, box = union, angle = read.first().angle, corners = read.first().corners)
-                        } else {
-                            line.copy(text = text, confidence = confidence)
+        // Ascent goes over the doubted lines in two rounds; a line is read again once, so the second round takes
+        // the ones the first had no room for and any a first reading left in doubt for a new reason.
+        val asked = HashSet<Rect>()
+        var readNow = 0
+        repeat(ROUNDS) {
+            val doubtful = result.mapNotNull { line ->
+                if (line.box in asked) return@mapNotNull null
+                UncertainTextDetector.reasons(line, language).takeIf { it.isNotEmpty() }?.let { line to it }
+            }.take(maxRegions)
+            if (doubtful.isEmpty()) return@repeat
+            for (item in doubtful) {
+                val (line, reasons) = item
+                asked += Rect(line.box)
+                if (readNow++ > 0) betweenRegions()
+                val started = SystemClock.elapsedRealtime()
+                var crop: TextCrop? = null
+                val entry: CloserLookEntry = try {
+                    val area = TextRegionExtractor.area(line, boxes, page.width, page.height) ?: continue
+                    crop = TextRegionExtractor.extract(page, area, line.box, maxPixels)
+                    val read = secondary.recognise(crop.bitmap, language)
+                        .filter { it.text.isNotBlank() }
+                        .map { crop.toPage(it) }
+                    val text = read.joinToString(" ") { it.text.trim() }
+                    val confidence = read.mapNotNull { it.confidence?.takeIf(Float::isFinite) }.minOrNull() ?: 0f
+                    val script = UncertainTextDetector.scriptOf(line, language)
+                    val decision = OcrResultResolver.decide(line, text, confidence, script)
+                    val at = result.indexOf(line)
+                    if (at >= 0) {
+                        if (decision == CloserLookDecision.TAKEN) {
+                            val union = Rect(read.first().box).apply { read.forEach { union(it.box) } }
+                            val longer = text.filter { it.isLetterOrDigit() }.length > line.text.filter { it.isLetterOrDigit() }.length
+                            result[at] = if (longer) {
+                                line.copy(text = text, confidence = confidence, box = union, angle = read.first().angle, corners = read.first().corners)
+                            } else {
+                                line.copy(text = text, confidence = confidence)
+                            }
+                        } else if (decision == CloserLookDecision.AGREED) {
+                            result[at] = line.copy(confidence = max(line.confidence ?: 0f, confidence))
                         }
-                    } else if (decision == CloserLookDecision.AGREED) {
-                        result[at] = line.copy(confidence = max(line.confidence ?: 0f, confidence))
                     }
+                    CloserLookEntry(
+                        primaryId, line.text, line.confidence, line.box, reasons, secondary.id,
+                        text, confidence, decision, SystemClock.elapsedRealtime() - started,
+                    )
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    failed(line, reasons, started)
+                } catch (error: LinkageError) {
+                    failed(line, reasons, started)
+                } finally {
+                    crop?.recycle()
                 }
-                CloserLookEntry(
-                    primaryId, line.text, line.confidence, line.box, reasons, secondary.id,
-                    text, confidence, decision, SystemClock.elapsedRealtime() - started,
-                )
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                failed(line, reasons, started)
-            } catch (error: LinkageError) {
-                failed(line, reasons, started)
-            } finally {
-                crop?.recycle()
+                entries += entry
             }
-            entries += entry
         }
         return PaddleOcrMath.orderBlocks(result)
     }
@@ -281,6 +330,7 @@ internal class CloserLook(
 
     companion object {
         const val MAX_REGIONS = 12
+        const val ROUNDS = 2
     }
 }
 // KMK <--

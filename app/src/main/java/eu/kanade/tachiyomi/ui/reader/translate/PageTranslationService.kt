@@ -194,13 +194,14 @@ object PageTranslationService {
         top: Float,
         right: Float,
         bottom: Float,
+        shape: List<Float>? = null,
         onTranslationReady: () -> Unit = {},
     ): RegionResult {
         val active = running.updateAndGet { it + 1 }
         _status.value = Status.Working(active, Status.Stage.OCR)
         var success = false
         try {
-            val result = withIOContext { readRegion(bytes, left, top, right, bottom, onTranslationReady) }
+            val result = withIOContext { readRegion(bytes, left, top, right, bottom, shape, onTranslationReady) }
             success = result.success
             return result
         } catch (e: CancellationException) {
@@ -225,6 +226,7 @@ object PageTranslationService {
         top: Float,
         right: Float,
         bottom: Float,
+        shape: List<Float>?,
         onTranslationReady: () -> Unit,
     ): RegionResult {
         val source = preferences.sourceLanguage().get()
@@ -286,7 +288,17 @@ object PageTranslationService {
                     ((x - areaX + width) * factor).toInt(),
                     ((y - areaY + height) * factor).toInt(),
                 ).apply { inset(-(width * factor * 0.04f).toInt(), -(height * factor * 0.04f).toInt()) }
-                val inside = read.filter { circle.contains(it.box.centerX(), it.box.centerY()) }
+                // KMK -->
+                // A drawn shape (a heart, a circle, any outline) keeps only the lines that lie inside it.
+                val inside = read.filter { circle.contains(it.box.centerX(), it.box.centerY()) }.filter { line ->
+                    shape == null || SelectionShape.holds(
+                        shape,
+                        line.box,
+                        { (areaX + it / factor) / bitmap.width },
+                        { (areaY + it / factor) / bitmap.height },
+                    )
+                }
+                // KMK <--
                 if (inside.isNotEmpty()) {
                     lines = inside
                     scale = factor
@@ -876,11 +888,12 @@ object PageTranslationService {
                             exhaustive = accurateRetranslate,
                             betweenStrips = yieldGate,
                         )
-                        // The closer look belongs to ML Kit readings: Japanese, Korean and Chinese lines it is unsure of
-                        // are read again by PP-OCR. The fastest level never asks PP-OCR.
-                        if (!accurateRetranslate && readLevel >= 1 && preferences.ocrCloserLook().get() &&
-                            (readEngine === mlKitOcr || readEngine === ascentAutoOcr)
-                        ) {
+                        // The closer look: Japanese, Korean and Chinese lines the first reading is unsure of are read
+                        // again, larger, by PP-OCR. Balanced does it on ML Kit's readings; careful also on PP-OCR's own
+                        // ("read again at a larger size where it is not sure"). The fastest level never does.
+                        val closerEngine = readEngine === mlKitOcr || readEngine === ascentAutoOcr ||
+                            (readLevel >= OCR_LEVEL_ACCURATE && readEngine === paddleOcr)
+                        if (!accurateRetranslate && readLevel >= 1 && preferences.ocrCloserLook().get() && closerEngine) {
                             val closer = CloserLook(
                                 primaryId = readEngine.id,
                                 secondary = if (OcrLanguageProfiles.prefersManga(ocrLanguage, lines)) paddleMangaOcr else paddleSmallOcr,

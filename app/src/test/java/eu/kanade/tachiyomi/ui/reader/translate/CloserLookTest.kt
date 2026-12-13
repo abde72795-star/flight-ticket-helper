@@ -36,10 +36,21 @@ class CloserLookTest {
     }
 
     @Test
+    fun `brackets holding only lookalike marks are doubted`() {
+        UncertainTextDetector.suspectBrackets("そうだ(l)") shouldBe true
+        UncertainTextDetector.suspectBrackets("そうだ（笑）") shouldBe false
+        UncertainTextDetector.suspectBrackets("そうだ") shouldBe false
+    }
+
+    @Test
     fun `the second reading is taken only when clearly better`() {
         val first = line("こんにちほ", 0.55f)
         OcrResultResolver.decide(first, "こんにちは", 0.9f, Script.JAPANESE) shouldBe CloserLookDecision.TAKEN
-        OcrResultResolver.decide(first, "こんにちは", 0.8f, Script.JAPANESE) shouldBe CloserLookDecision.KEPT
+        // Japanese also takes a clearly surer reading (at least 0.15 more, at least 0.65) that says nearly the same.
+        OcrResultResolver.decide(first, "こんにちは", 0.8f, Script.JAPANESE) shouldBe CloserLookDecision.TAKEN
+        OcrResultResolver.decide(first, "こんにちは", 0.62f, Script.JAPANESE) shouldBe CloserLookDecision.KEPT
+        OcrResultResolver.decide(first, "こんにちは", 0.8f, Script.KOREAN) shouldBe CloserLookDecision.KEPT
+        OcrResultResolver.decide(first, "ありがとう", 0.8f, Script.JAPANESE) shouldBe CloserLookDecision.KEPT
         OcrResultResolver.decide(first, "hello", 0.95f, Script.JAPANESE) shouldBe CloserLookDecision.KEPT
         OcrResultResolver.decide(first, "こんにち ほ", 0.5f, Script.JAPANESE) shouldBe CloserLookDecision.AGREED
         OcrResultResolver.decide(first, "は", 0.9f, Script.JAPANESE) shouldBe CloserLookDecision.KEPT
