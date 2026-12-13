@@ -474,6 +474,15 @@ object PageTranslationService {
             OcrEngineMode.MLKIT -> mlKitOcr
         }
 
+    // KMK -->
+    private fun engineFor(mode: ReadingMode): OcrEngine = when (mode) {
+        ReadingMode.ML_KIT -> mlKitOcr
+        ReadingMode.ML_PLUS_PP -> ascentAutoOcr
+        ReadingMode.PP_TINY, ReadingMode.PP_FAST -> paddleOcr
+        ReadingMode.PP_FULL -> paddleSmallOcr
+    }
+    // KMK <--
+
     val cache: TranslatedPageCache by lazy {
         TranslatedPageCache(
             directory = File(application.cacheDir, "translated_pages"),
@@ -632,8 +641,18 @@ object PageTranslationService {
         val autoModeSelected = OcrEngineMode.fromId(preferences.ocrEngine().get()) == OcrEngineMode.ASCENT_AUTO
         val quickPage = scan?.quick == true && autoModeSelected
         // KMK <--
-        val scanOcr = if (quickPage) paddleTinyQuickOcr else ocr
         val selectedLevel = scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel()
+        // KMK -->
+        // Each reading level has its own engine chain, as in Ascent. A manual engine choice stays strict.
+        val levelSource = preferences.sourceLanguage().get()
+        val levelLanguage = preferences.ocrRecognitionLanguage().get().let { if (it == TranslationLanguages.AUTO) levelSource else it }
+        val readingMode = if (autoModeSelected) ReadingMode.forLevel(selectedLevel, levelLanguage) else null
+        val scanOcr = when {
+            quickPage -> paddleTinyQuickOcr
+            readingMode == null -> ocr
+            else -> engineFor(readingMode)
+        }
+        // KMK <--
         // KMK -->
         // The retranslate button: one page (the one the reader is on), read again with the most accurate
         // OCR there is, then translated, erased and drawn again. The cache keys below stay those of the
@@ -668,7 +687,7 @@ object PageTranslationService {
             "ocr-pipeline=multiscript-union-post-group-filter-per-row-direction-v6-thin-stroke-confidence-retry",
             // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
             // from their stored (incomplete) text.
-            "ocr-reading=region-first-closer-look-v9",
+            "ocr-reading=ascent-levels-v10",
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK
@@ -837,7 +856,9 @@ object PageTranslationService {
                         // KMK: every engine reads by regions, not only Auto. The locator is a detector, never a
                         // second recogniser; the chosen engine still does all the reading. If the locator model
                         // is unavailable the page is read whole, as before.
-                        val byRegions = if (accurateRetranslate) {
+                        // KMK: the quick levels read the page in strips (one detection pass); regions are for the
+                        // careful level and manual engines, where the locator's extra pass is worth its time.
+                        val byRegions = if (accurateRetranslate || (readingMode != null && readLevel < OCR_LEVEL_ACCURATE)) {
                             null
                         } else {
                             recogniseByRegions(bitmap, ocrLanguage, readLevel, readEngine, yieldGate)
@@ -855,12 +876,15 @@ object PageTranslationService {
                             exhaustive = accurateRetranslate,
                             betweenStrips = yieldGate,
                         )
-                        if (!accurateRetranslate && readLevel >= 1 && preferences.ocrCloserLook().get()) {
+                        // The closer look belongs to ML Kit readings: Japanese, Korean and Chinese lines it is unsure of
+                        // are read again by PP-OCR. The fastest level never asks PP-OCR.
+                        if (!accurateRetranslate && readLevel >= 1 && preferences.ocrCloserLook().get() &&
+                            (readEngine === mlKitOcr || readEngine === ascentAutoOcr)
+                        ) {
                             val closer = CloserLook(
                                 primaryId = readEngine.id,
-                                secondary = if (readEngine === paddleSmallOcr) mlKitOcr else paddleSmallOcr,
+                                secondary = if (OcrLanguageProfiles.prefersManga(ocrLanguage, lines)) paddleMangaOcr else paddleSmallOcr,
                                 language = ocrLanguage,
-                                confidenceThreshold = preferences.ocrCloserLookConfidence().get().coerceIn(1, 99) / 100f,
                                 maxPixels = maxOcrRegionPixels,
                             )
                             lines = closer.refine(bitmap, lines, yieldGate)

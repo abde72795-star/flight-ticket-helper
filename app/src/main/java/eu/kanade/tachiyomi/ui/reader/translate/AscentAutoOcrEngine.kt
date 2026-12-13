@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -107,9 +108,14 @@ class AscentAutoOcrEngine(
                 // Use the manga-specialised FP32 model for Japanese/Chinese pages, including
                 // Auto language detection when ML Kit's returned text reveals the CJK script.
                 val ppEngine = selectPaddleEngine(sourceLanguage, mlKitBlocks)
+                // KMK -->
+                // Lines ML Kit is unsure of are not counted as read, so PP-OCR reads those places too.
+                val doubted = mlKitBlocks.filter { DoubtedReading.isDoubted(it) }
+                val confident = if (doubted.isEmpty()) mlKitBlocks else mlKitBlocks.filter { it !in doubted }
+                // KMK <--
                 // Keep successful ML Kit regions, and ask PP-OCR only for boxes it did not cover.
                     val missedBlocks = try {
-                    ppEngine.recogniseUncovered(bitmap, sourceLanguage, mlKitBlocks)
+                    ppEngine.recogniseUncovered(bitmap, sourceLanguage, confident)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Throwable) {
@@ -146,13 +152,17 @@ class AscentAutoOcrEngine(
                     }
                 }
 
-                val combined = mergeWithoutDuplicates(mlKitBlocks, ppBlocks)
+                // KMK -->
+                val checked = DoubtedReading.merge(confident, doubted, ppBlocks)
+                val combined = PaddleOcrMath.orderBlocks(checked.lines)
+                // KMK <--
                 recordDecision(Decision(
                     engineId = if (ppBlocks.isEmpty()) mlKit.id else "${mlKit.id}+${ppEngine.id}",
                     reason = when {
                         failures.isNotEmpty() -> "ML Kit results retained; PP-OCR attempted missing-region recovery with fallback."
                         ppBlocks.isEmpty() -> "ML Kit completed; PP-OCR found no additional uncovered text."
-                        else -> "ML Kit completed first; ${ppEngine.id} supplied only regions ML Kit had not read."
+                        else -> "ML Kit completed first; ${ppEngine.id} checked ${mlKitBlocks.size} line(s), ${doubted.size} doubted; " +
+                            "${checked.replaced} read again in their place, ${checked.added} ML Kit had not read."
                     },
                     elapsedMs = SystemClock.elapsedRealtime() - started,
                     mlKitBlocks = mlKitBlocks.size,
@@ -215,25 +225,65 @@ class AscentAutoOcrEngine(
     private fun isOptionalModuleMissing(error: Exception): Boolean =
         generateSequence(error as Throwable?) { it.cause }
             .any { it.message?.contains("optional module", ignoreCase = true) == true }
+}
 
-    private fun mergeWithoutDuplicates(
-        primary: List<TextBlock>,
-        supplemental: List<TextBlock>,
-    ): List<TextBlock> {
-        if (supplemental.isEmpty()) return PaddleOcrMath.orderBlocks(primary)
-        val merged = ArrayList<TextBlock>(primary.size + supplemental.size)
-        merged.addAll(primary)
-        for (candidate in supplemental) {
-            val overlaps = primary.any { existing ->
-                val a = existing.box
-                val b = candidate.box
-                val width = (minOf(a.right, b.right) - maxOf(a.left, b.left)).coerceAtLeast(0)
-                val height = (minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)).coerceAtLeast(0)
-                val candidateArea = b.width().coerceAtLeast(1).toLong() * b.height().coerceAtLeast(1)
-                width.toLong() * height / candidateArea.toFloat() >= 0.90f
+// KMK -->
+/** ML Kit lines that PP-OCR reads again, and how its readings are put back among them. */
+internal object DoubtedReading {
+    /** A line is doubted below this confidence, or when stray symbols make up a quarter of its letters. */
+    private const val DOUBT_CONFIDENCE = 0.5f
+
+    /** PP-OCR's reading takes a doubted line's place only at this confidence. */
+    private const val REPLACE_CONFIDENCE = 0.6f
+
+    /** PP-OCR's reading of a place ML Kit left empty is added at this confidence. */
+    private const val ADD_CONFIDENCE = 0.5f
+
+    private const val STRAY_SYMBOLS = "$&@#%^*=+<>|~`_{}[]\\/"
+
+    class Merged(val lines: List<TextBlock>, val replaced: Int, val added: Int)
+
+    fun isDoubted(line: TextBlock): Boolean {
+        val confidence = line.confidence
+        if (confidence != null && confidence.isFinite() && confidence < DOUBT_CONFIDENCE) return true
+        val text = line.text
+        if (text.isBlank() || text.any { it.code >= 0x250 && it.code !in 0x2000 until 0x2058 }) return false
+        val letters = text.count { it.isLetter() }
+        val symbols = text.count { it in STRAY_SYMBOLS }
+        return symbols > 0 && symbols * 4 >= letters
+    }
+
+    /** Whether two boxes cover the same place: the overlap is at least half of the smaller one. */
+    fun samePlace(a: Rect, b: Rect): Boolean {
+        val w = (minOf(a.right, b.right) - maxOf(a.left, b.left)).coerceAtLeast(0)
+        val h = (minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)).coerceAtLeast(0)
+        val smaller = minOf(a.width().toLong() * a.height(), b.width().toLong() * b.height()).coerceAtLeast(1)
+        return w.toLong() * h * 2 >= smaller
+    }
+
+    fun merge(confident: List<TextBlock>, doubted: List<TextBlock>, pp: List<TextBlock>): Merged {
+        val kept = ArrayList(doubted)
+        val result = ArrayList<TextBlock>(confident)
+        var replaced = 0
+        var added = 0
+        for (line in pp) {
+            val conf = line.confidence?.takeIf { it.isFinite() } ?: ADD_CONFIDENCE
+            // Never repeat a place a confident ML Kit line already covers.
+            if (confident.any { samePlace(it.box, line.box) }) continue
+            val overlapped = kept.filter { samePlace(it.box, line.box) }
+            if (overlapped.isEmpty()) {
+                if (conf >= ADD_CONFIDENCE) {
+                    result += line
+                    added++
+                }
+            } else if (conf >= REPLACE_CONFIDENCE) {
+                kept.removeAll(overlapped.toSet())
+                result += line
+                replaced++
             }
-            if (!overlaps) merged += candidate
         }
-        return PaddleOcrMath.orderBlocks(merged)
+        result.addAll(kept)
+        return Merged(result, replaced, added)
     }
 }
+// KMK <--

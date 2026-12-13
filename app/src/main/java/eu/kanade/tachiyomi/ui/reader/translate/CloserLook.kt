@@ -4,44 +4,55 @@ package eu.kanade.tachiyomi.ui.reader.translate
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlinx.coroutines.CancellationException
 
-/** Why a line is read a second time. */
+/** Which lines ML Kit is unsure of, by language, as Ascent decides it. */
 internal object UncertainTextDetector {
-    /** Reasons the reading of [block] is doubtful; empty means it is good and is not read again. */
-    fun reasons(block: TextBlock, confidenceThreshold: Float, others: List<TextBlock>): List<String> {
-        val text = block.text.trim()
+    /** Confidence under which a line of this script is doubted; Latin text is never doubted by confidence. */
+    fun confidenceFloor(script: Script): Float = when (script) {
+        Script.KOREAN -> 0.5f
+        Script.JAPANESE -> 0.6f
+        Script.CHINESE -> 0.7f
+        else -> 0f
+    }
+
+    fun scriptOf(line: TextBlock, language: String): Script = when (language.substringBefore('-').substringBefore('_').lowercase()) {
+        "ko" -> Script.KOREAN
+        "ja" -> Script.JAPANESE
+        "zh" -> Script.CHINESE
+        else -> ScriptDetector.detect(line.text)
+    }
+
+    /** Why [line] is read again; empty means it stands. */
+    fun reasons(line: TextBlock, language: String): List<String> {
+        val text = line.text
+        val floor = confidenceFloor(scriptOf(line, language))
+        if (floor <= 0f || text.isBlank()) return emptyList()
         val reasons = ArrayList<String>()
-        if (text.isEmpty()) return listOf("empty")
-        block.confidence?.takeIf { it.isFinite() && it < confidenceThreshold }?.let { reasons += "low confidence %.2f".format(it) }
-        val visible = text.filterNot { it.isWhitespace() }
-        if ('�' in text || text.any { it.isISOControl() }) reasons += "unreadable characters"
-        val oddSymbols = visible.count { !it.isLetterOrDigit() && it !in ".,!?'\"-:;…()~" }
-        if (visible.isNotEmpty() && oddSymbols * 100 / visible.length >= 25) reasons += "unexpected symbols"
-        if (visible.length >= 4 && visible.toSet().size == 1) reasons += "repeated character"
-        if (text.windowed(2).any { (it[0].isLetter() && it[1].isDigit()) || (it[0].isDigit() && it[1].isLetter()) } &&
-            visible.count { it.isDigit() } * 3 < visible.length
-        ) {
-            reasons += "letters mixed with digits"
-        }
-        // A long box with very little text is probably a partial reading.
-        val longSide = max(block.box.width(), block.box.height())
-        val shortSide = max(1, min(block.box.width(), block.box.height()))
-        if (visible.length <= 2 && longSide > shortSide * 3 && longSide > 60) reasons += "short text for its size"
-        if (others.any { it !== block && Rect.intersects(it.box, block.box) && overlapRatio(it.box, block.box) > 0.5f }) {
-            reasons += "overlaps another reading"
+        if (looksMisread(text)) reasons += "suspect marks"
+        val confidence = line.confidence
+        if (confidence == null || !confidence.isFinite() || confidence < floor) {
+            reasons += "confidence ${confidence ?: "none"} under $floor"
         }
         return reasons
     }
 
-    private fun overlapRatio(a: Rect, b: Rect): Float {
-        val w = (min(a.right, b.right) - max(a.left, b.left)).coerceAtLeast(0)
-        val h = (min(a.bottom, b.bottom) - max(a.top, b.top)).coerceAtLeast(0)
-        val smaller = min(a.width().toLong() * a.height(), b.width().toLong() * b.height()).coerceAtLeast(1)
-        return w.toLong() * h / smaller.toFloat()
+    /** A 1, l, I or | right after a kana or kanji, with nothing readable after it, is a long-vowel mark misread. */
+    fun looksMisread(text: String): Boolean {
+        for (i in 1 until text.length) {
+            if (text[i] !in "1lI|") continue
+            val before = text[i - 1]
+            if (!(ScriptVote.isKana(before) || ScriptVote.isHan(before)) || before in "ー・゛゜ヽヾゝゞ") continue
+            var next = i + 1
+            while (next < text.length && text[next] == ' ') next++
+            if (next == text.length) return true
+            val c = text[next]
+            if (!c.isLetterOrDigit()) return true
+        }
+        return false
     }
 }
 
@@ -62,20 +73,61 @@ internal class TextCrop(val bitmap: Bitmap, val left: Int, val top: Int, val fac
     }
 }
 
-/** Cuts a doubtful line out of the untouched page, with a margin so no stroke is clipped. */
+/** Cuts a doubtful line out of the untouched page, with room along the line and none beside its neighbours. */
 internal object TextRegionExtractor {
     private const val TARGET_SIDE = 640f
     private const val MAX_ENLARGE = 3f
 
-    fun extract(page: Bitmap, box: Rect, maxPixels: Long): TextCrop? {
-        val margin = max(6, (min(box.width(), box.height()) * 0.35f).roundToInt())
-        val area = Rect(
-            (box.left - margin).coerceAtLeast(0),
-            (box.top - margin).coerceAtLeast(0),
-            (box.right + margin).coerceAtMost(page.width),
-            (box.bottom + margin).coerceAtMost(page.height),
-        )
-        if (area.width() < 4 || area.height() < 4) return null
+    /** Half a letter along the reading direction and 2 pixels across, so no stroke is clipped. */
+    fun area(line: TextBlock, others: List<Rect>, pageWidth: Int, pageHeight: Int): Rect? {
+        val box = line.box
+        val vertical = line.verticalSource || box.height() > box.width() * 1.4f
+        val room = ((if (vertical) box.width() else box.height()) * 0.5f).roundToInt()
+        val grown = if (vertical) {
+            Rect(box.left - 2, box.top - room, box.right + 2, box.bottom + room)
+        } else {
+            Rect(box.left - room, box.top - 2, box.right + room, box.bottom + 2)
+        }
+        trim(grown, box, vertical, others)
+        grown.intersect(0, 0, pageWidth, pageHeight)
+        return grown.takeIf { it.width() >= 4 && it.height() >= 4 }
+    }
+
+    /** Where another line stands on the same row (or column), the crop stops halfway through the gap. */
+    private fun trim(grown: Rect, box: Rect, vertical: Boolean, others: List<Rect>) {
+        val start = if (vertical) box.top else box.left
+        val end = if (vertical) box.bottom else box.right
+        val crossStart = if (vertical) box.left else box.top
+        val crossEnd = if (vertical) box.right else box.bottom
+        var lower = if (vertical) grown.top else grown.left
+        var upper = if (vertical) grown.bottom else grown.right
+        for (other in others) {
+            if (other == box) continue
+            val oStart = if (vertical) other.top else other.left
+            val oEnd = if (vertical) other.bottom else other.right
+            val oCrossStart = if (vertical) other.left else other.top
+            val oCrossEnd = if (vertical) other.right else other.bottom
+            val cross = min(oCrossEnd, crossEnd) - max(oCrossStart, crossStart)
+            if (cross <= 0 || cross * 2 < max(oCrossEnd - oCrossStart, crossEnd - crossStart)) continue
+            val along = (min(oEnd, end) - max(oStart, start)) * 2
+            if (along > end - start || along > oEnd - oStart) continue
+            if (oStart + oEnd < start + end) lower = max(lower, (oEnd + start) / 2) else upper = min(upper, (end + oStart + 1) / 2)
+        }
+        // A crop squeezed under half the line is no use: the line's own extent is kept.
+        if (upper <= lower || (upper - lower) * 2 < end - start) {
+            lower = start
+            upper = end
+        }
+        if (vertical) {
+            grown.top = lower
+            grown.bottom = upper
+        } else {
+            grown.left = lower
+            grown.right = upper
+        }
+    }
+
+    fun extract(page: Bitmap, area: Rect, original: Rect, maxPixels: Long): TextCrop {
         val base = Bitmap.createBitmap(page, area.left, area.top, area.width(), area.height())
         val longest = max(area.width(), area.height()).toFloat()
         val budget = kotlin.math.sqrt(maxPixels.toDouble() / (area.width().toLong() * area.height())).toFloat()
@@ -90,47 +142,52 @@ internal object TextRegionExtractor {
         } else {
             base
         }
-        return TextCrop(input, area.left, area.top, factor, Rect(box))
+        return TextCrop(input, area.left, area.top, factor, Rect(original))
     }
 }
 
-internal enum class CloserLookDecision { ORIGINAL, REPLACED, REJECTED }
+internal enum class CloserLookDecision { KEPT, AGREED, TAKEN }
 
-/** Weighted comparison of two readings of the same place. */
+/** Whether PP-OCR's second reading is taken, as Ascent decides it. */
 internal object OcrResultResolver {
-    /** The second reading must beat the first by this much, or the first stays. */
-    const val REPLACE_MARGIN = 0.08f
+    /** The second reading is taken only at this confidence. */
+    const val TAKE_CONFIDENCE = 0.85f
 
-    fun score(lines: List<TextBlock>, language: String): Float {
-        if (lines.isEmpty()) return 0f
-        val text = lines.joinToString(" ") { it.text }.trim()
-        val visible = text.filterNot { it.isWhitespace() }
-        if (visible.isEmpty()) return 0f
-        val confidence = lines.mapNotNull { it.confidence?.takeIf(Float::isFinite) }
-            .takeIf { it.isNotEmpty() }?.average()?.toFloat() ?: 0.5f
-        val letters = visible.count { it.isLetter() }.toFloat() / visible.length
-        val odd = visible.count { !it.isLetterOrDigit() && it !in ".,!?'\"-:;…()~" }.toFloat() / visible.length
-        val unreadable = if ('�' in text) 1f else 0f
-        val length = min(1f, visible.length / 12f)
-        val script = ScriptDetector.detect(text)
-        val fits = when {
-            language == TranslationLanguages.AUTO -> 1f
-            language == "ja" -> if (script == Script.JAPANESE || script == Script.CHINESE) 1f else 0f
-            language == "zh" -> if (script == Script.CHINESE) 1f else 0f
-            language == "ko" -> if (script == Script.KOREAN) 1f else 0f
-            language == "ar" -> if (script == Script.ARABIC) 1f else 0f
-            else -> if (script == Script.LATIN) 1f else 0f
+    /** A lone letter must be this sure, and be kana, hangul or kanji. */
+    const val LONE_LETTER_CONFIDENCE = 0.95f
+
+    /** More than half of the letters must belong to the language's script. */
+    fun fitsScript(text: String, script: Script): Boolean {
+        var letters = 0
+        var fitting = 0
+        for (c in text) {
+            if (!c.isLetter()) continue
+            letters++
+            val fits = when (script) {
+                Script.KOREAN -> ScriptVote.isHangul(c)
+                Script.JAPANESE -> ScriptVote.isKana(c) || ScriptVote.isHan(c)
+                Script.CHINESE -> ScriptVote.isHan(c)
+                Script.LATIN -> ScriptVote.isLatinLetter(c)
+                else -> true
+            }
+            if (fits) fitting++
         }
-        return confidence * 0.40f + letters * 0.20f + length * 0.15f + fits * 0.15f - odd * 0.30f - unreadable * 0.5f
+        return letters > 0 && fitting * 2 > letters
     }
 
-    fun decide(original: List<TextBlock>, candidate: List<TextBlock>, language: String): CloserLookDecision {
-        if (candidate.isEmpty()) return CloserLookDecision.REJECTED
-        return if (score(candidate, language) >= score(original, language) + REPLACE_MARGIN) {
-            CloserLookDecision.REPLACED
-        } else {
-            CloserLookDecision.REJECTED
+    private fun plain(text: String) = text.filterNot { it.isWhitespace() }
+
+    fun decide(original: TextBlock, candidate: String?, confidence: Float, script: Script): CloserLookDecision {
+        if (candidate.isNullOrBlank()) return CloserLookDecision.KEPT
+        if (plain(candidate) == plain(original.text)) return CloserLookDecision.AGREED
+        if (confidence < TAKE_CONFIDENCE || !fitsScript(candidate, script)) return CloserLookDecision.KEPT
+        val letters = candidate.filter { it.isLetter() }
+        if (letters.length < 2) {
+            val lone = letters.firstOrNull() ?: return CloserLookDecision.KEPT
+            val readable = ScriptVote.isKana(lone) || ScriptVote.isHangul(lone) || ScriptVote.isHan(lone)
+            if (!readable || confidence < LONE_LETTER_CONFIDENCE) return CloserLookDecision.KEPT
         }
+        return CloserLookDecision.TAKEN
     }
 }
 
@@ -153,12 +210,11 @@ internal data class CloserLookEntry(
             "conf=${newConfidence ?: "-"} $decision ${ms}ms"
 }
 
-/** Second look at the doubtful lines only, with an independent engine; the first reading stays on any failure. */
+/** Second look at the lines ML Kit is unsure of, with PP-OCR; the first reading stays on any failure. */
 internal class CloserLook(
     private val primaryId: String,
     private val secondary: OcrEngine,
     private val language: String,
-    private val confidenceThreshold: Float,
     private val maxPixels: Long,
     private val maxRegions: Int = MAX_REGIONS,
 ) {
@@ -166,48 +222,62 @@ internal class CloserLook(
 
     suspend fun refine(page: Bitmap, lines: List<TextBlock>, betweenRegions: suspend () -> Unit): List<TextBlock> {
         val doubtful = lines.mapNotNull { line ->
-            UncertainTextDetector.reasons(line, confidenceThreshold, lines).takeIf { it.isNotEmpty() }?.let { line to it }
-        }.sortedBy { (line, _) -> line.confidence ?: 0f }.take(maxRegions)
+            UncertainTextDetector.reasons(line, language).takeIf { it.isNotEmpty() }?.let { line to it }
+        }.take(maxRegions)
         if (doubtful.isEmpty()) return lines
-        val replaced = HashMap<TextBlock, List<TextBlock>>()
+        val boxes = lines.map { it.box }
+        val result = lines.toMutableList()
         for ((index, item) in doubtful.withIndex()) {
             val (line, reasons) = item
             if (index > 0) betweenRegions()
             val started = SystemClock.elapsedRealtime()
             var crop: TextCrop? = null
-            try {
-                crop = TextRegionExtractor.extract(page, line.box, maxPixels) ?: continue
+            val entry: CloserLookEntry = try {
+                val area = TextRegionExtractor.area(line, boxes, page.width, page.height) ?: continue
+                crop = TextRegionExtractor.extract(page, area, line.box, maxPixels)
                 val read = secondary.recognise(crop.bitmap, language)
                     .filter { it.text.isNotBlank() }
                     .map { crop.toPage(it) }
-                    // Only readings that belong to this place; neighbours are never duplicated.
-                    .filter { line.box.contains(it.box.centerX(), it.box.centerY()) || Rect.intersects(line.box, it.box) }
-                val decision = OcrResultResolver.decide(listOf(line), read, language)
-                if (decision == CloserLookDecision.REPLACED) replaced[line] = read
-                entries += CloserLookEntry(
+                val text = read.joinToString(" ") { it.text.trim() }
+                val confidence = read.mapNotNull { it.confidence?.takeIf(Float::isFinite) }.minOrNull() ?: 0f
+                val script = UncertainTextDetector.scriptOf(line, language)
+                val decision = OcrResultResolver.decide(line, text, confidence, script)
+                val at = result.indexOf(line)
+                if (at >= 0) {
+                    if (decision == CloserLookDecision.TAKEN) {
+                        val union = Rect(read.first().box).apply { read.forEach { union(it.box) } }
+                        val longer = text.filter { it.isLetterOrDigit() }.length > line.text.filter { it.isLetterOrDigit() }.length
+                        result[at] = if (longer) {
+                            line.copy(text = text, confidence = confidence, box = union, angle = read.first().angle, corners = read.first().corners)
+                        } else {
+                            line.copy(text = text, confidence = confidence)
+                        }
+                    } else if (decision == CloserLookDecision.AGREED) {
+                        result[at] = line.copy(confidence = max(line.confidence ?: 0f, confidence))
+                    }
+                }
+                CloserLookEntry(
                     primaryId, line.text, line.confidence, line.box, reasons, secondary.id,
-                    read.joinToString(" ") { it.text }, read.mapNotNull { it.confidence }.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
-                    decision, SystemClock.elapsedRealtime() - started,
+                    text, confidence, decision, SystemClock.elapsedRealtime() - started,
                 )
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                entries += CloserLookEntry(
-                    primaryId, line.text, line.confidence, line.box, reasons, secondary.id,
-                    null, null, CloserLookDecision.ORIGINAL, SystemClock.elapsedRealtime() - started,
-                )
+                failed(line, reasons, started)
             } catch (error: LinkageError) {
-                entries += CloserLookEntry(
-                    primaryId, line.text, line.confidence, line.box, reasons, secondary.id,
-                    null, null, CloserLookDecision.ORIGINAL, SystemClock.elapsedRealtime() - started,
-                )
+                failed(line, reasons, started)
             } finally {
                 crop?.recycle()
             }
+            entries += entry
         }
-        if (replaced.isEmpty()) return lines
-        return PaddleOcrMath.orderBlocks(lines.flatMap { replaced[it] ?: listOf(it) })
+        return PaddleOcrMath.orderBlocks(result)
     }
+
+    private fun failed(line: TextBlock, reasons: List<String>, started: Long) = CloserLookEntry(
+        primaryId, line.text, line.confidence, line.box, reasons, secondary.id,
+        null, null, CloserLookDecision.KEPT, SystemClock.elapsedRealtime() - started,
+    )
 
     companion object {
         const val MAX_REGIONS = 12

@@ -2,13 +2,13 @@ package eu.kanade.tachiyomi.ui.reader.translate
 
 import android.graphics.Rect
 import io.kotest.matchers.collections.shouldBeEmpty
-import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.annotation.Config
 import org.robolectric.junit.jupiter.RobolectricExtension
 
+// KMK -->
 @ExtendWith(RobolectricExtension::class)
 @Config(sdk = [34], application = android.app.Application::class)
 class CloserLookTest {
@@ -16,23 +16,66 @@ class CloserLookTest {
         TextBlock(box, text, confidence = confidence)
 
     @Test
-    fun `a clean confident line is not read again`() {
-        UncertainTextDetector.reasons(line("Hello there"), 0.75f, emptyList()).shouldBeEmpty()
+    fun `latin text is never doubted by its confidence`() {
+        UncertainTextDetector.reasons(line("Hello there", 0.1f), "en").shouldBeEmpty()
     }
 
     @Test
-    fun `low confidence and strange characters are flagged`() {
-        UncertainTextDetector.reasons(line("He##o", 0.4f), 0.75f, emptyList()).size shouldBe 2
-        UncertainTextDetector.reasons(line("", 0.9f), 0.75f, emptyList()) shouldContain "empty"
+    fun `each script has its own confidence floor`() {
+        UncertainTextDetector.reasons(line("안녕하세요", 0.55f), "ko").shouldBeEmpty()
+        UncertainTextDetector.reasons(line("안녕하세요", 0.45f), "ko").isNotEmpty() shouldBe true
+        UncertainTextDetector.reasons(line("こんにちは", 0.65f), "ja").shouldBeEmpty()
+        UncertainTextDetector.reasons(line("こんにちは", 0.55f), "ja").isNotEmpty() shouldBe true
+        UncertainTextDetector.reasons(line("你好吗朋友", 0.65f), "zh").isNotEmpty() shouldBe true
     }
 
     @Test
-    fun `the second reading must clearly beat the first`() {
-        val first = listOf(line("Hel1o th3re", 0.6f))
-        val better = listOf(line("Hello there", 0.95f))
-        val same = listOf(line("Hel1o there", 0.62f))
-        OcrResultResolver.decide(first, better, "en") shouldBe CloserLookDecision.REPLACED
-        OcrResultResolver.decide(first, same, "en") shouldBe CloserLookDecision.REJECTED
-        OcrResultResolver.decide(first, emptyList(), "en") shouldBe CloserLookDecision.REJECTED
+    fun `a lookalike mark after kana is doubted`() {
+        UncertainTextDetector.looksMisread("そうだl") shouldBe true
+        UncertainTextDetector.looksMisread("そうだー") shouldBe false
+    }
+
+    @Test
+    fun `the second reading is taken only when clearly better`() {
+        val first = line("こんにちほ", 0.55f)
+        OcrResultResolver.decide(first, "こんにちは", 0.9f, Script.JAPANESE) shouldBe CloserLookDecision.TAKEN
+        OcrResultResolver.decide(first, "こんにちは", 0.8f, Script.JAPANESE) shouldBe CloserLookDecision.KEPT
+        OcrResultResolver.decide(first, "hello", 0.95f, Script.JAPANESE) shouldBe CloserLookDecision.KEPT
+        OcrResultResolver.decide(first, "こんにち ほ", 0.5f, Script.JAPANESE) shouldBe CloserLookDecision.AGREED
+        OcrResultResolver.decide(first, "は", 0.9f, Script.JAPANESE) shouldBe CloserLookDecision.KEPT
+        OcrResultResolver.decide(first, "は", 0.97f, Script.JAPANESE) shouldBe CloserLookDecision.TAKEN
+    }
+
+    @Test
+    fun `the crop stops halfway through the gap to a neighbour on the same row`() {
+        val box = Rect(100, 100, 200, 130)
+        val neighbour = Rect(210, 102, 310, 128)
+        val area = TextRegionExtractor.area(line("a", box = box), listOf(box, neighbour), 1000, 1000)!!
+        area.right shouldBe (200 + 210 + 1) / 2
+        area.left shouldBe 100 - 15
+        area.top shouldBe 98
+    }
+
+    @Test
+    fun `doubted lines are replaced or filled in by PP-OCR`() {
+        val confident = listOf(line("fine", 0.9f, Rect(0, 0, 100, 20)))
+        val doubted = listOf(line("h3llo", 0.3f, Rect(0, 100, 100, 120)))
+        val pp = listOf(
+            line("hello", 0.8f, Rect(0, 98, 102, 121)),
+            line("new", 0.7f, Rect(0, 300, 100, 320)),
+            line("weak", 0.4f, Rect(0, 500, 100, 520)),
+        )
+        val merged = DoubtedReading.merge(confident, doubted, pp)
+        merged.replaced shouldBe 1
+        merged.added shouldBe 1
+        merged.lines.map { it.text }.sorted() shouldBe listOf("fine", "hello", "new")
+    }
+
+    @Test
+    fun `low confidence and stray symbols mark a line as doubted`() {
+        DoubtedReading.isDoubted(line("ok", 0.4f)) shouldBe true
+        DoubtedReading.isDoubted(line("a#b%", 0.9f)) shouldBe true
+        DoubtedReading.isDoubted(line("Hello there", 0.9f)) shouldBe false
     }
 }
+// KMK <--

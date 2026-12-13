@@ -164,9 +164,9 @@ object PaddleOcrMath {
      * line again with the full recogniser (0 fast, 1 medium, 2 accurate). Above 1.0 means never keep it.
      */
     fun quickKeepThreshold(level: Int): Float = when (level) {
-        0 -> 0.85f
-        1 -> 0.97f
-        else -> 2.0f
+        0 -> ReadingMode.ML_KIT.sure
+        1 -> ReadingMode.PP_TINY.sure
+        else -> ReadingMode.PP_FAST.sure
     }
 
     /**

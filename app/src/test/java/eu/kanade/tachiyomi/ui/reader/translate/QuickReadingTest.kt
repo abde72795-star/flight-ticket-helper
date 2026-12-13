@@ -7,15 +7,26 @@ import org.junit.jupiter.api.Test
 class QuickReadingTest {
 
     @Test
-    fun `accurate level never keeps the quick reading`() {
-        PaddleOcrMath.keepQuickReading("HELLO", 0.99f, 2) shouldBe false
+    fun `accurate level keeps the quick reading only above 0_97`() {
+        PaddleOcrMath.keepQuickReading("HELLO", 0.99f, 2) shouldBe true
+        PaddleOcrMath.keepQuickReading("HELLO", 0.96f, 2) shouldBe false
+    }
+
+    @Test
+    fun `each level reads with the engine chain Ascent uses`() {
+        ReadingMode.forLevel(0, "en") shouldBe ReadingMode.ML_KIT
+        ReadingMode.forLevel(1, "en") shouldBe ReadingMode.PP_TINY
+        ReadingMode.forLevel(1, "zh") shouldBe ReadingMode.PP_TINY
+        ReadingMode.forLevel(1, "ja") shouldBe ReadingMode.ML_PLUS_PP
+        ReadingMode.forLevel(1, "ko") shouldBe ReadingMode.ML_PLUS_PP
+        ReadingMode.forLevel(2, "ja") shouldBe ReadingMode.PP_FAST
     }
 
     @Test
     fun `quick reading is kept only above the level threshold`() {
         PaddleOcrMath.keepQuickReading("HELLO THERE", 0.90f, 0) shouldBe true
-        PaddleOcrMath.keepQuickReading("HELLO THERE", 0.90f, 1) shouldBe false
-        PaddleOcrMath.keepQuickReading("HELLO THERE", 0.98f, 1) shouldBe true
+        PaddleOcrMath.keepQuickReading("HELLO THERE", 0.80f, 1) shouldBe false
+        PaddleOcrMath.keepQuickReading("HELLO THERE", 0.90f, 1) shouldBe true
     }
 
     @Test

@@ -107,26 +107,39 @@ class MlKitOcrEngine : OcrEngine {
         val candidates = ArrayList<ScriptReading>()
         val failures = ArrayList<Throwable>()
         // KMK -->
-        // A known source language needs only its own recogniser; four passes over a tall strip took seconds each.
-        val scripts = when (sourceLanguage) {
-            "ja" -> listOf(Script.JAPANESE)
-            "ko" -> listOf(Script.KOREAN)
-            "zh" -> listOf(Script.CHINESE)
-            "en", "fr", "de", "es", "pt", "it", "tr", "id", "vi" -> listOf(Script.LATIN)
-            else -> listOf(Script.LATIN, Script.JAPANESE, Script.KOREAN, Script.CHINESE)
+        // A missing optional ML Kit script module must not discard successful results from the other recognisers.
+        suspend fun ask(script: Script): List<ScriptReading> = try {
+            read(bitmap, script).map { ScriptReading(script, it) }.also { candidates += it }
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            failures += error
+            emptyList()
+        } catch (error: LinkageError) {
+            failures += error
+            emptyList()
         }
-        // KMK <--
-        for (script in scripts) {
-            try {
-                candidates += read(bitmap, script).map { ScriptReading(script, it) }
-            } catch (error: kotlinx.coroutines.CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                failures += error
-            } catch (error: LinkageError) {
-                failures += error
+        val known = ScriptVote.scriptFor(sourceLanguage)
+        if (known != null) {
+            ask(known)
+        } else {
+            // Ascent's script vote: Latin first; a CJK recogniser is asked only when the reading gives a reason.
+            val settled = ScriptVote.settled()
+            if (settled != null) {
+                // The page script settled on earlier pages; this reading must bear it out, or the vote is held again.
+                val reading = ask(settled)
+                if (reading.size >= ScriptVote.MIN_LINES) {
+                    ScriptVote.record(settled)
+                } else {
+                    ScriptVote.forget()
+                    candidates.clear()
+                    vote { ask(it) }
+                }
+            } else {
+                vote { ask(it) }
             }
         }
+        // KMK <--
         if (candidates.isEmpty() && failures.isNotEmpty()) {
             val first = failures.first()
             throw PageTranslationException(
@@ -138,6 +151,34 @@ class MlKitOcrEngine : OcrEngine {
         // KMK: the recognisers read the same lettering differently; keep only the best reading of each place.
         return PaddleOcrMath.orderBlocks(OcrReadingSelector.select(candidates, sourceLanguage))
     }
+
+    // KMK -->
+    /** Latin first; then the Japanese, Chinese and Korean packs one by one, only while the evidence points there. */
+    private suspend fun vote(ask: suspend (Script) -> List<ScriptReading>) {
+        val latin = ask(Script.LATIN)
+        val latinLetters = latin.sumOf { r -> r.block.text.count { ScriptVote.isLatinLetter(it) } }
+        if (latinLetters >= ScriptVote.LATIN_EVIDENCE) {
+            ScriptVote.record(Script.LATIN)
+            return
+        }
+        val japanese = ask(Script.JAPANESE)
+        val kana = japanese.sumOf { r -> r.block.text.count { ScriptVote.isKana(it) } }
+        val han = japanese.sumOf { r -> r.block.text.count { ScriptVote.isHan(it) } }
+        if (kana >= ScriptVote.CJK_EVIDENCE) {
+            ScriptVote.record(Script.JAPANESE)
+            return
+        }
+        if (han >= ScriptVote.CJK_EVIDENCE) {
+            // Han without kana: the Chinese pack reads it better.
+            ask(Script.CHINESE)
+            ScriptVote.record(Script.CHINESE)
+            return
+        }
+        val korean = ask(Script.KOREAN)
+        val hangul = korean.sumOf { r -> r.block.text.count { ScriptVote.isHangul(it) } }
+        if (hangul >= ScriptVote.CJK_EVIDENCE) ScriptVote.record(Script.KOREAN) else ScriptVote.forget()
+    }
+    // KMK <--
 
     /**
      * Script-aware confidence score. Counting only matching code points avoids treating
@@ -200,3 +241,51 @@ private suspend fun Task<Text>.await(): Text = suspendCancellableCoroutine { con
     addOnFailureListener { cont.resumeWithException(PageTranslationException("OCR failed: ${it.message}", it)) }
     addOnCanceledListener { cont.cancel() }
 }
+
+// KMK -->
+/** The page script the recognisers settle on, remembered across pages as Ascent does (three in a row). */
+internal object ScriptVote {
+    const val LATIN_EVIDENCE = 12
+    const val CJK_EVIDENCE = 4
+    const val MIN_LINES = 3
+    private const val SETTLE_AFTER = 3
+
+    private var lastScript: Script? = null
+    private var streak = 0
+
+    /** The script to read with, once [SETTLE_AFTER] pages in a row agreed; null while it is still being voted. */
+    @Synchronized
+    fun settled(): Script? = lastScript?.takeIf { streak >= SETTLE_AFTER && it != Script.LATIN }
+
+    @Synchronized
+    fun record(script: Script) {
+        if (script == lastScript) streak++ else {
+            lastScript = script
+            streak = 1
+        }
+    }
+
+    @Synchronized
+    fun forget() {
+        lastScript = null
+        streak = 0
+    }
+
+    /** The recogniser a chosen language needs, or null for Auto, where the vote decides. */
+    fun scriptFor(language: String): Script? = when (language.substringBefore('-').substringBefore('_').lowercase()) {
+        TranslationLanguages.AUTO, "" -> null
+        "ja" -> Script.JAPANESE
+        "ko" -> Script.KOREAN
+        "zh" -> Script.CHINESE
+        else -> Script.LATIN
+    }
+
+    fun isLatinLetter(c: Char): Boolean = c in 'A'..'Z' || c in 'a'..'z' || c.code in 0xC0..0x24F
+
+    fun isKana(c: Char): Boolean = c.code in 0x3040..0x30FF || c.code in 0x31F0..0x31FF || c.code in 0xFF66..0xFF9F
+
+    fun isHan(c: Char): Boolean = c.code in 0x4E00..0x9FFF || c.code in 0x3400..0x4DBF
+
+    fun isHangul(c: Char): Boolean = c.code in 0xAC00..0xD7A3 || c.code in 0x1100..0x11FF
+}
+// KMK <--

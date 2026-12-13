@@ -18,6 +18,7 @@ on:
       - claude/ocr-regions-tilt
       - claude/ascent-background-inpaint
       - claude/ascent-background-inpaint-ci
+      - claude/ascent-reading-levels
       - ascent/checkmate-ocr-routing
       - ascent/checkmate-ocr-completion
     paths:
