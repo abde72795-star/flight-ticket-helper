@@ -16,7 +16,9 @@ dependencies {
 }
 
 repositories {
+    // Resolve Maven Central artifacts from the mirror before hitting rate-limited Central.
+    maven(url = "https://maven-central.storage-download.googleapis.com/maven2")
     gradlePluginPortal()
-    mavenCentral()
     google()
+    mavenCentral()
 }
