@@ -19,12 +19,14 @@ on:
       - claude/ascent-background-inpaint
       - claude/ascent-background-inpaint-ci
       - claude/ascent-reading-levels
+      - claude/batch-tiers-400-700-1500
       - ascent/checkmate-ocr-routing
       - ascent/checkmate-ocr-completion
     paths:
       - 'app/**'
       - 'i18n-kmk/**'
       - 'gradle/**'
+      - 'buildSrc/**'
       - 'settings.gradle.kts'
       - 'build.gradle.kts'
       - '.github/workflows/translation-branch-build.yml'
