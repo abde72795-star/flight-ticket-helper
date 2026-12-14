@@ -21,6 +21,12 @@ class CleanBackgroundTest {
     }
 
     @Test
+    fun `a patch keeps only what the repair changed`() {
+        CleanBackground.changesOnly(intArrayOf(-1, -16777216, -1), intArrayOf(-1, -1, -1)).toList() shouldBe
+            listOf(0, -1, 0)
+    }
+
+    @Test
     fun `permit goes to a nearer page between two model runs`() = runTest {
         val gate = PriorityGate()
         val order = mutableListOf<String>()

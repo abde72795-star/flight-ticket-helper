@@ -154,6 +154,42 @@ class AscentEraserTest {
         AscentEraser.inpaint(pixels, 100, 60, lettering(), 20) shouldBe null
     }
 
+    /** A black rectangle outline, two pixels thick. */
+    private fun onLine(x: Int, y: Int, left: Int, top: Int, right: Int, bottom: Int) =
+        x in left until right && y in top until bottom &&
+            (x < left + 2 || x >= right - 2 || y < top + 2 || y >= bottom - 2)
+
+    @Test
+    fun neverErasesTheLineOfTheBalloonUnderTheTextBox() {
+        val pixels = patch { x, y ->
+            if (onLine(x, y, 21, 13, 79, 47) || (x in 40 until 60 && y in 28 until 32)) Color.BLACK else Color.WHITE
+        }
+        // The text box is wider than the balloon, so it lies over the balloon's line.
+        val box = BooleanArray(100 * 60) { it % 100 in 20 until 80 && it / 100 in 12 until 48 }
+
+        val restored = AscentEraser.inpaint(pixels, 100, 60, box, 20)!!
+
+        restored[30 * 100 + 50] shouldBe Color.WHITE
+        restored[13 * 100 + 50] shouldBe Color.BLACK
+        restored[30 * 100 + 21] shouldBe Color.BLACK
+        restored[30 * 100 + 78] shouldBe Color.BLACK
+    }
+
+    @Test
+    fun erasesLetteringJustOutsideTheBoxButInsideTheBalloon() {
+        val pixels = patch { x, y ->
+            val letter = x in 40 until 60 && y in 28 until 32
+            val stray = x in 74 until 78 && y in 26 until 34
+            if (onLine(x, y, 8, 6, 92, 54) || letter || stray) Color.BLACK else Color.WHITE
+        }
+
+        val restored = AscentEraser.inpaint(pixels, 100, 60, lettering(), 20)!!
+
+        restored[30 * 100 + 76] shouldBe Color.WHITE
+        restored[30 * 100 + 8] shouldBe Color.BLACK
+        restored[30 * 100 + 91] shouldBe Color.BLACK
+    }
+
     @Test
     fun leavesAPatchWithoutLetteringAlone() {
         val pixels = patch { _, _ -> Color.WHITE }

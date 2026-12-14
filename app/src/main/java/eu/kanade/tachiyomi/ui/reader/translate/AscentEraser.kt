@@ -23,6 +23,9 @@ import kotlin.math.roundToInt
  * 4. The mask grows over soft edges, is filled from clean pixels only by a push-pull pyramid, and evened out.
  * 5. On a mostly one-coloured ground, the few crumbs of letters left by the lettering are cleared too.
  *
+ * A closed balloon or caption is found first: the lettering is then looked for inside its shape only, so its
+ * line is never erased and its colour alone fills the gap.
+ *
  * Artwork (a ground of several colours) is treated more carefully: a narrower margin, and nothing is
  * touched when the supposed ink covers most of the zone.
  *
@@ -49,6 +52,7 @@ internal object AscentEraser {
 
     /** A block box can hold several lines; past this its size says nothing about the lettering. */
     private const val MAX_LINE_SIZE = 64
+    private const val MAX_BUBBLE_CONTEXT = 240
     private const val FLAT_GROUND_SHARE = 0.8f
     private const val FLAT_MARGIN = 0.30f
     private const val ART_MARGIN = 0.12f
@@ -58,6 +62,9 @@ internal object AscentEraser {
     private const val SPECK_EDGE = 3
     private const val SPECK_SOFT_DISTANCE = 30
     private const val MAX_SPECKS = 12
+    private const val BUBBLE_TOLERANCE = 60
+    private const val BUBBLE_MIN_COVER = 0.75f
+    private const val BUBBLE_REACH = 0.6f
 
     private data class ColourCluster(
         var red: Long,
@@ -105,10 +112,13 @@ internal object AscentEraser {
         val scale = textScale(bounds, texts)
         // The scan-line geometry path in Ascent expands the work patch by about 1.6 text heights.
         val context = (scale * 1.6f).roundToInt().coerceIn(12, 96)
-        val work = Rect(bounds).apply {
-            inset(-context, -context)
+        fun patch(margin: Int) = Rect(bounds).apply {
+            inset(-margin, -margin)
             intersect(0, 0, bitmap.width, bitmap.height)
         }
+        // A wider patch lets a whole balloon be seen; a very large one falls back to the close surroundings.
+        val wide = patch(max(context, min(max(bounds.width(), bounds.height()) / 2, MAX_BUBBLE_CONTEXT)))
+        val work = if (wide.width().toLong() * wide.height() <= MAX_REGION_PIXELS) wide else patch(context)
         val pixelCount = work.width().toLong() * work.height()
         if (pixelCount <= 0L || pixelCount > MAX_REGION_PIXELS) {
             logSkip(bounds, "working patch exceeds the memory guard")
@@ -160,21 +170,34 @@ internal object AscentEraser {
         lineSize: Int,
         onSkip: (String) -> Unit = {},
     ): IntArray? {
-        fun zoneOf(margin: Float) =
-            dilateMask(geometry, width, height, (lineSize * margin).roundToInt().coerceIn(4, 18))
-        var zone = zoneOf(FLAT_MARGIN)
-        val zoneRadius = (lineSize * FLAT_MARGIN).roundToInt().coerceIn(4, 18)
-        val ringRadius = (lineSize * 1.05f).roundToInt().coerceIn(zoneRadius + 2, 48)
-        var ring = collectGeometryRingSamples(pixels, width, height, geometry, zone, ringRadius)
-        if (ring.size < MIN_BORDER_SAMPLES) ring = collectBorderSamples(pixels, width, height)
-        val around = clusterColours(ring, BACKGROUND_CLUSTER_DISTANCE)
-        val flat = around.isNotEmpty() && around.first().count >= ring.size * FLAT_GROUND_SHARE
-        if (!flat) zone = zoneOf(ART_MARGIN)
+        val bubble = bubbleInterior(pixels, width, height, geometry)
+        val zone: BooleanArray
+        val backgrounds: List<Int>
+        // The one colour under the lettering, when there is one; null on artwork.
+        val ground: Int?
+        if (bubble != null) {
+            // Inside a closed balloon, reach a little past the text box, and never onto the balloon's line.
+            val near = dilateMask(geometry, width, height, (lineSize * BUBBLE_REACH).roundToInt().coerceIn(8, 32))
+            zone = BooleanArray(pixels.size) { near[it] && bubble.inside[it] }
+            ground = bubble.ground
+            backgrounds = listOf(bubble.ground)
+        } else {
+            fun zoneOf(margin: Float) =
+                dilateMask(geometry, width, height, (lineSize * margin).roundToInt().coerceIn(4, 18))
+            val flatZone = zoneOf(FLAT_MARGIN)
+            val zoneRadius = (lineSize * FLAT_MARGIN).roundToInt().coerceIn(4, 18)
+            val ringRadius = (lineSize * 1.05f).roundToInt().coerceIn(zoneRadius + 2, 48)
+            var ring = collectGeometryRingSamples(pixels, width, height, geometry, flatZone, ringRadius)
+            if (ring.size < MIN_BORDER_SAMPLES) ring = collectBorderSamples(pixels, width, height)
+            val around = clusterColours(ring, BACKGROUND_CLUSTER_DISTANCE)
+            val flat = around.isNotEmpty() && around.first().count >= ring.size * FLAT_GROUND_SHARE
+            zone = if (flat) flatZone else zoneOf(ART_MARGIN)
+            ground = if (flat) around.first().colour else null
+            backgrounds = groundColours(pixels, width, height, zone, around, ring.size)
+        }
         val zoneCount = zone.count { it }
         if (zoneCount < MIN_MASK_PIXELS) return skip(onSkip, "OCR geometry produced no usable zone")
-        val backgrounds = groundColours(pixels, width, height, zone, around, ring.size)
         if (backgrounds.isEmpty()) return skip(onSkip, "no background palette")
-
         val candidates = ArrayList<Int>()
         for (index in pixels.indices) {
             if (zone[index] && nearestDistance(pixels[index], backgrounds) > BACKGROUND_CANDIDATE_DISTANCE) {
@@ -201,7 +224,7 @@ internal object AscentEraser {
         }
         val strokes = mask.count { it }
         if (strokes == 0) return skip(onSkip, "no strokes")
-        if (!flat && strokes > zoneCount * MAX_ART_INK_SHARE) {
+        if (ground == null && strokes > zoneCount * MAX_ART_INK_SHARE) {
             return skip(onSkip, "the lettering is not told from the artwork")
         }
         addEnclosed(mask, zone, zoneCount, width, height)
@@ -224,10 +247,12 @@ internal object AscentEraser {
         // Clean sources: near the repair, past its soft rim, and never left-over ink.
         val rim = dilateMask(repair, width, height, 2)
         val near = dilateMask(repair, width, height, (lineSize / 2).coerceIn(8, 48))
-        val sources = BooleanArray(pixels.size) { near[it] && !rim[it] && !inkLike(pixels[it]) }
+        val sources = BooleanArray(pixels.size) {
+            near[it] && !rim[it] && (bubble == null || bubble.inside[it]) && !inkLike(pixels[it])
+        }
         if (sources.none { it }) return skip(onSkip, "no clean pixels to fill from")
         val result = fill(pixels, width, height, repair, sources)
-        if (flat) clearSpecks(result, width, height, geometry, around.first().colour, lineSize)
+        if (ground != null) clearSpecks(result, width, height, geometry, ground, lineSize, bubble?.inside)
         return result
     }
 
@@ -243,10 +268,12 @@ internal object AscentEraser {
         geometry: BooleanArray,
         ground: Int,
         lineSize: Int,
+        inside: BooleanArray?,
     ) {
         val smallest = max(6, (lineSize * lineSize * 0.02f).toInt())
         val largest = max(smallest, (lineSize * lineSize * 0.08f).toInt())
-        val reach = dilateMask(geometry, width, height, lineSize.coerceIn(8, 48))
+        val reach = dilateMask(geometry, width, height, lineSize.coerceIn(8, 32))
+        if (inside != null) for (index in reach.indices) reach[index] = reach[index] && inside[index]
         val outer = dilateMask(geometry, width, height, SPECK_EDGE)
         val outside = BooleanArray(geometry.size) { !geometry[it] }
         val nearOutside = dilateMask(outside, width, height, SPECK_EDGE)
@@ -321,6 +348,61 @@ internal object AscentEraser {
             blue += Color.blue(pixels[index])
         }
         return Color.rgb((red / at.size).toInt(), (green / at.size).toInt(), (blue / at.size).toInt())
+    }
+
+    /** [inside] is the balloon with the letters it holds; [ground] is its colour. */
+    private class Bubble(val inside: BooleanArray, val ground: Int)
+
+    /**
+     * The closed balloon or caption the lettering sits in. Null when its colour runs to the edge of the patch
+     * (no closed shape), or when too much of the text box would fall outside it.
+     */
+    private fun bubbleInterior(pixels: IntArray, width: Int, height: Int, geometry: BooleanArray): Bubble? {
+        val boxed = ArrayList<Int>()
+        for (index in pixels.indices) if (geometry[index]) boxed.add(pixels[index])
+        if (boxed.isEmpty()) return null
+        val ground = clusterColours(thin(boxed), BACKGROUND_CLUSTER_DISTANCE).first().colour
+        val like = BooleanArray(pixels.size) { colourDistance(pixels[it], ground) <= BUBBLE_TOLERANCE }
+
+        // The largest closed area of that colour reaching under the text; the page outside a balloon is not closed.
+        val seen = BooleanArray(pixels.size)
+        val queue = IntArray(pixels.size)
+        var best = IntArray(0)
+        for (start in pixels.indices) {
+            if (!geometry[start] || !like[start] || seen[start]) continue
+            var head = 0
+            var tail = 0
+            var open = false
+            seen[start] = true
+            queue[tail++] = start
+            fun visit(next: Int) {
+                if (like[next] && !seen[next]) {
+                    seen[next] = true
+                    queue[tail++] = next
+                }
+            }
+            while (head < tail) {
+                val at = queue[head++]
+                val x = at % width
+                val y = at / width
+                if (x == 0 || y == 0 || x == width - 1 || y == height - 1) open = true
+                if (x > 0) visit(at - 1)
+                if (x + 1 < width) visit(at + 1)
+                if (y > 0) visit(at - width)
+                if (y + 1 < height) visit(at + width)
+            }
+            if (!open && tail > best.size) best = queue.copyOf(tail)
+        }
+        if (best.isEmpty()) return null
+
+        // What the patch edge reaches without crossing that area is outside; the rest is the balloon.
+        val region = BooleanArray(pixels.size)
+        for (index in best) region[index] = true
+        val outside = floodConnectedBackground(region, BooleanArray(pixels.size) { true }, width, height)
+        val inside = BooleanArray(pixels.size) { !outside[it] }
+        var covered = 0
+        for (index in pixels.indices) if (geometry[index] && inside[index]) covered++
+        return if (covered >= boxed.size * BUBBLE_MIN_COVER) Bubble(inside, ground) else null
     }
 
     private fun skip(onSkip: (String) -> Unit, reason: String): IntArray? {

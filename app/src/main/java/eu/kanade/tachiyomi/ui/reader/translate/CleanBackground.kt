@@ -20,18 +20,19 @@ internal class CleanBackground(private val root: File, private val maxBytes: Lon
         run: (Rect) -> Boolean,
     ): Boolean {
         val directory = File(root, imageHash)
+        // A patch file is named by the rectangle it was asked for, then where its picture starts.
         val saved = directory.listFiles().orEmpty().mapNotNull { file ->
             val n = file.name.removeSuffix(".png").split('_').mapNotNull { it.toIntOrNull() }
-            if (n.size == 4) file to Rect(n[0], n[1], n[2], n[3]) else null
+            if (n.size == 6) Triple(file, Rect(n[0], n[1], n[2], n[3]), n[4] to n[5]) else null
         }
         val canvas = Canvas(bitmap)
         val covered = mutableListOf<IntArray>()
-        for ((file, rect) in saved) {
+        for ((file, rect, origin) in saved) {
             if (!Rect.intersects(rect, area)) continue
             val patch = BitmapFactory.decodeFile(file.absolutePath) ?: continue
             canvas.save()
-            canvas.clipRect(area)
-            canvas.drawBitmap(patch, rect.left.toFloat(), rect.top.toFloat(), null)
+            canvas.clipRect(Rect(area).apply { inset(-REACH, -REACH) })
+            canvas.drawBitmap(patch, origin.first.toFloat(), origin.second.toFloat(), null)
             canvas.restore()
             patch.recycle()
             covered.add(intArrayOf(rect.left, rect.top, rect.right, rect.bottom))
@@ -43,14 +44,29 @@ internal class CleanBackground(private val root: File, private val maxBytes: Lon
             inset(-MARGIN, -MARGIN)
             intersect(0, 0, bitmap.width, bitmap.height)
         }
+        // A model may also repair a little outside what it was asked for, so that is watched too.
+        val around = Rect(grown).apply {
+            inset(-REACH, -REACH)
+            intersect(0, 0, bitmap.width, bitmap.height)
+        }
+        val before = IntArray(around.width() * around.height())
+        bitmap.getPixels(before, 0, around.width(), around.left, around.top, around.width(), around.height())
         if (!run(grown)) return false
         runCatching {
             directory.mkdirs()
-            val patch = Bitmap.createBitmap(bitmap, grown.left, grown.top, grown.width(), grown.height())
-            File(directory, "${grown.left}_${grown.top}_${grown.right}_${grown.bottom}.png").outputStream().use {
+            val after = IntArray(before.size)
+            bitmap.getPixels(after, 0, around.width(), around.left, around.top, around.width(), around.height())
+            val patch = Bitmap.createBitmap(
+                changesOnly(before, after),
+                around.width(),
+                around.height(),
+                Bitmap.Config.ARGB_8888,
+            )
+            val name = "${grown.left}_${grown.top}_${grown.right}_${grown.bottom}_${around.left}_${around.top}.png"
+            File(directory, name).outputStream().use {
                 patch.compress(Bitmap.CompressFormat.PNG, 100, it)
             }
-            if (patch !== bitmap) patch.recycle()
+            patch.recycle()
             trim()
         }
         return true
@@ -78,6 +94,16 @@ internal class CleanBackground(private val root: File, private val maxBytes: Lon
 
     companion object {
         private const val MARGIN = 8
+
+        /** How far outside the asked rectangle a repair is kept and pasted back. */
+        private const val REACH = 64
+
+        /**
+         * [after] with every pixel that did not change made transparent, so that pasting a patch never brings
+         * back lettering another patch has erased.
+         */
+        fun changesOnly(before: IntArray, after: IntArray): IntArray =
+            IntArray(after.size) { if (after[it] == before[it]) 0 else after[it] }
 
         /** Slivers this thin come from OCR jitter, not from lettering that still shows. */
         private const val SLIVER = 6
