@@ -22,6 +22,7 @@ class PageOrderTest {
         PageOrder.moveTo(chapterId = 10L, index = 5, nextChapterId = 11L)
         PageOrder.focus(chapterId = 10L, index = 6)
 
+        PageOrder.VISIBLE_WINDOW shouldBe 1
         PageOrder.rank(10L, 6) shouldBe 0
         PageOrder.rank(10L, 7) shouldBe 1
         PageOrder.rank(10L, 5) shouldBe PageOrder.AHEAD + 1

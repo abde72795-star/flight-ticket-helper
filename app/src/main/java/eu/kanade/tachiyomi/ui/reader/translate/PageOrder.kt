@@ -4,6 +4,8 @@ package eu.kanade.tachiyomi.ui.reader.translate
 /** Where the reader is, and which pages deserve to be translated first. Lower rank goes first. */
 internal object PageOrder {
     const val AHEAD = 5
+    /** Visible holder plus one nearby page; farther visible-holder jobs are cancelled. */
+    const val VISIBLE_WINDOW = 1
     private const val QUICK_PAGE_COUNT = 2
 
     private data class Position(val chapterId: Long?, val index: Int, val nextChapterId: Long?)

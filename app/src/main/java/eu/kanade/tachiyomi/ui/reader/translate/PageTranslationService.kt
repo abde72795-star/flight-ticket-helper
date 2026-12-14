@@ -1378,6 +1378,7 @@ object PageTranslationService {
         ensureVisiblePage(publishStatus, priority)
         renderGate.acquire(priority)
         try {
+            ensureVisiblePage(publishStatus, priority)
             var modelFailed = false
             val inpaint = InpaintModel.fromId(style.inpaint)
             val modelPatches = "$imageHash-${inpaint.id}-$CLEAN_PATCH_VERSION"
@@ -1448,9 +1449,9 @@ object PageTranslationService {
 
     /** Visible work is cancelled at OCR, provider-batch and render boundaries as soon as a newer page wins. */
     private fun ensureVisiblePage(publishStatus: Boolean, priority: () -> Int) {
-        // Keep the selected page and the bounded forward window. Cancel work that has fallen behind
-        // the reader or is outside the reserve; a previous page may still finish as a useful cache hit.
-        if (publishStatus && priority() > PageOrder.AHEAD) {
+        // Keep only the selected page and one page ahead. Previous pages and farther
+        // lookahead holders must yield to the visible page and are resumed from block cache if revisited.
+        if (publishStatus && priority() > PageOrder.VISIBLE_WINDOW) {
             throw CancellationException("Page translation was superseded by a newer reader page")
         }
     }
