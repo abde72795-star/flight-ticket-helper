@@ -114,42 +114,40 @@ class AscentAutoOcrEngine(
                 val confident = if (doubted.isEmpty()) mlKitBlocks else mlKitBlocks.filter { it !in doubted }
                 // KMK <--
                 // Keep successful ML Kit regions, and ask PP-OCR only for boxes it did not cover.
-                    val missedBlocks = try {
-                    ppEngine.recogniseUncovered(bitmap, sourceLanguage, confident)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Throwable) {
-                    failures += "PP-OCR missed-region pass: ${error.message ?: error.javaClass.simpleName}"
-                    null
-                }
+                    val missedBlocks = runRecoverableOcr(
+                    action = { ppEngine.recogniseUncovered(bitmap, sourceLanguage, confident) },
+                    onFailure = { error ->
+                        failures += "PP-OCR missed-region pass: ${error.message ?: error.javaClass.simpleName}"
+                        null
+                    },
+                )
 
                 val ppBlocks = missedBlocks ?: run {
                     // If the locator/model cannot run, use the conventional PP full-page path
                     // rather than silently shipping an incomplete ML Kit result.
                     failures += "PP-OCR could not isolate uncovered regions; using full-page fallback."
-                            try {
-                        ppEngine.recognise(bitmap, sourceLanguage)
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Throwable) {
-                        failures += "PP-OCR full-page fallback: ${error.message ?: error.javaClass.simpleName}"
-                        if (mlKitBlocks.isEmpty()) {
-                            // Do not turn a failed model download/runtime into a false "blank page".
-                            recordDecision(
-                                Decision(
-                                    engineId = "none",
-                                    reason = "ML Kit returned no text and PP-OCR missed-region/full-page recovery failed.",
-                                    elapsedMs = SystemClock.elapsedRealtime() - started,
-                                    mlKitBlocks = 0,
-                                    ppOcrBlocks = 0,
-                                    calls = 1,
-                                    failures = failures.toList(),
-                                ),
-                            )
-                            throw PageTranslationException(failures.joinToString("; "), error)
-                        }
-                        emptyList()
-                    }
+                    runRecoverableOcr(
+                        action = { ppEngine.recognise(bitmap, sourceLanguage) },
+                        onFailure = { error ->
+                            failures += "PP-OCR full-page fallback: ${error.message ?: error.javaClass.simpleName}"
+                            if (mlKitBlocks.isEmpty()) {
+                                // Do not turn a failed model download/runtime into a false "blank page".
+                                recordDecision(
+                                    Decision(
+                                        engineId = "none",
+                                        reason = "ML Kit returned no text and PP-OCR missed-region/full-page recovery failed.",
+                                        elapsedMs = SystemClock.elapsedRealtime() - started,
+                                        mlKitBlocks = 0,
+                                        ppOcrBlocks = 0,
+                                        calls = 1,
+                                        failures = failures.toList(),
+                                    ),
+                                )
+                                throw PageTranslationException(failures.joinToString("; "), error)
+                            }
+                            emptyList()
+                        },
+                    )
                 }
 
                 // KMK -->
@@ -177,23 +175,24 @@ class AscentAutoOcrEngine(
         }
 
         val ppEngine = selectPaddleEngine(sourceLanguage, emptyList())
-        val ppBlocks = try {
-            ppEngine.recognise(bitmap, sourceLanguage)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Throwable) {
-            failures += "PP-OCR full-page fallback: ${error.message ?: error.javaClass.simpleName}"
-            recordDecision(Decision(
-                engineId = "none",
-                reason = "ML Kit unavailable and PP-OCR full-page recognition failed.",
-                elapsedMs = SystemClock.elapsedRealtime() - started,
-                mlKitBlocks = 0,
-                ppOcrBlocks = 0,
-                calls = 1,
-                failures = failures.toList(),
-            ))
-            throw PageTranslationException(failures.joinToString("; "), error)
-        }
+        val ppBlocks = runRecoverableOcr(
+            action = { ppEngine.recognise(bitmap, sourceLanguage) },
+            onFailure = { error ->
+                failures += "PP-OCR full-page fallback: ${error.message ?: error.javaClass.simpleName}"
+                recordDecision(
+                    Decision(
+                        engineId = "none",
+                        reason = "ML Kit unavailable and PP-OCR full-page recognition failed.",
+                        elapsedMs = SystemClock.elapsedRealtime() - started,
+                        mlKitBlocks = 0,
+                        ppOcrBlocks = 0,
+                        calls = 1,
+                        failures = failures.toList(),
+                    ),
+                )
+                throw PageTranslationException(failures.joinToString("; "), error)
+            },
+        )
 
         recordDecision(Decision(
             engineId = if (ppBlocks.isEmpty()) "none" else ppEngine.id,
@@ -209,6 +208,23 @@ class AscentAutoOcrEngine(
             failures = failures.toList(),
         ))
         return ppBlocks
+    }
+
+    /**
+     * Recover only from expected engine/runtime failures. Fatal VM errors and assertion failures
+     * must escape instead of being converted into an apparently valid empty OCR result.
+     */
+    private suspend fun <T> runRecoverableOcr(
+        action: suspend () -> T,
+        onFailure: suspend (Throwable) -> T,
+    ): T = try {
+        action()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        onFailure(error)
+    } catch (error: LinkageError) {
+        onFailure(error)
     }
 
     private fun selectPaddleEngine(
