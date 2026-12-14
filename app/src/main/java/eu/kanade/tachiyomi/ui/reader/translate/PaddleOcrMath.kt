@@ -193,16 +193,17 @@ object PaddleOcrMath {
     /**
      * Probability above which a pixel counts as lettering, by reading level (0 fast, 1 medium, 2 accurate).
      * A lower value finds fainter or thinner lines (more complete, a little more noise, which the
-     * confidence filters then remove); the fast level keeps the usual value.
+     * confidence filters then remove). The fast level uses the medium value: at the usual 0.30 it
+     * missed many words, even inside one bubble.
      */
     fun detectionThreshold(level: Int, manga: Boolean): Float = when {
         manga -> when (level) {
-            0 -> 0.15f
+            0 -> 0.12f
             1 -> 0.12f
             else -> 0.10f
         }
         else -> when (level) {
-            0 -> 0.30f
+            0 -> 0.25f
             1 -> 0.25f
             else -> 0.20f
         }

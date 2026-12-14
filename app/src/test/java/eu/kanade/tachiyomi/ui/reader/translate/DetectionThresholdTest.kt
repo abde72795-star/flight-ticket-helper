@@ -8,15 +8,15 @@ import org.junit.jupiter.api.Test
 class DetectionThresholdTest {
 
     @Test
-    fun `fast level keeps the usual thresholds`() {
-        PaddleOcrMath.detectionThreshold(0, manga = false) shouldBe 0.30f
-        PaddleOcrMath.detectionThreshold(0, manga = true) shouldBe 0.15f
+    fun `fast level reads faint lettering as the medium level does`() {
+        PaddleOcrMath.detectionThreshold(0, manga = false) shouldBe 0.25f
+        PaddleOcrMath.detectionThreshold(0, manga = true) shouldBe 0.12f
     }
 
     @Test
-    fun `higher levels lower the threshold`() {
+    fun `careful level lowers the threshold further`() {
         for (manga in listOf(false, true)) {
-            PaddleOcrMath.detectionThreshold(1, manga) shouldBeLessThan PaddleOcrMath.detectionThreshold(0, manga)
+            PaddleOcrMath.detectionThreshold(1, manga) shouldBe PaddleOcrMath.detectionThreshold(0, manga)
             PaddleOcrMath.detectionThreshold(2, manga) shouldBeLessThan PaddleOcrMath.detectionThreshold(1, manga)
         }
     }

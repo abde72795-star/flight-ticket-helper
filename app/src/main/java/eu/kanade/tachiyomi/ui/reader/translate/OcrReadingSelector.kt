@@ -10,6 +10,7 @@ internal data class ScriptReading(val recogniser: Script, val block: TextBlock)
 internal object OcrReadingSelector {
     private const val SAME_PLACE = 0.6
     private const val RELIABLE = 0.45f
+    private const val MIN_SCORE = 0.01f
 
     fun select(readings: List<ScriptReading>, sourceLanguage: String): List<TextBlock> {
         val wanted = sourceLanguage.takeIf { it != TranslationLanguages.AUTO }?.let(ScriptDetector::forLanguage)
@@ -34,7 +35,8 @@ internal object OcrReadingSelector {
         // ML Kit has no Arabic/Cyrillic/Greek/Devanagari/Thai recogniser in this app.
         // Do not let a Latin-model hallucination cover the real region and block PP-OCR recovery.
         if (script == Script.ARABIC || script == Script.OTHER) return 0f
-        var score = reading.block.confidence ?: 0.5f
+        // Confidence only ranks readings of the same place; it never removes the only reading of it.
+        var score = (reading.block.confidence ?: 0.5f).coerceAtLeast(MIN_SCORE)
         // A doubtful reading earns nothing from its script: noise often comes out as Hangul.
         if ((reading.block.confidence ?: 0.5f) < RELIABLE) return score
         // Hangul and kana only come out when that script is really there; stray Latin or Han often does not.

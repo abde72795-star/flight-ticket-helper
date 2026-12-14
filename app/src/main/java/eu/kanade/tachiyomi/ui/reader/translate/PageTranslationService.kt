@@ -754,7 +754,7 @@ object PageTranslationService {
             "ocr-pipeline=multiscript-union-post-group-filter-per-row-direction-v6-thin-stroke-confidence-retry",
             // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
             // from their stored (incomplete) text.
-            "ocr-reading=ascent-levels-v11",
+            "ocr-reading=ascent-levels-v12",
             "translation-quality=arabic-script-gate-v1",
             "translation-scheduling=progressive-bounded-v1",
         ).joinToString("|")
