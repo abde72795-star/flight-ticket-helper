@@ -93,7 +93,7 @@ class WebtoonViewer(
     var currentPage: Any? = null
 
     /** The page currently receiving progressive translation priority. */
-    private var translationFocus: Pair<Long, Int>? = null
+    private var translationFocus: Pair<Long?, Int>? = null
 
     private val threshold: Int =
         // KMK -->

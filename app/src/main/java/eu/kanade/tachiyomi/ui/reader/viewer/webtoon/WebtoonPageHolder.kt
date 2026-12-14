@@ -322,7 +322,7 @@ class WebtoonPageHolder(
     }
 
     // Restart this exact page when it becomes dominant after background cancellation.
-    fun resumeTranslationIfNeeded(chapterId: Long, pageIndex: Int) {
+    fun resumeTranslationIfNeeded(chapterId: Long?, pageIndex: Int) {
         val current = page ?: return
         if (
             current.chapter.chapter.id == chapterId &&
@@ -348,10 +348,11 @@ class WebtoonPageHolder(
     private suspend fun setImageLocked(forceRetranslate: Boolean = false): Boolean {
         translationComplete = false
         val generation = ++imageGeneration
+        val currentPage = page ?: return false
         var translationSucceeded = false
         progressIndicator.setProgress(0)
 
-        val streamFn = page?.stream ?: return false
+        val streamFn = currentPage.stream ?: return false
 
         return try {
             val (source, isAnimated) = withIOContext {
@@ -385,12 +386,12 @@ class WebtoonPageHolder(
                 val translated = PageTranslationService.translateBytes(
                     sourceBytes,
                     forceRetranslate = forceRetranslate,
-                    seriesId = page.chapter.chapter.manga_id,
+                    seriesId = currentPage.chapter.chapter.manga_id,
                     onPartialImage = { partialBytes ->
                         if (
                             generation == imageGeneration &&
                             translationPreferences.enabled().get() &&
-                            PageOrder.rank(page.chapter.chapter.id, page.index) == 0
+                            PageOrder.rank(currentPage.chapter.chapter.id, currentPage.index) == 0
                         ) {
                             // Keep only the latest cumulative image snapshot; the service draws just the new batch.
                             translatedImageBytes = partialBytes
@@ -399,7 +400,7 @@ class WebtoonPageHolder(
                                 if (
                                     generation == imageGeneration &&
                                     translationPreferences.enabled().get() &&
-                                    PageOrder.rank(page.chapter.chapter.id, page.index) == 0
+                                    PageOrder.rank(currentPage.chapter.chapter.id, currentPage.index) == 0
                                 ) {
                                     frame.setImage(Buffer().write(visibleBytes), false, config, preserveViewport = true)
                                     removeErrorLayout()
@@ -407,7 +408,7 @@ class WebtoonPageHolder(
                             }
                         }
                     },
-                ) { PageOrder.rank(page.chapter.chapter.id, page.index) }
+                ) { PageOrder.rank(currentPage.chapter.chapter.id, currentPage.index) }
                 // Nothing to show for the new settings: back to the original rather than a stale result.
                 if (translated == null && previous != null && generation == imageGeneration) {
                     translatedImageBytes = null
