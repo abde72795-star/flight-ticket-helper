@@ -29,6 +29,32 @@ class ProgressiveReadingTest {
     fun `texts near the unread part are not settled`() {
         ProgressiveReading.settledAbove(1600, listOf(30, 32, 34)) shouldBe 1504
         ProgressiveReading.settledAbove(1600, listOf(80, 80, 80)) shouldBe 1440
+        ProgressiveReading.settledAbove(500, listOf(30, 32, 34), cleanCut = true) shouldBe 468
+    }
+
+    @Test
+    fun `a normal page is cut into bands inside its gutters`() {
+        val clear = BooleanArray(1500)
+        for (y in 0 until 30) clear[y] = true
+        for (y in 480 until 520) clear[y] = true
+        for (y in 980 until 1000) clear[y] = true
+
+        ProgressiveReading.cutRows(clear) shouldBe listOf(500, 990)
+    }
+
+    @Test
+    fun `no band is shorter than the least and short runs are not cut`() {
+        ProgressiveReading.cutRows(BooleanArray(700) { true }) shouldBe emptyList<Int>()
+        ProgressiveReading.cutRows(BooleanArray(1500) { it in 700..703 }) shouldBe emptyList<Int>()
+        ProgressiveReading.cutRows(BooleanArray(1000) { it < 600 }) shouldBe listOf(400)
+    }
+
+    @Test
+    fun `lettering on a row makes it unfit for a cut`() {
+        val white = IntArray(100) { 0xFFFFFF }
+        ProgressiveReading.uniform(white, 0, 100) shouldBe true
+        white[50] = 0
+        ProgressiveReading.uniform(white, 0, 100) shouldBe false
     }
 }
 // KMK <--
