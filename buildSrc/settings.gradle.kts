@@ -1,3 +1,13 @@
+pluginManagement {
+    repositories {
+        // buildSrc is an independent build; declare the mirror here as well.
+        maven(url = "https://maven-central.storage-download.googleapis.com/maven2")
+        gradlePluginPortal()
+        google()
+        mavenCentral()
+    }
+}
+
 dependencyResolutionManagement {
     versionCatalogs {
         create("libs") {
