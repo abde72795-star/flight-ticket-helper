@@ -5,42 +5,65 @@ import org.junit.jupiter.api.Test
 
 class TranslationBatchPlannerTest {
 
+    private fun TranslationBatch.chars() = parts.sumOf { it.text.length }
+
+    private fun texts(count: Int, length: Int) = List(count) { "a".repeat(length - 1) + "." }
+
     @Test
-    fun `five bubbles are sent immediately as one bounded batch`() {
+    fun `five bubbles are sent immediately as one batch`() {
         val batches = TranslationBatchPlanner.plan(listOf("one", "two", "three", "four", "five"))
         batches.size shouldBe 1
         batches.single().parts.size shouldBe 5
     }
 
     @Test
-    fun `dense pages are split into bounded batches without losing bubbles`() {
-        for (count in listOf(15, 24, 25, 40)) {
-            val batches = TranslationBatchPlanner.plan((0 until count).map { "bubble-$it" })
-            batches.flatMap { it.parts }.map { it.blockIndex }.distinct().size shouldBe count
-            batches.all { it.parts.size <= 8 } shouldBe true
-            batches.all { it.parts.sumOf { part -> part.text.length } <= TranslationBatchPlanner.MAX_CHARS } shouldBe true
+    fun `batches grow from 400 to 700 to 1500 characters`() {
+        val batches = TranslationBatchPlanner.plan(texts(count = 60, length = 100))
+        batches.map { it.chars() } shouldBe listOf(400, 700, 1500, 1500, 1500, 400)
+    }
+
+    @Test
+    fun `a batch may pass its limit by twenty characters to finish a text`() {
+        TranslationBatchPlanner.plan(listOf("a".repeat(200), "b".repeat(220), "c")).map { it.chars() } shouldBe
+            listOf(420, 1)
+        TranslationBatchPlanner.plan(listOf("a".repeat(200), "b".repeat(221))).map { it.chars() } shouldBe
+            listOf(200, 221)
+    }
+
+    @Test
+    fun `later language runs continue the sequence of the page`() {
+        val batches = TranslationBatchPlanner.plan(texts(count = 22, length = 100), startBatch = 1)
+        batches.map { it.chars() } shouldBe listOf(700, 1500)
+    }
+
+    @Test
+    fun `dense pages keep every bubble in reading order`() {
+        for (count in listOf(5, 15, 25, 40)) {
+            val batches = TranslationBatchPlanner.plan(List(count) { "bubble number $it of this page." })
+            batches.flatMap { it.parts }.map { it.blockIndex } shouldBe (0 until count).toList()
+            batches.forEachIndexed { number, batch ->
+                val limit = TranslationBatchPlanner.limitFor(number) + TranslationBatchPlanner.SLACK_CHARS
+                (batch.chars() <= limit) shouldBe true
+            }
         }
-        TranslationBatchPlanner.plan((0 until 24).map { "bubble-$it" }).size shouldBe 4
     }
 
     @Test
-    fun `long bubble is split at safe boundaries and retains every word`() {
-        val original = (0 until 2_000).joinToString(" ") { "word$it." }
-        val batches = TranslationBatchPlanner.plan(listOf(original, "small one", "small two"))
-        val parts = batches.flatMap { it.parts }.filter { it.blockIndex == 0 }.sortedBy { it.partIndex }
-        parts.isNotEmpty() shouldBe true
-        parts.all { it.text.length <= TranslationBatchPlanner.MAX_CHARS } shouldBe true
-        parts.map { it.partIndex } shouldBe parts.indices.toList()
+    fun `a text longer than the first batch is not cut`() {
+        val batches = TranslationBatchPlanner.plan(listOf("x".repeat(900), "short."))
+        batches.first().parts.single().partCount shouldBe 1
+        batches.first().chars() shouldBe 900
+    }
+
+    @Test
+    fun `a text longer than a full batch is split at sentence ends and keeps every word`() {
+        val original = (0 until 600).joinToString(" ") { "word$it." }
+        val parts = TranslationBatchPlanner.plan(listOf(original)).flatMap { it.parts }
+        (parts.size > 1) shouldBe true
+        val limit = TranslationBatchPlanner.MAX_CHARS + TranslationBatchPlanner.SLACK_CHARS
+        parts.all { it.text.length <= limit } shouldBe true
+        parts.all { it.text.endsWith(".") } shouldBe true
         parts.all { it.partCount == parts.size } shouldBe true
-        parts.joinToString(" ") { it.text }.split(Regex("\\s+")).filter(String::isNotBlank) shouldBe
-            original.split(Regex("\\s+")).filter(String::isNotBlank)
-    }
-
-    @Test
-    fun `short bubbles are not held behind an oversized wall of text`() {
-        val long = "long ".repeat(2_000)
-        val batches = TranslationBatchPlanner.plan(listOf(long, "first short", "second short"))
-        val firstBatch = batches.first().parts
-        firstBatch.map { it.blockIndex } shouldBe listOf(1, 2)
+        parts.joinToString(" ") { it.text } shouldBe original
     }
 }

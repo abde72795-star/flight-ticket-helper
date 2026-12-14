@@ -1,0 +1,31 @@
+package eu.kanade.tachiyomi.ui.reader.translate
+
+// KMK -->
+/** Timing of one page, for the log and the diagnostics report. Times are from the start of the page. */
+internal class PageMetrics(private val now: () -> Long) {
+    private val started = now()
+    private var firstTranslation = -1L
+    private var firstDraw = -1L
+    private var requests = 0
+    private var redraws = 0
+
+    fun request() {
+        requests++
+    }
+
+    fun translated() {
+        if (firstTranslation < 0) firstTranslation = now() - started
+    }
+
+    /** A partial image was handed to the reader. */
+    fun drawn() {
+        if (firstDraw < 0) firstDraw = now() - started
+        redraws++
+    }
+
+    fun report(translated: Int, total: Int, usedMemoryMb: Long, nativeMemoryMb: Long): String =
+        "== TIMING ==\nfirst_translation_ms=$firstTranslation first_batch_drawn_ms=$firstDraw " +
+            "page_done_ms=${now() - started} requests=$requests partial_redraws=$redraws " +
+            "translated=$translated/$total heap_mb=$usedMemoryMb native_mb=$nativeMemoryMb"
+}
+// KMK <--

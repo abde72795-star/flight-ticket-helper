@@ -213,6 +213,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
     fun setImage(drawable: Drawable, config: Config) {
         this.config = config
+        dropOutgoingView() // KMK
         if (drawable is Animatable) {
             prepareAnimatedImageView()
             setAnimatedImage(drawable, config)
@@ -230,16 +231,24 @@ open class ReaderPageImageView @JvmOverloads constructor(
     ) {
         this.config = config
         if (isAnimated) {
+            dropOutgoingView() // KMK
             prepareAnimatedImageView()
             setAnimatedImage(source, config)
         } else {
+            // KMK -->
+            // While the same page is drawn again, the image on screen stays until the new one has loaded.
+            if (!preserveViewport) dropOutgoingView()
+            val shown = outgoingView ?: (pageView as? SubsamplingScaleImageView)?.takeIf { it.isReady }
             val viewport = if (preserveViewport) {
-                (pageView as? SubsamplingScaleImageView)?.takeIf { it.isReady }?.let {
-                    ViewportSnapshot(it.scale, it.center?.let(::PointF))
-                }
+                shown?.let { ViewportSnapshot(it.scale, it.center?.let(::PointF)) }
             } else {
                 null
             }
+            if (preserveViewport && !isWebtoon && outgoingView == null && shown != null) {
+                outgoingView = shown
+                pageView = null
+            }
+            // KMK <--
             prepareNonAnimatedImageView()
             setNonAnimatedImage(source, config, viewport)
         }
@@ -248,9 +257,37 @@ open class ReaderPageImageView @JvmOverloads constructor(
     // KMK -->
     /** The long strip decode still running; a newer image must not be overwritten by it. */
     private var pendingDecode: Disposable? = null
+
+    /** The previous drawing of this page, kept on top until its replacement has loaded. */
+    private var outgoingView: SubsamplingScaleImageView? = null
+
+    private fun dropOutgoingView() {
+        outgoingView?.let {
+            removeView(it)
+            it.recycle()
+        }
+        outgoingView = null
+    }
+
+    /** Moves the reader's current zoom and position to the loaded replacement, then removes the old one. */
+    private fun handOver(next: SubsamplingScaleImageView) {
+        val old = outgoingView ?: return
+        if (pageView !== next) return
+        old.center?.let { next.setScaleAndCenter(old.scale.coerceIn(next.minScale, next.maxScale), PointF(it.x, it.y)) }
+        dropOutgoingView()
+    }
+
+    /** The part of the image now on screen as fractions of it; null when that cannot be told. */
+    fun visibleImageFractions(): RectF? {
+        val view = pageView as? SubsamplingScaleImageView ?: return null
+        val shown = android.graphics.Rect()
+        if (!view.getGlobalVisibleRect(shown)) return null
+        return imageFractions(RectF(shown))
+    }
     // KMK <--
 
     fun recycle() = pageView?.let {
+        dropOutgoingView() // KMK
         pendingDecode?.dispose() // KMK
         when (it) {
             is SubsamplingScaleImageView -> it.recycle()
@@ -367,7 +404,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
             )
             setOnClickListener { this@ReaderPageImageView.onViewClicked() }
         }
-        addView(pageView, MATCH_PARENT, MATCH_PARENT)
+        // KMK: a replacement is loaded underneath the image it replaces.
+        val below = outgoingView?.let { indexOfChild(it) } ?: -1
+        addView(pageView, below, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
     private fun SubsamplingScaleImageView.setupZoom(config: Config?) {
@@ -403,6 +442,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         setMinimumDpi(1) // Just so that very small image will be fit for initial load
         setCropBorders(config.cropBorders)
         pendingDecode?.dispose() // KMK
+        val loadingView = this // KMK
         setOnImageEventListener(
             object : SubsamplingScaleImageView.DefaultOnImageEventListener() {
                 override fun onReady() {
@@ -414,7 +454,14 @@ open class ReaderPageImageView @JvmOverloads constructor(
                     this@ReaderPageImageView.onImageLoaded()
                 }
 
+                // KMK -->
+                override fun onImageLoaded() {
+                    handOver(loadingView)
+                }
+                // KMK <--
+
                 override fun onImageLoadError(e: Exception) {
+                    dropOutgoingView() // KMK
                     this@ReaderPageImageView.onImageLoadError(e)
                 }
             },

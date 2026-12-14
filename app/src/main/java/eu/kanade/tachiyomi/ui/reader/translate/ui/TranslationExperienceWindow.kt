@@ -529,7 +529,6 @@ private fun PopupAppearance() {
 private fun PopupPower() {
     val prefs = remember { Injekt.get<TranslationPreferences>() }
     val engine by prefs.engine().collectAsState()
-    val batch by prefs.batchSize().collectAsState()
     val speed by prefs.translationSpeed().collectAsState()
     val style by prefs.styleTemplate().collectAsState()
     val customStyle by prefs.customStyle().collectAsState()
@@ -565,23 +564,18 @@ private fun PopupPower() {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PopupSection("الأداء وحجم المجموعات") {
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                PopupControl("حجم مجموعة النصوص", batch.toString()) {
-                    val batchIndex = when {
-                        batch <= 8 -> 0
-                        batch <= 20 -> 1
-                        batch <= 60 -> 2
-                        else -> 3
-                    }
-                    PlanetSlider(batchIndex.toFloat(), {
-                        prefs.batchSize().set(listOf(8, 20, 60, 90)[it.roundToInt().coerceIn(0, 3)])
-                    }, valueRange = 0f..3f, steps = 2)
-                }
                 PopupControl("مستوى القراءة", speedNames[speed.coerceIn(0, 2)]) {
                     PlanetSlider(speed.coerceIn(0, 2).toFloat(), {
                         prefs.translationSpeed().set(it.roundToInt().coerceIn(0, 2))
                     }, valueRange = 0f..2f, steps = 1)
                 }
             }
+            // KMK
+            Text(
+                "الدفعات: 400 حرف، ثم 700، ثم 1500",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 11.sp,
+            )
             Text(speedHints[speed.coerceIn(0, 2)], color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp) // KMK
             Text("الفاصل بين الدفعات: " + listOf("0 ms", "180 ms", "500 ms")[speed.coerceIn(0, 2)], color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }

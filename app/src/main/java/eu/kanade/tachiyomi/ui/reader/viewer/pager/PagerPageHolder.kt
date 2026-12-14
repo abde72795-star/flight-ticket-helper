@@ -325,6 +325,8 @@ class PagerPageHolder(
 
     private suspend fun setImageLocked(forceRetranslate: Boolean = false): Boolean {
         translationComplete = false
+        // Taken before the image is touched: a retranslate only sends the batches now on screen.
+        val visibleArea = if (forceRetranslate && previewConfig?.cropBorders != true) visibleImageFractions() else null
         val generation = ++imageGeneration
         var translationSucceeded = false
         if (extraPage == null) {
@@ -356,7 +358,7 @@ class PagerPageHolder(
             val isAnimated = withIOContext { ImageUtil.isAnimatedAndSupported(source) }
             val sourceBytes = withIOContext { source.peek().readByteArray() }
             val previousTranslation = translatedImageBytes?.takeIf {
-                !forceRetranslate && translationPreferences.enabled().get() &&
+                translationPreferences.enabled().get() &&
                     originalImageBytes?.contentEquals(sourceBytes) == true
             }
             val previousTranslatedBackground = translatedPageBackground.takeIf { previousTranslation != null }
@@ -402,6 +404,7 @@ class PagerPageHolder(
                     sourceBytes,
                     forceRetranslate = forceRetranslate,
                     seriesId = page.chapter.chapter.manga_id,
+                    visibleArea = visibleArea,
                     onPartialImage = { partialBytes ->
                         if (
                             generation == imageGeneration &&

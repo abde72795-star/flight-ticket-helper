@@ -95,7 +95,6 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
     val popupBackgroundOpacity by prefs.popupBackgroundOpacity().collectAsState()
     val popupBorderColor by prefs.popupBorderColor().collectAsState()
     val popupBorderOpacity by prefs.popupBorderOpacity().collectAsState()
-    val batchSize by prefs.batchSize().collectAsState()
     val speed by prefs.translationSpeed().collectAsState()
     val vision by prefs.visionEnabled().collectAsState()
     val defaultFont by style.defaultFontId().collectAsState()
@@ -259,21 +258,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
 
             val online = engine != TranslationEngine.AI.id
 
-            val batchLevel = when {
-                batchSize <= 8 -> 0
-                batchSize <= 20 -> 1
-                else -> 2
-            }
-            val batchLabels = listOf("Small · 8 text blocks", "Medium · 20 text blocks", "Large · 60 text blocks")
-            Text("Batch grouping: ${batchLabels[batchLevel]}", color = Color.White, fontSize = 13.sp)
-            Slider(
-                value = batchLevel.toFloat(),
-                onValueChange = { value ->
-                    prefs.batchSize().set(listOf(8, 20, 60)[value.roundToInt().coerceIn(0, 2)])
-                },
-                valueRange = 0f..2f,
-                steps = 1,
-            )
+            Text("Batches: 400, then 700, then 1500 characters", color = Color.White, fontSize = 13.sp) // KMK
             val speedLevel = speed.coerceIn(0, 2)
             val speedLabels = listOf("Fastest · one quick pass", "Balanced · quick pass, then a second look", "Accurate · re-reads unsure lines larger") // KMK
             Text("Reading level: ${speedLabels[speedLevel]}", color = Color.White, fontSize = 13.sp)

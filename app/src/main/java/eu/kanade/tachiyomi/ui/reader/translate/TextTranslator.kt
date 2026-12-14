@@ -54,14 +54,15 @@ class TextTranslator(
     }
 
     fun signature(): String {
-        if (online()) return "${effectiveEngine()}|b${preferences.batchSize().get()}|e${preferences.epoch().get()}"
+        if (online()) return "${effectiveEngine()}|e${preferences.epoch().get()}"
         val profile = store.defaultProfile() ?: return "none"
         // The reader sends OCR text only; page images are never attached to translation requests.
         val vision = false
         val model = profile.effectiveModel
         val dummy = TranslateRequest(emptyList(), preferences.sourceLanguage().get(), preferences.targetLanguage().get(), null)
         val prompt = LlmPrompt.system(options(profile, dummy, vision))
-        return listOf(profile.id, profile.kind, profile.effectiveBaseUrl, model, vision, prompt.hashCode(), "b${preferences.batchSize().get()}").joinToString("|") +
+        val identity = listOf(profile.id, profile.kind, profile.effectiveBaseUrl, model, vision, prompt.hashCode())
+        return identity.joinToString("|") +
             "|e${preferences.epoch().get()}"
     }
 

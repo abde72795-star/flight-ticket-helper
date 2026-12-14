@@ -349,6 +349,9 @@ class WebtoonPageHolder(
         translationComplete = false
         val generation = ++imageGeneration
         val currentPage = page ?: return false
+        // Taken before the image is touched: a retranslate only sends the batches now on screen.
+        val wholeStripShown = previewConfig?.cropBorders != true
+        val visibleArea = if (forceRetranslate && wholeStripShown) frame.visibleImageFractions() else null
         var translationSucceeded = false
         progressIndicator.setProgress(0)
 
@@ -387,6 +390,7 @@ class WebtoonPageHolder(
                     sourceBytes,
                     forceRetranslate = forceRetranslate,
                     seriesId = currentPage.chapter.chapter.manga_id,
+                    visibleArea = visibleArea,
                     onPartialImage = { partialBytes ->
                         if (
                             generation == imageGeneration &&
@@ -410,7 +414,8 @@ class WebtoonPageHolder(
                     },
                 ) { PageOrder.rank(currentPage.chapter.chapter.id, currentPage.index) }
                 // Nothing to show for the new settings: back to the original rather than a stale result.
-                if (translated == null && previous != null && generation == imageGeneration) {
+                // A failed retranslate keeps the translation already on screen.
+                if (translated == null && previous != null && !forceRetranslate && generation == imageGeneration) {
                     translatedImageBytes = null
                     withUIContext { frame.setImage(Buffer().write(sourceBytes), false, config, preserveViewport = true) }
                 }

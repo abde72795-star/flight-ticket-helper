@@ -5,16 +5,26 @@ import java.security.MessageDigest
 
 /**
  * Disk cache for translated page images, independent of the chapter cache that holds the originals.
- * Entries are named by [key]; the least recently used files are deleted when [maxBytes] is exceeded.
+ * Entries are named by [key]; the least recently used files are deleted when [maxBytes] is exceeded,
+ * and an entry not used for [maxAgeMs] is dropped.
  */
 class TranslatedPageCache(
     private val directory: File,
     private val maxBytes: () -> Long,
+    // KMK -->
+    private val maxAgeMs: Long = Long.MAX_VALUE,
+    // KMK <--
 ) {
 
     fun get(key: String): ByteArray? {
         val file = File(directory, key)
         if (!file.isFile) return null
+        // KMK -->
+        if (System.currentTimeMillis() - file.lastModified() > maxAgeMs) {
+            file.delete()
+            return null
+        }
+        // KMK <--
         return try {
             file.setLastModified(System.currentTimeMillis())
             file.readBytes()

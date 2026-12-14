@@ -16,51 +16,46 @@ internal data class TranslationBatch(val parts: List<TranslationPart>)
 /**
  * Bounded page translation planner.
  *
- * Short bubbles are scheduled first in reading order; oversized bubbles are split at sentence/word
- * boundaries and placed after normal bubbles so one wall of text cannot hold the page hostage.
- * Every source character is retained except whitespace at a split boundary, which is restored as
- * natural spacing when the Arabic parts are joined.
+ * Batches follow reading order and are measured in characters: a small first one so something is on
+ * screen quickly, a medium second one, then full ones. A text is never cut to fill a batch; only a
+ * text longer than a full batch is split, at a sentence or word boundary.
  */
 internal object TranslationBatchPlanner {
-    const val DEFAULT_ITEMS = 6
-    const val MAX_ITEMS = 8
-    const val MAX_CHARS = 6_000
+    // KMK -->
+    private val TIER_CHARS = listOf(400, 700, 1_500)
+    const val MAX_CHARS = 1_500
 
-    fun plan(
-        texts: List<String>,
-        maxItems: Int = DEFAULT_ITEMS,
-        maxChars: Int = MAX_CHARS,
-    ): List<TranslationBatch> {
-        if (texts.isEmpty()) return emptyList()
-        val itemLimit = maxItems.coerceIn(1, MAX_ITEMS)
-        val charLimit = maxChars.coerceAtLeast(64)
-        val short = ArrayList<TranslationPart>()
-        val long = ArrayList<TranslationPart>()
+    /** A batch may pass its limit by this much to finish a text. */
+    const val SLACK_CHARS = 20
 
-        texts.forEachIndexed { index, text ->
-            val pieces = split(text, charLimit)
-            val target = if (pieces.size == 1) short else long
-            pieces.forEachIndexed { partIndex, piece ->
-                target += TranslationPart(index, partIndex, pieces.size, piece)
-            }
-        }
+    /** Safety bound for a page of very many tiny texts. */
+    const val MAX_ITEMS = 40
 
+    /** Character limit of the batch with this zero-based number within its page. */
+    fun limitFor(batchNumber: Int): Int = TIER_CHARS[batchNumber.coerceIn(0, TIER_CHARS.lastIndex)]
+
+    /** [startBatch] is the number of batches this page has already sent. */
+    fun plan(texts: List<String>, startBatch: Int = 0): List<TranslationBatch> {
         val batches = ArrayList<TranslationBatch>()
         var current = ArrayList<TranslationPart>()
         var currentChars = 0
-        for (part in short + long) {
-            val length = part.text.length
-            if (current.isNotEmpty() && (current.size >= itemLimit || currentChars + length > charLimit)) {
-                batches += TranslationBatch(current)
-                current = ArrayList()
-                currentChars = 0
+        texts.forEachIndexed { index, text ->
+            val pieces = split(text, MAX_CHARS)
+            pieces.forEachIndexed { partIndex, piece ->
+                val limit = limitFor(startBatch + batches.size) + SLACK_CHARS
+                if (current.isNotEmpty() && (current.size >= MAX_ITEMS || currentChars + piece.length > limit)) {
+                    batches += TranslationBatch(current)
+                    current = ArrayList()
+                    currentChars = 0
+                }
+                current += TranslationPart(index, partIndex, pieces.size, piece)
+                currentChars += piece.length
             }
-            current += part
-            currentChars += length
         }
         if (current.isNotEmpty()) batches += TranslationBatch(current)
         return batches
     }
+    // KMK <--
 
     fun join(parts: List<String>, target: String): String {
         val separator = if (target.substringBefore('-') in setOf("ja", "zh", "ko")) "" else " "
@@ -68,11 +63,11 @@ internal object TranslationBatchPlanner {
     }
 
     private fun split(text: String, limit: Int): List<String> {
-        if (text.length <= limit) return listOf(text)
+        if (text.length <= limit + SLACK_CHARS) return listOf(text)
         val result = ArrayList<String>()
         var start = 0
         while (start < text.length) {
-            var end = min(text.length, start + limit)
+            var end = if (text.length - start <= limit + SLACK_CHARS) text.length else start + limit
             if (end < text.length) {
                 if (end > start && Character.isHighSurrogate(text[end - 1]) && Character.isLowSurrogate(text[end])) end--
                 val preferredFrom = start + max(1, (end - start) * 2 / 3)
