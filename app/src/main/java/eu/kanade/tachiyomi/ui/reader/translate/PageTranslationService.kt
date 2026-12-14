@@ -897,7 +897,11 @@ object PageTranslationService {
                         // is unavailable the page is read whole, as before.
                         // KMK: the quick levels read the page in strips (one detection pass); regions are for the
                         // careful level and manual engines, where the locator's extra pass is worth its time.
-                        val byRegions = if (accurateRetranslate || (readingMode != null && readLevel < OCR_LEVEL_ACCURATE)) {
+                        // KMK: like a hand-drawn selection, careful and balanced (when PP-OCR does the first reading) and the
+                        // retranslate button read by regions; only the fastest level, and balanced behind ML Kit, skip them.
+                        val skipRegions = !accurateRetranslate && readingMode != null &&
+                            (readLevel < 1 || (readLevel < OCR_LEVEL_ACCURATE && readEngine !== paddleOcr))
+                        val byRegions = if (skipRegions) {
                             null
                         } else {
                             recogniseByRegions(bitmap, ocrLanguage, readLevel, readEngine, yieldGate)
@@ -915,12 +919,18 @@ object PageTranslationService {
                             exhaustive = accurateRetranslate,
                             betweenStrips = yieldGate,
                         )
+                        // Windows: at the careful level and for the retranslate button, bands of the page are also read
+                        // enlarged, each alone; lines the first reading missed are added.
+                        if (accurateRetranslate || (readLevel >= OCR_LEVEL_ACCURATE && ocrLevel() >= OCR_LEVEL_ACCURATE)) {
+                            val windowed = recogniseByWindows(bitmap, ocrLanguage, readLevel, readEngine, yieldGate)
+                            lines = PageWindows.addMissed(lines, windowed)
+                        }
                         // The closer look: Japanese, Korean and Chinese lines the first reading is unsure of are read
                         // again, larger, by PP-OCR. Balanced does it on ML Kit's readings; careful also on PP-OCR's own
                         // ("read again at a larger size where it is not sure"). The fastest level never does.
-                        val closerEngine = readEngine === mlKitOcr || readEngine === ascentAutoOcr ||
+                        val closerEngine = accurateRetranslate || readEngine === mlKitOcr || readEngine === ascentAutoOcr ||
                             (readLevel >= OCR_LEVEL_ACCURATE && readEngine === paddleOcr)
-                        if (!accurateRetranslate && readLevel >= 1 && preferences.ocrCloserLook().get() && closerEngine) {
+                        if (readLevel >= 1 && preferences.ocrCloserLook().get() && closerEngine) {
                             val closer = CloserLook(
                                 primaryId = readEngine.id,
                                 secondary = if (OcrLanguageProfiles.prefersManga(ocrLanguage, lines)) paddleMangaOcr else paddleSmallOcr,
@@ -1700,6 +1710,57 @@ object PageTranslationService {
             }
         }
         return PaddleOcrMath.orderBlocks(lines) to regions.size
+    }
+
+    /**
+     * Reads the page in bands (see [PageWindows]), each enlarged and read alone like a hand-drawn selection.
+     * It only adds to a first reading, so a failure here leaves that reading as it was.
+     */
+    private suspend fun recogniseByWindows(
+        bitmap: Bitmap,
+        source: String,
+        level: Int,
+        engine: OcrEngine,
+        betweenWindows: suspend () -> Unit,
+    ): List<TextBlock> {
+        val windows = PageWindows.plan(bitmap.width, bitmap.height)
+        if (windows.isEmpty() || windows.size > PageWindows.MAX_WINDOWS) return emptyList()
+        val first = windows.first().area
+        if (PageWindows.factor(first.width(), first.height(), maxOcrRegionPixels) < PageWindows.MIN_ENLARGE) return emptyList()
+        val lines = ArrayList<TextBlock>()
+        try {
+            for ((index, window) in windows.withIndex()) {
+                if (index > 0) betweenWindows()
+                val area = window.area
+                val factor = PageWindows.factor(area.width(), area.height(), maxOcrRegionPixels)
+                val base = Bitmap.createBitmap(bitmap, area.left, area.top, area.width(), area.height())
+                val input = if (kotlin.math.abs(factor - 1f) > 0.01f) {
+                    Bitmap.createScaledBitmap(
+                        base,
+                        max(16, (area.width() * factor).roundToInt()),
+                        max(16, (area.height() * factor).roundToInt()),
+                        true,
+                    )
+                } else {
+                    base
+                }
+                try {
+                    for (line in recogniseWithRetry(input, source, level, engine) {}) {
+                        if (line.text.isBlank()) continue
+                        val back = line.fromCrop(factor, area.left, area.top)
+                        if (window.core.contains(back.box.centerX(), back.box.centerY())) lines.add(back)
+                    }
+                } finally {
+                    if (input !== base) input.recycle()
+                    base.recycle()
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logcat(LogPriority.WARN, error) { "Window reading stopped; the first reading is kept" }
+        }
+        return lines
     }
 
     /** A line read in an enlarged crop, mapped back to original-page pixels. */
