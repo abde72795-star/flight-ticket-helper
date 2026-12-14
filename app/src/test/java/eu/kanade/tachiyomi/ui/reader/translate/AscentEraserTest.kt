@@ -104,6 +104,57 @@ class AscentEraserTest {
     }
 
     @Test
+    fun clearsACrumbBesideTheLettering() {
+        // A dot of a letter just outside the zone of the text box.
+        val pixels = patch { x, y ->
+            when {
+                x in 40 until 60 && y in 28 until 32 -> Color.BLACK
+                x in 80 until 83 && y in 29 until 31 -> Color.BLACK
+                else -> Color.WHITE
+            }
+        }
+
+        val restored = AscentEraser.inpaint(pixels, 100, 60, lettering(), 20)!!
+
+        restored[29 * 100 + 81] shouldBe Color.WHITE
+    }
+
+    @Test
+    fun keepsLargerShapesAndPatternsBesideTheLettering() {
+        val shape = patch { x, y ->
+            when {
+                x in 40 until 60 && y in 28 until 32 -> Color.BLACK
+                x in 78 until 90 && y in 20 until 34 -> Color.BLACK
+                else -> Color.WHITE
+            }
+        }
+        val dots = patch { x, y ->
+            when {
+                x in 40 until 60 && y in 28 until 32 -> Color.BLACK
+                x in 78 until 98 && y in 4 until 56 && x % 5 == 0 && y % 5 == 0 -> Color.BLACK
+                else -> Color.WHITE
+            }
+        }
+
+        AscentEraser.inpaint(shape, 100, 60, lettering(), 20)!![25 * 100 + 84] shouldBe Color.BLACK
+        AscentEraser.inpaint(dots, 100, 60, lettering(), 20)!![30 * 100 + 80] shouldBe Color.BLACK
+    }
+
+    @Test
+    fun leavesArtworkAloneWhenTheInkCoversMostOfTheZone() {
+        val tones = intArrayOf(Color.rgb(90, 160, 90), Color.rgb(200, 170, 90), Color.rgb(90, 120, 200))
+        val pixels = patch { x, y ->
+            if (x in 24 until 76 && y in 15 until 45 && (x % 8 != 0 && y % 8 != 0)) {
+                Color.BLACK
+            } else {
+                tones[(x / 9 + y / 9) % 3]
+            }
+        }
+
+        AscentEraser.inpaint(pixels, 100, 60, lettering(), 20) shouldBe null
+    }
+
+    @Test
     fun leavesAPatchWithoutLetteringAlone() {
         val pixels = patch { _, _ -> Color.WHITE }
 

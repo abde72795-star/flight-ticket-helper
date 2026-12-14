@@ -21,6 +21,10 @@ import kotlin.math.roundToInt
  * 2. Ink is what in the zone is unlike the ground and close to the few ink colours found.
  * 3. What the ink walls off from the ground (the inside of outlined letters) is erased with it.
  * 4. The mask grows over soft edges, is filled from clean pixels only by a push-pull pyramid, and evened out.
+ * 5. On a mostly one-coloured ground, the few crumbs of letters left by the lettering are cleared too.
+ *
+ * Artwork (a ground of several colours) is treated more carefully: a narrower margin, and nothing is
+ * touched when the supposed ink covers most of the zone.
  *
  * Only masked pixels change, and the bitmap is written only after the whole repair succeeds.
  */
@@ -42,6 +46,18 @@ internal object AscentEraser {
     private const val MAX_MASK_SHARE = 0.92f
     private const val MAX_ENCLOSED_SHARE = 0.5f
     private const val SMOOTH_PASSES = 4
+
+    /** A block box can hold several lines; past this its size says nothing about the lettering. */
+    private const val MAX_LINE_SIZE = 64
+    private const val FLAT_GROUND_SHARE = 0.8f
+    private const val FLAT_MARGIN = 0.30f
+    private const val ART_MARGIN = 0.12f
+    private const val MAX_ART_INK_SHARE = 0.55f
+    private const val SPECK_DISTANCE = 90
+    private const val SPECK_STRONG_DISTANCE = 200
+    private const val SPECK_EDGE = 3
+    private const val SPECK_SOFT_DISTANCE = 30
+    private const val MAX_SPECKS = 12
 
     private data class ColourCluster(
         var red: Long,
@@ -109,7 +125,8 @@ internal object AscentEraser {
                 return false
             }
 
-            val restored = inpaint(original, width, height, geometry, scale) { logSkip(bounds, it) }
+            val lineSize = min(scale, MAX_LINE_SIZE)
+            val restored = inpaint(original, width, height, geometry, lineSize) { logSkip(bounds, it) }
                 ?: return false
             // Commit atomically: no partial pixels are written when any earlier stage fails.
             bitmap.setPixels(restored, 0, width, work.left, work.top, width, height)
@@ -143,15 +160,19 @@ internal object AscentEraser {
         lineSize: Int,
         onSkip: (String) -> Unit = {},
     ): IntArray? {
-        val zoneRadius = (lineSize * 0.30f).roundToInt().coerceIn(4, 18)
-        val zone = dilateMask(geometry, width, height, zoneRadius)
-        val zoneCount = zone.count { it }
-        if (zoneCount < MIN_MASK_PIXELS) return skip(onSkip, "OCR geometry produced no usable zone")
-
+        fun zoneOf(margin: Float) =
+            dilateMask(geometry, width, height, (lineSize * margin).roundToInt().coerceIn(4, 18))
+        var zone = zoneOf(FLAT_MARGIN)
+        val zoneRadius = (lineSize * FLAT_MARGIN).roundToInt().coerceIn(4, 18)
         val ringRadius = (lineSize * 1.05f).roundToInt().coerceIn(zoneRadius + 2, 48)
         var ring = collectGeometryRingSamples(pixels, width, height, geometry, zone, ringRadius)
         if (ring.size < MIN_BORDER_SAMPLES) ring = collectBorderSamples(pixels, width, height)
-        val backgrounds = groundColours(pixels, width, height, zone, ring)
+        val around = clusterColours(ring, BACKGROUND_CLUSTER_DISTANCE)
+        val flat = around.isNotEmpty() && around.first().count >= ring.size * FLAT_GROUND_SHARE
+        if (!flat) zone = zoneOf(ART_MARGIN)
+        val zoneCount = zone.count { it }
+        if (zoneCount < MIN_MASK_PIXELS) return skip(onSkip, "OCR geometry produced no usable zone")
+        val backgrounds = groundColours(pixels, width, height, zone, around, ring.size)
         if (backgrounds.isEmpty()) return skip(onSkip, "no background palette")
 
         val candidates = ArrayList<Int>()
@@ -178,7 +199,11 @@ internal object AscentEraser {
                 nearestDistance(pixels[index], backgrounds) > BACKGROUND_CANDIDATE_DISTANCE &&
                 inkLike(pixels[index])
         }
-        if (mask.none { it }) return skip(onSkip, "no strokes")
+        val strokes = mask.count { it }
+        if (strokes == 0) return skip(onSkip, "no strokes")
+        if (!flat && strokes > zoneCount * MAX_ART_INK_SHARE) {
+            return skip(onSkip, "the lettering is not told from the artwork")
+        }
         addEnclosed(mask, zone, zoneCount, width, height)
 
         // Soft edges: only next to lettering, and only what is not plainly ground.
@@ -201,7 +226,101 @@ internal object AscentEraser {
         val near = dilateMask(repair, width, height, (lineSize / 2).coerceIn(8, 48))
         val sources = BooleanArray(pixels.size) { near[it] && !rim[it] && !inkLike(pixels[it]) }
         if (sources.none { it }) return skip(onSkip, "no clean pixels to fill from")
-        return fill(pixels, width, height, repair, sources)
+        val result = fill(pixels, width, height, repair, sources)
+        if (flat) clearSpecks(result, width, height, geometry, around.first().colour, lineSize)
+        return result
+    }
+
+    /**
+     * Clears crumbs the mask missed (dots, tips of letters): small shapes strongly unlike [ground] near the
+     * lettering. Larger ones only when they sit on the edge of a text box, where a letter was cut. Many such
+     * shapes are a pattern of the artwork, and then nothing is touched.
+     */
+    private fun clearSpecks(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        geometry: BooleanArray,
+        ground: Int,
+        lineSize: Int,
+    ) {
+        val smallest = max(6, (lineSize * lineSize * 0.02f).toInt())
+        val largest = max(smallest, (lineSize * lineSize * 0.08f).toInt())
+        val reach = dilateMask(geometry, width, height, lineSize.coerceIn(8, 48))
+        val outer = dilateMask(geometry, width, height, SPECK_EDGE)
+        val outside = BooleanArray(geometry.size) { !geometry[it] }
+        val nearOutside = dilateMask(outside, width, height, SPECK_EDGE)
+        val unlike = BooleanArray(pixels.size) { colourDistance(pixels[it], ground) > SPECK_DISTANCE }
+
+        val seen = BooleanArray(pixels.size)
+        val queue = IntArray(pixels.size)
+        val specks = ArrayList<IntArray>()
+        for (start in pixels.indices) {
+            if (!unlike[start] || seen[start]) continue
+            var head = 0
+            var tail = 0
+            var open = false
+            seen[start] = true
+            queue[tail++] = start
+            while (head < tail) {
+                val at = queue[head++]
+                val x = at % width
+                val y = at / width
+                if (x == 0 || y == 0 || x == width - 1 || y == height - 1) open = true
+                forNeighbours(at, width, height) { next ->
+                    if (unlike[next] && !seen[next]) {
+                        seen[next] = true
+                        queue[tail++] = next
+                    }
+                }
+            }
+            if (open || tail > largest) continue
+            val speck = queue.copyOf(tail)
+            if (speck.any { !reach[it] }) continue
+            if (tail > smallest && speck.any { !outer[it] || !nearOutside[it] }) continue
+            if (speck.none { colourDistance(pixels[it], ground) > SPECK_STRONG_DISTANCE }) continue
+            specks.add(speck)
+            if (specks.size > MAX_SPECKS) return
+        }
+
+        for (speck in specks) {
+            val inside = speck.toHashSet()
+            val rim = LinkedHashSet<Int>()
+            for (at in speck) forNeighbours(at, width, height) { if (it !in inside) rim.add(it) }
+            if (rim.any { !reach[it] }) continue
+            val beyond = LinkedHashSet<Int>()
+            for (at in rim) forNeighbours(at, width, height) { if (it !in inside && it !in rim) beyond.add(it) }
+            val clean = beyond.filter { colourDistance(pixels[it], ground) <= SPECK_DISTANCE }
+            val colour = if (clean.isEmpty()) ground else mean(pixels, clean)
+            val soft = rim.filter { colourDistance(pixels[it], colour) > SPECK_SOFT_DISTANCE }
+            for (at in speck.asList() + soft) {
+                pixels[at] = (pixels[at] and -0x1000000) or (colour and 0x00FFFFFF)
+            }
+        }
+    }
+
+    /** Calls [action] for the up to eight neighbours of [at]. */
+    private inline fun forNeighbours(at: Int, width: Int, height: Int, action: (Int) -> Unit) {
+        val x = at % width
+        val y = at / width
+        for (dy in -1..1) {
+            for (dx in -1..1) {
+                if (dx == 0 && dy == 0) continue
+                if (x + dx in 0 until width && y + dy in 0 until height) action(at + dy * width + dx)
+            }
+        }
+    }
+
+    private fun mean(pixels: IntArray, at: List<Int>): Int {
+        var red = 0L
+        var green = 0L
+        var blue = 0L
+        for (index in at) {
+            red += Color.red(pixels[index])
+            green += Color.green(pixels[index])
+            blue += Color.blue(pixels[index])
+        }
+        return Color.rgb((red / at.size).toInt(), (green / at.size).toInt(), (blue / at.size).toInt())
     }
 
     private fun skip(onSkip: (String) -> Unit, reason: String): IntArray? {
@@ -220,9 +339,9 @@ internal object AscentEraser {
         width: Int,
         height: Int,
         zone: BooleanArray,
-        ring: List<Int>,
+        around: List<PaletteColour>,
+        ringSize: Int,
     ): List<Int> {
-        val around = clusterColours(ring, BACKGROUND_CLUSTER_DISTANCE)
         val split = splitZone(pixels, zone, width, height)
         if (split != null) {
             val (ink, ground) = split
@@ -231,7 +350,7 @@ internal object AscentEraser {
                 toInk > INK_CLUSTER_DISTANCE || toInk >= colourDistance(it, ground)
             }
             // Stray ring colours (a border, a speck) are not ground.
-            val common = around.filter { it.count >= ring.size * 0.04f }.map { it.colour }.toSet()
+            val common = around.filter { it.count >= ringSize * 0.04f }.map { it.colour }.toSet()
             return (kept.filter { it in common } + ground).distinct()
         }
         val inside = ArrayList<Int>()
@@ -242,7 +361,7 @@ internal object AscentEraser {
             val close = dominant.filter { colourDistance(it.colour, cluster.colour) <= INK_CLUSTER_DISTANCE }
             close.isEmpty() || close.sumOf { it.count } >= sample.size * 0.3f
         }.ifEmpty { around }
-        val common = matching.filter { it.count >= ring.size * 0.04f }.ifEmpty { matching.take(1) }
+        val common = matching.filter { it.count >= ringSize * 0.04f }.ifEmpty { matching.take(1) }
         return common.map { it.colour }
     }
 
