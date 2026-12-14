@@ -46,7 +46,6 @@ class CloserLookTest {
     fun `the second reading is taken only when clearly better`() {
         val first = line("こんにちほ", 0.55f)
         OcrResultResolver.decide(first, "こんにちは", 0.9f, Script.JAPANESE) shouldBe CloserLookDecision.TAKEN
-        // Japanese also takes a clearly surer reading (at least 0.15 more, at least 0.65) that says nearly the same.
         OcrResultResolver.decide(first, "こんにちは", 0.8f, Script.JAPANESE) shouldBe CloserLookDecision.TAKEN
         OcrResultResolver.decide(first, "こんにちは", 0.62f, Script.JAPANESE) shouldBe CloserLookDecision.KEPT
         OcrResultResolver.decide(first, "こんにちは", 0.8f, Script.KOREAN) shouldBe CloserLookDecision.KEPT
@@ -83,10 +82,12 @@ class CloserLookTest {
     }
 
     @Test
-    fun `low confidence and stray symbols mark a line as doubted`() {
-        DoubtedReading.isDoubted(line("ok", 0.4f)) shouldBe true
-        DoubtedReading.isDoubted(line("a#b%", 0.9f)) shouldBe true
-        DoubtedReading.isDoubted(line("Hello there", 0.9f)) shouldBe false
+    fun `CJK confidence floors and Latin stray symbol ratios mark only suspicious lines`() {
+        DoubtedReading.isDoubted(line("ok", 0.4f), "ja") shouldBe true
+        DoubtedReading.isDoubted(line("a#b%", 0.9f), "en") shouldBe true
+        DoubtedReading.isDoubted(line("\$&@#", 0.9f), "en") shouldBe true
+        DoubtedReading.isDoubted(line("Hello there", 0.9f), "en") shouldBe false
+        DoubtedReading.isDoubted(line("ok", 0.4f), "en") shouldBe false
     }
 }
 // KMK <--

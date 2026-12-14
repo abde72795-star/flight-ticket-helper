@@ -1,0 +1,52 @@
+package eu.kanade.tachiyomi.ui.reader.translate
+
+import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Test
+
+class TranslationQualityGateTest {
+
+    @Test
+    fun `character names must be transliterated into Arabic letters`() {
+        TranslationQualityGate.inspect("Sasuke", "Sasuke", "ar", "en").accepted shouldBe false
+        TranslationQualityGate.inspect("Sasuke", "ساسكي", "ar", "en").accepted shouldBe true
+    }
+
+    @Test
+    fun `sound effects must not remain in Latin script`() {
+        TranslationQualityGate.inspect("BOOM!", "BOOM!", "ar", "en").accepted shouldBe false
+        TranslationQualityGate.inspect("BOOM!", "بووم!", "ar", "en").accepted shouldBe true
+    }
+
+    @Test
+    fun `Arabic sentences with untranslated Latin names are rejected`() {
+        TranslationQualityGate.inspect(
+            "Naruto, I will win.",
+            "ناروتو سأفوز Naruto",
+            "ar",
+            "en",
+        ).accepted shouldBe false
+        TranslationQualityGate.inspect(
+            "Naruto, I will win.",
+            "ناروتو، سأفوز.",
+            "ar",
+            "en",
+        ).accepted shouldBe true
+    }
+
+    @Test
+    fun `Japanese and Chinese names cannot remain in the Arabic result`() {
+        TranslationQualityGate.inspect("ナルト", "ناروتو ナルト", "ar", "ja").accepted shouldBe false
+        TranslationQualityGate.inspect("悟空", "غوكو", "ar", "zh").accepted shouldBe true
+    }
+
+    @Test
+    fun `numeric fragments remain valid and existing Arabic is not retransliterated`() {
+        TranslationQualityGate.inspect("12345", "12345", "ar", "en").accepted shouldBe true
+        TranslationQualityGate.inspect("أهلاً بالعالم", "أهلاً بالعالم", "ar", TranslationLanguages.AUTO).accepted shouldBe true
+    }
+
+    @Test
+    fun `retry prefers an accepted Arabic transliteration`() {
+        TranslationQualityGate.choose("Sasuke", "Sasuke", "ساسكي", "ar", "en") shouldBe "ساسكي"
+    }
+}

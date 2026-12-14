@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
 import okio.Buffer
 import okio.BufferedSource
@@ -91,6 +93,9 @@ class PagerPageHolder(
     private var translatedPageBackground: android.graphics.drawable.Drawable? = null
     private var originalPreviewJob: Job? = null
     private var selectionJob: Job? = null
+    private val translationMutex = Mutex()
+    private var translationComplete = false
+    private var translationInFlight = false
     // KMK <--
 
     /**
@@ -112,6 +117,7 @@ class PagerPageHolder(
         translationToggleJob = scope.launch {
             translationPreferences.reloadSignal(textStylePreferences.changes()).drop(1).collectLatest {
                 imageGeneration++
+                translationComplete = false
                 if (page.status == Page.State.Ready) setImage()
             }
         }
@@ -217,6 +223,7 @@ class PagerPageHolder(
         selectionJob = null
         originalImageBytes = null
         translatedImageBytes = null
+        translationComplete = false
         imageGeneration++
         // KMK <--
     }
@@ -297,7 +304,27 @@ class PagerPageHolder(
     /**
      * Called when the page is ready.
      */
-    private suspend fun setImage(forceRetranslate: Boolean = false): Boolean {
+    override fun onPageSelected(forward: Boolean) {
+        super.onPageSelected(forward)
+        if (page.status == Page.State.Ready && translationPreferences.enabled().get() && !translationComplete) {
+            // A page may have been deprioritised and cancelled while it was off-screen.
+            // Restart only that page when it becomes visible again; the service reuses completed caches.
+            scope.launch { setImage() }
+        }
+    }
+
+    private suspend fun setImage(forceRetranslate: Boolean = false): Boolean = translationMutex.withLock {
+        if (!forceRetranslate && translationComplete && translatedImageBytes != null) return@withLock true
+        translationInFlight = true
+        try {
+            setImageLocked(forceRetranslate)
+        } finally {
+            translationInFlight = false
+        }
+    }
+
+    private suspend fun setImageLocked(forceRetranslate: Boolean = false): Boolean {
+        translationComplete = false
         val generation = ++imageGeneration
         var translationSucceeded = false
         if (extraPage == null) {
@@ -328,8 +355,13 @@ class PagerPageHolder(
             }
             val isAnimated = withIOContext { ImageUtil.isAnimatedAndSupported(source) }
             val sourceBytes = withIOContext { source.peek().readByteArray() }
+            val previousTranslation = translatedImageBytes?.takeIf {
+                !forceRetranslate && translationPreferences.enabled().get() &&
+                    originalImageBytes?.contentEquals(sourceBytes) == true
+            }
+            val previousTranslatedBackground = translatedPageBackground.takeIf { previousTranslation != null }
             originalImageBytes = sourceBytes
-            translatedImageBytes = null
+            translatedImageBytes = previousTranslation
             val config = Config(
                 zoomDuration = viewer.config.doubleTapAnimDuration,
                 minimumScaleType = viewer.config.imageScaleType,
@@ -349,12 +381,18 @@ class PagerPageHolder(
             }
             previewConfig = config
             originalPageBackground = originalBackground
-            translatedPageBackground = null
+            translatedPageBackground = previousTranslatedBackground
             // Render the page immediately; translate it in the background so provider latency
             // cannot block the reader from displaying the original image.
             withUIContext {
-                setImage(source, isAnimated, config)
-                if (!isAnimated) pageBackground = originalBackground
+                val showOriginal = TranslationWindowState.showOriginal.value
+                if (previousTranslation != null && !showOriginal && !isAnimated) {
+                    setImage(Buffer().write(previousTranslation), false, config, preserveViewport = true)
+                    pageBackground = previousTranslatedBackground
+                } else {
+                    setImage(source, isAnimated, config)
+                    if (!isAnimated) pageBackground = originalBackground
+                }
                 removeErrorLayout()
             }
             if (!isAnimated && translationPreferences.enabled().get()) {
@@ -364,6 +402,40 @@ class PagerPageHolder(
                     sourceBytes,
                     forceRetranslate = forceRetranslate,
                     seriesId = page.chapter.chapter.manga_id,
+                    onPartialImage = { partialBytes ->
+                        if (
+                            generation == imageGeneration &&
+                            translationPreferences.enabled().get() &&
+                            PageOrder.rank(page.chapter.chapter.id, page.index) == 0
+                        ) {
+                            // The service has already drawn only the completed batch into its retained page bitmap.
+                            // Keep one latest snapshot; replacing this field releases the previous encoded image.
+                            translatedImageBytes = partialBytes
+                            val partialBackground = translatedPageBackground ?: if (viewer.config.automaticBackground) {
+                                withIOContext { ImageUtil.chooseBackground(context, Buffer().write(partialBytes)) }
+                            } else {
+                                null
+                            }
+                            translatedPageBackground = partialBackground
+                            val showOriginal = TranslationWindowState.showOriginal.value
+                            withUIContext {
+                                if (
+                                    generation == imageGeneration &&
+                                    translationPreferences.enabled().get() &&
+                                    PageOrder.rank(page.chapter.chapter.id, page.index) == 0
+                                ) {
+                                    setImage(
+                                        Buffer().write(if (showOriginal) sourceBytes else partialBytes),
+                                        false,
+                                        config,
+                                        preserveViewport = true,
+                                    )
+                                    pageBackground = if (showOriginal) originalBackground else partialBackground
+                                    removeErrorLayout()
+                                }
+                            }
+                        }
+                    },
                 ) { PageOrder.rank(page.chapter.chapter.id, page.index) }
                 // KMK <--
                 if (translatedBytes != null && generation == imageGeneration && translationPreferences.enabled().get()) {
@@ -376,11 +448,12 @@ class PagerPageHolder(
                     translatedPageBackground = translatedBackground
                     val showOriginal = TranslationWindowState.showOriginal.value
                     withUIContext {
-                        setImage(Buffer().write(if (showOriginal) sourceBytes else translatedBytes), false, config)
+                        setImage(Buffer().write(if (showOriginal) sourceBytes else translatedBytes), false, config, preserveViewport = true)
                         pageBackground = if (showOriginal) originalBackground else translatedBackground
                         removeErrorLayout()
                     }
                     translationSucceeded = true
+                    translationComplete = true
                 }
 
             }

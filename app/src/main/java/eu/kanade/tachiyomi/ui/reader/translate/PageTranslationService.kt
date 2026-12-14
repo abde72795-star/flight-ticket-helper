@@ -514,11 +514,12 @@ object PageTranslationService {
         }
 
     // KMK -->
-    private fun engineFor(mode: ReadingMode): OcrEngine = when (mode) {
+    private fun engineFor(mode: ReadingMode, language: String): OcrEngine = when (mode) {
         ReadingMode.ML_KIT -> mlKitOcr
         ReadingMode.ML_PLUS_PP -> ascentAutoOcr
-        ReadingMode.PP_TINY, ReadingMode.PP_FAST -> paddleOcr
-        ReadingMode.PP_FULL -> paddleSmallOcr
+        ReadingMode.PP_TINY -> paddleTinyQuickOcr
+        ReadingMode.PP_FAST -> if (OcrLanguageProfiles.prefersManga(language)) paddleMangaOcr else paddleOcr
+        ReadingMode.PP_FULL -> if (OcrLanguageProfiles.prefersManga(language)) paddleMangaOcr else paddleSmallOcr
     }
     // KMK <--
 
@@ -563,6 +564,8 @@ object PageTranslationService {
      * The two-page prefetch permit below keeps this page-level overlap within a safe memory budget.
      */
     private val gate = PriorityGate()
+    /** Translation calls are serialised and priority-ordered so an old chapter cannot flood providers. */
+    private val translationGate = PriorityGate()
     /** One restoration/render pass at a time; OCR may continue on a different page bitmap. */
     private val renderGate = PriorityGate()
     /** Two pages ahead, so the next one is read while the previous waits for its translation. */
@@ -626,14 +629,23 @@ object PageTranslationService {
         bytes: ByteArray,
         forceRetranslate: Boolean = false,
         seriesId: Long? = null,
+        onPartialImage: suspend (ByteArray) -> Unit = {},
         priority: () -> Int = { 0 },
-    ): ByteArray? = translateBytes(bytes, publishStatus = true, forceRetranslate = forceRetranslate, seriesId = seriesId, priority = priority)
+    ): ByteArray? = translateBytes(
+        bytes,
+        publishStatus = true,
+        forceRetranslate = forceRetranslate,
+        seriesId = seriesId,
+        onPartialImage = onPartialImage,
+        priority = priority,
+    )
 
     private suspend fun translateBytes(
         bytes: ByteArray,
         publishStatus: Boolean,
         forceRetranslate: Boolean = false,
         seriesId: Long? = null,
+        onPartialImage: suspend (ByteArray) -> Unit = {},
         priority: () -> Int,
         scan: Scan? = null,
     ): ByteArray? {
@@ -642,7 +654,7 @@ object PageTranslationService {
             _status.value = Status.Working(running.value)
         }
         try {
-            return withIOContext { run(bytes, publishStatus, forceRetranslate, seriesId, priority, scan) }
+            return withIOContext { run(bytes, publishStatus, forceRetranslate, seriesId, priority, scan, onPartialImage) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: PageTranslationException) {
@@ -673,7 +685,9 @@ object PageTranslationService {
         seriesId: Long?,
         priority: () -> Int,
         scan: Scan? = null,
+        onPartialImage: suspend (ByteArray) -> Unit = {},
     ): ByteArray? {
+        ensureVisiblePage(publishStatus, priority)
         // KMK -->
         // Quick → accurate lookahead belongs to Auto only. Manual OCR choices remain authoritative:
         // a manual PP/ML Kit engine is never silently replaced by another model.
@@ -689,7 +703,7 @@ object PageTranslationService {
         val scanOcr = when {
             quickPage -> paddleTinyQuickOcr
             readingMode == null -> ocr
-            else -> engineFor(readingMode)
+            else -> engineFor(readingMode, levelLanguage)
         }
         // KMK <--
         // KMK -->
@@ -726,7 +740,9 @@ object PageTranslationService {
             "ocr-pipeline=multiscript-union-post-group-filter-per-row-direction-v6-thin-stroke-confidence-retry",
             // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
             // from their stored (incomplete) text.
-            "ocr-reading=ascent-levels-v10",
+            "ocr-reading=ascent-levels-v11",
+            "translation-quality=arabic-script-gate-v1",
+            "translation-scheduling=progressive-bounded-v1",
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK
@@ -809,7 +825,7 @@ object PageTranslationService {
             // The gate covers only the memory and CPU heavy steps, not the wait for the translator.
             // A page whose text is already known only needs drawing, not the OCR queue.
             var storedCacheKey = blocksKey
-            val stored = if (forceRetranslate) {
+            val storedCandidate = if (forceRetranslate) {
                 null
             } else {
                 blockCacheKeys.firstNotNullOfOrNull { candidateKey ->
@@ -820,22 +836,31 @@ object PageTranslationService {
                     }
                 }
             }
-            // Promote the already-translated lookahead result to the visible-page cache identity. Later
-            // redraws and manual bubble overrides can now reuse it without revisiting OCR or the provider.
+            // Complete pages redraw without OCR. Partial pages are OCR-read again, but their
+            // validated translations are reused by stable bubble ID instead of being sent twice.
+            val cachedPartial = storedCandidate?.takeIf { cached ->
+                cached.any { it.translated.isBlank() } && cached.any { it.translated.isNotBlank() }
+            }
+            val stored = storedCandidate?.takeIf { cached -> cached.all { it.translated.isNotBlank() } }
             if (stored != null && storedCacheKey != blocksKey) {
                 blocksCache.put(blocksKey, json.encodeToString(stored).toByteArray(Charsets.UTF_8))
             }
             var gateHeld = false
-            var renderHeld = false
+            var decoded: Bitmap? = null
+            var pageAnalysis: Deferred<CaptionRegion.Page>? = null
+            var analysedPage: CaptionRegion.Page? = null
+            var analysisResolved = false
+            val renderedBlockIds = HashSet<String>()
+            var restorationCacheCleared = false
+            var renderSuccessful = true
             if (stored == null) {
                 gate.acquire(priority)
                 gateHeld = true
             }
-            var decoded: Bitmap? = null
-            var pageAnalysis: Deferred<CaptionRegion.Page>? = null
             // KMK <--
             try {
                 val bitmap = decode(bytes).also { decoded = it }
+                ensureVisiblePage(publishStatus, priority)
                 // KMK -->
                 // A blank page is skipped straight away: no OCR, no translation, no drawing.
                 if (stored == null && !forceRetranslate && manual.isEmpty() && BlankPageDetector.isBlank(bitmap)) {
@@ -859,6 +884,7 @@ object PageTranslationService {
                     translatedBlocks = stored.map {
                         TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.corners) // KMK
                     }
+                    complete = translatedBlocks.all { it.translated.isNotBlank() }
                 } else {
                     if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.OCR)
                     // OCR uses its own recognition dictionary setting; translation source is a separate gate.
@@ -877,18 +903,20 @@ object PageTranslationService {
                     val readLevel = if (accurateRetranslate) OCR_LEVEL_ACCURATE else scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel()
                     val readEngine = if (accurateRetranslate) ocr else scanOcr
                     val yieldGate: suspend () -> Unit = {
-                        // Between the strips or regions of a long page, a page nearer to the reader may go first.
+                        // Stop obsolete visible-page work at every natural OCR yield point.
+                        ensureVisiblePage(publishStatus, priority)
                         gateHeld = false
                         gate.release()
                         gate.acquire(priority)
                         gateHeld = true
+                        ensureVisiblePage(publishStatus, priority)
                     }
                     // Each page owns its diagnostics collector. OCR may yield between regions while
                     // another prefetched page runs, so counters must not live on the shared engine.
                     val autoDiagnostics = AscentAutoOcrEngine.DiagnosticCollector()
                     val modelDiagnostics = OcrRunDiagnosticsCollector()
                     var regionCount = 0
-                    val recognisedLines = withContext(autoDiagnostics + modelDiagnostics + DetectionLevel(readLevel)) { // KMK
+                    val recognisedLines = withContext(autoDiagnostics + modelDiagnostics + DetectionLevel(readLevel) + ScriptVoteScope(seriesId)) { // KMK
                         // Region-first: a quick detector finds where lettering is, then each region is cropped,
                         // enlarged and read alone, as a hand-drawn selection is. The whole-page pass is kept for
                         // the exhaustive retranslate button and for when the locator finds nothing.
@@ -900,11 +928,16 @@ object PageTranslationService {
                         // KMK: like a hand-drawn selection, careful and balanced (when PP-OCR does the first reading) and the
                         // retranslate button read by regions; only the fastest level, and balanced behind ML Kit, skip them.
                         val skipRegions = !accurateRetranslate && readingMode != null &&
-                            (readLevel < 1 || (readLevel < OCR_LEVEL_ACCURATE && readEngine !== paddleOcr))
+                            (readLevel < 1 || (
+                                readLevel < OCR_LEVEL_ACCURATE &&
+                                    readEngine !== paddleOcr &&
+                                    readEngine !== paddleTinyQuickOcr
+                                ))
+                        val sureThreshold = if (accurateRetranslate) 2.0f else readingMode?.sure ?: if (readLevel >= OCR_LEVEL_ACCURATE) 0.97f else 0.85f
                         val byRegions = if (skipRegions) {
                             null
                         } else {
-                            recogniseByRegions(bitmap, ocrLanguage, readLevel, readEngine, yieldGate)
+                            recogniseByRegions(bitmap, ocrLanguage, readLevel, readEngine, sureThreshold, yieldGate)
                                 ?.also { regionCount = it.second }
                                 ?.first
                         }
@@ -917,23 +950,28 @@ object PageTranslationService {
                             readLevel,
                             readEngine,
                             exhaustive = accurateRetranslate,
+                            sureThreshold = sureThreshold,
                             betweenStrips = yieldGate,
                         )
                         // Windows: at the careful level and for the retranslate button, bands of the page are also read
                         // enlarged, each alone; lines the first reading missed are added.
                         if (accurateRetranslate || (readLevel >= OCR_LEVEL_ACCURATE && ocrLevel() >= OCR_LEVEL_ACCURATE)) {
-                            val windowed = recogniseByWindows(bitmap, ocrLanguage, readLevel, readEngine, yieldGate)
+                            val windowed = recogniseByWindows(bitmap, ocrLanguage, readLevel, readEngine, sureThreshold, yieldGate)
                             lines = PageWindows.addMissed(lines, windowed)
                         }
                         // The closer look: Japanese, Korean and Chinese lines the first reading is unsure of are read
                         // again, larger, by PP-OCR. Balanced does it on ML Kit's readings; careful also on PP-OCR's own
                         // ("read again at a larger size where it is not sure"). The fastest level never does.
                         val closerEngine = accurateRetranslate || readEngine === mlKitOcr || readEngine === ascentAutoOcr ||
-                            (readLevel >= OCR_LEVEL_ACCURATE && readEngine === paddleOcr)
+                            (readLevel >= OCR_LEVEL_ACCURATE && (readEngine === paddleOcr || readEngine === paddleMangaOcr))
                         if (readLevel >= 1 && preferences.ocrCloserLook().get() && closerEngine) {
                             val closer = CloserLook(
                                 primaryId = readEngine.id,
-                                secondary = if (OcrLanguageProfiles.prefersManga(ocrLanguage, lines)) paddleMangaOcr else paddleSmallOcr,
+                                secondary = if (OcrLanguageProfiles.prefersManga(ocrLanguage, lines) && readEngine !== paddleMangaOcr) {
+                                    paddleMangaOcr
+                                } else {
+                                    paddleSmallOcr
+                                },
                                 language = ocrLanguage,
                                 maxPixels = maxOcrRegionPixels,
                             )
@@ -1090,6 +1128,21 @@ object PageTranslationService {
                     val titleMemory = if (seriesId != null) readTitleMemory(seriesId) else null
                     val translatedTexts = MutableList(blocks.size) { "" }
                     val reusedTitleIndexes = mutableSetOf<Int>()
+                    if (!forceRetranslate && cachedPartial != null) {
+                        val savedById = cachedPartial.associateBy { it.id }
+                        blocks.forEachIndexed { index, block ->
+                            val saved = savedById[block.id]
+                            if (
+                                saved != null &&
+                                saved.original == block.text &&
+                                saved.translated.isNotBlank() &&
+                                TranslationQualityGate.inspect(block.text, saved.translated, target, blockSources[index]).accepted
+                            ) {
+                                translatedTexts[index] = saved.translated
+                                reusedTitleIndexes.add(index)
+                            }
+                        }
+                    }
                     if (titleMemory != null && !forceRetranslate) {
                         blocks.forEachIndexed { index, block ->
                             val centerX = block.box.exactCenterX() / bitmap.width.toFloat()
@@ -1112,59 +1165,136 @@ object PageTranslationService {
                     gateHeld = false
                     // KMK <--
                     // Once asked for, a translation is kept even if the reader scrolls the page away.
-                    lateinit var translatedBlocksResult: List<TranslatedBlock>
-                    withContext(NonCancellable) {
-                        if (pendingIndexes.isNotEmpty()) {
-                            if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.TRANSLATING)
-                            // Each language is sent with its own provider source code. Batch order is
-                            // preserved when results are written back to the original block indexes.
-                            pendingIndexes.groupBy { blockSources[it] }.forEach { (blockSource, indexes) ->
-                                val pendingBlocks = indexes.map { blocks[it] }
-                                val pendingTexts = pendingBlocks.map { LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(it.text), blockSource) } // KMK: look-alike letters repaired
-                                val outcome = translateAll(bitmap, pendingBlocks, pendingTexts, blockSource, target)
-                                usedVision = usedVision || outcome.usedVision
-                                if (outcome.profileName.isNotBlank()) profileName = outcome.profileName
-                                indexes.forEachIndexed { translatedIndex, blockIndex ->
-                                    translatedTexts[blockIndex] = outcome.texts[translatedIndex]
+                    if (pendingIndexes.isNotEmpty()) {
+                        if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.TRANSLATING)
+                        // Each source language is planned independently; callbacks map local batch indexes
+                        // back to their stable page bubble indexes before any drawing takes place.
+                        // Keep contiguous reading-order runs by language. A later language must not
+                        // jump ahead of earlier bubbles merely because its blocks share a source tag.
+                        val sourceRuns = ArrayList<Pair<String, MutableList<Int>>>()
+                        pendingIndexes.forEach { index ->
+                            val blockSource = blockSources[index]
+                            val last = sourceRuns.lastOrNull()
+                            if (last?.first == blockSource) {
+                                last.second += index
+                            } else {
+                                sourceRuns += blockSource to mutableListOf(index)
+                            }
+                        }
+                        sourceRuns.forEach { (blockSource, indexes) ->
+                            ensureVisiblePage(publishStatus, priority)
+                            val pendingBlocks = indexes.map { blocks[it] }
+                            val pendingTexts = pendingBlocks.map {
+                                LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(it.text), blockSource)
+                            }
+                            val outcome = translateAll(
+                                bitmap = bitmap,
+                                blocks = pendingBlocks,
+                                texts = pendingTexts,
+                                source = blockSource,
+                                target = target,
+                                priority = priority,
+                                checkCurrentPage = { ensureVisiblePage(publishStatus, priority) },
+                            ) { completed ->
+                                ensureVisiblePage(publishStatus, priority)
+                                val newlyTranslated = LinkedHashMap<Int, String>()
+                                completed.forEach { (localIndex, translated) ->
+                                    val pageIndex = indexes.getOrNull(localIndex) ?: return@forEach
+                                    translatedTexts[pageIndex] = translated
+                                    newlyTranslated[pageIndex] = translated
                                 }
-                            }
-                        }
-                        // An empty answer would leave its bubble untranslated: ask once more for those alone.
-                        pendingIndexes.filter { translatedTexts[it].isBlank() }.groupBy { blockSources[it] }.forEach { (blockSource, indexes) ->
-                            val again = indexes.map { blocks[it] }
-                            try {
-                                val outcome = translateAll(bitmap, again, again.map { LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(it.text), blockSource) }, blockSource, target)
-                                indexes.forEachIndexed { n, blockIndex -> translatedTexts[blockIndex] = outcome.texts[n] }
-                            } catch (e: Exception) {
-                                // The rest of the page is still worth drawing.
-                                logcat(LogPriority.WARN, e) { "Could not fill an empty translation" }
-                            }
-                        }
-                        complete = translatedTexts.none { it.isBlank() }
-                        if (titleMemory != null) {
-                            blocks.forEachIndexed { index, block ->
-                                val centerX = block.box.exactCenterX() / bitmap.width.toFloat()
-                                val centerY = block.box.exactCenterY() / bitmap.height.toFloat()
-                                if (index !in reusedTitleIndexes &&
-                                    RepeatedTitleMemory.isCandidate(block.text, centerX, centerY) &&
-                                    translatedTexts[index].isNotBlank()
-                                ) {
-                                    RepeatedTitleMemory.remember(
-                                        entries = titleMemory, text = block.text, translated = translatedTexts[index],
-                                        centerX = centerX, centerY = centerY,
-                                        source = blockSources[index], target = target, translatorSignature = signature, pageHash = imageHash,
+                                if (newlyTranslated.isNotEmpty()) {
+                                    // Cache each validated bubble immediately. A cancelled/off-screen page
+                                    // can resume after OCR without sending already-completed bubbles again.
+                                    val partialStore = blocks.mapIndexed { index, block ->
+                                        StoredBlock(
+                                            block.box.left, block.box.top, block.box.right, block.box.bottom,
+                                            block.text, translatedTexts[index], block.id, block.readingOrder,
+                                            block.verticalSource, block.angle, block.corners,
+                                        )
+                                    }
+                                    blocksCache.put(
+                                        blocksKey,
+                                        json.encodeToString(partialStore).toByteArray(Charsets.UTF_8),
                                     )
                                 }
+                                if (newlyTranslated.isNotEmpty() && publishStatus) {
+                                    val partialBlocks = newlyTranslated.mapNotNull { (pageIndex, translated) ->
+                                        val block = blocks.getOrNull(pageIndex) ?: return@mapNotNull null
+                                        if (translated.isBlank() || manual.any {
+                                                Rect.intersects(Rect(it.left, it.top, it.right, it.bottom), block.box)
+                                            }
+                                        ) {
+                                            null
+                                        } else {
+                                            PageTranslationMapping.associate(listOf(block), listOf(translated)).firstOrNull()
+                                        }
+                                    }
+                                    if (partialBlocks.isNotEmpty()) {
+                                        if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.RENDERING)
+                                        if (!analysisResolved) {
+                                            analysedPage = pageAnalysis?.let { runCatching { it.await() }.getOrNull() }
+                                            analysisResolved = true
+                                        }
+                                        if (forceRetranslate && !restorationCacheCleared) {
+                                            val inpaint = InpaintModel.fromId(style.inpaint)
+                                            cleanBackground.forget("$imageHash-${inpaint.id}-$CLEAN_PATCH_VERSION")
+                                            cleanBackground.forget("$imageHash-opencv-$CLEAN_PATCH_VERSION")
+                                            restorationCacheCleared = true
+                                        }
+                                        ensureVisiblePage(publishStatus, priority)
+                                        val restored = renderBlocksInto(
+                                            bitmap = bitmap,
+                                            blocks = partialBlocks,
+                                            style = style,
+                                            targetLanguage = target,
+                                            imageHash = imageHash,
+                                            priority = priority,
+                                            analysedPage = analysedPage,
+                                            publishStatus = publishStatus,
+                                        )
+                                        if (!restored) renderSuccessful = false
+                                        renderedBlockIds += partialBlocks.map { it.id }
+                                        ensureVisiblePage(publishStatus, priority)
+                                        onPartialImage(encode(bitmap))
+                                    }
+                                }
                             }
-                            writeTitleMemory(seriesId!!, titleMemory)
+                            usedVision = usedVision || outcome.usedVision
+                            if (outcome.profileName.isNotBlank()) profileName = outcome.profileName
+                            indexes.forEachIndexed { localIndex, pageIndex ->
+                                translatedTexts[pageIndex] = outcome.texts.getOrNull(localIndex).orEmpty()
+                            }
                         }
-                        translatedBlocksResult = PageTranslationMapping.associate(blocks, translatedTexts)
-                        val toStore = translatedBlocksResult.map {
-                            StoredBlock(it.box.left, it.box.top, it.box.right, it.box.bottom, it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.outline()) // KMK
-                        }
-                        // A page with a missing translation is not kept, so it is asked for again.
-                        if (complete) blocksCache.put(blocksKey, json.encodeToString(toStore).toByteArray(Charsets.UTF_8))
                     }
+                    // Invalid or untranslated blocks remain empty and are deliberately not painted over the source.
+                    complete = translatedTexts.indices.all { index ->
+                        translatedTexts[index].isNotBlank() &&
+                            TranslationQualityGate.inspect(blocks[index].text, translatedTexts[index], target, blockSources[index]).accepted
+                    }
+                    if (titleMemory != null) {
+                        blocks.forEachIndexed { index, block ->
+                            val centerX = block.box.exactCenterX() / bitmap.width.toFloat()
+                            val centerY = block.box.exactCenterY() / bitmap.height.toFloat()
+                            if (index !in reusedTitleIndexes && translatedTexts[index].isNotBlank() &&
+                                TranslationQualityGate.inspect(block.text, translatedTexts[index], target, blockSources[index]).accepted &&
+                                RepeatedTitleMemory.isCandidate(block.text, centerX, centerY)
+                            ) {
+                                RepeatedTitleMemory.remember(
+                                    entries = titleMemory, text = block.text, translated = translatedTexts[index],
+                                    centerX = centerX, centerY = centerY,
+                                    source = blockSources[index], target = target, translatorSignature = signature, pageHash = imageHash,
+                                )
+                            }
+                        }
+                        writeTitleMemory(seriesId!!, titleMemory)
+                    }
+                    val translatedBlocksResult = PageTranslationMapping.associate(blocks, translatedTexts)
+                    val toStore = translatedBlocksResult.map {
+                        StoredBlock(it.box.left, it.box.top, it.box.right, it.box.bottom, it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.outline()) // KMK
+                    }
+                    // Cache only complete, script-validated pages; failed bubbles can be retried on this page.
+                    if (complete) blocksCache.put(blocksKey, json.encodeToString(toStore).toByteArray(Charsets.UTF_8))
                     translatedBlocks = translatedBlocksResult
                 }
                 if (publishStatus) {
@@ -1175,87 +1305,47 @@ object PageTranslationService {
                     )
                 }
                 if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.RENDERING)
-                // KMK -->
                 if (gateHeld) {
                     gateHeld = false
                     gate.release()
                 }
-                renderGate.acquire(priority)
-                renderHeld = true
-                // KMK <--
-                // KMK: a page that fell back to OpenCV is not kept as a model result.
-                var modelFailed = false
-                val inpaint = InpaintModel.fromId(style.inpaint)
-                // KMK -->
-                // Erasing follows the OCR outlines now, so older rectangle patches are never reused, and the
-                // retranslate button erases this page again from scratch.
-                val modelPatches = "$imageHash-${inpaint.id}-$CLEAN_PATCH_VERSION"
-                val openCvPatches = "$imageHash-opencv-$CLEAN_PATCH_VERSION"
-                if (forceRetranslate) {
-                    cleanBackground.forget(modelPatches)
-                    cleanBackground.forget(openCvPatches)
+                ensureVisiblePage(publishStatus, priority)
+                if (!analysisResolved) {
+                    analysedPage = pageAnalysis?.let { runCatching { it.await() }.getOrNull() }
+                    analysisResolved = true
                 }
-                // KMK <--
-                var restoreNanos = 0L
-                var restored = 0
-                var openCvNanos = 0L
-                var openCvRestored = 0
-                val analysedPage = pageAnalysis?.let { runCatching { it.await() }.getOrNull() } // KMK
-                val rendered = PageRenderer.render(
-                    bitmap,
-                    withManual(translatedBlocks, manual),
-                    style,
-                    targetLanguage = target,
-                    analysedPage = analysedPage, // KMK
-                    modelErase = { page, area, texts, outlines -> // KMK: exact OCR outlines
-                        val modelRestored = if (inpaint == InpaintModel.OPENCV) {
-                            false
-                        } else {
-                            cleanBackground.erase(modelPatches, page, area) { missing -> // KMK
-                                runBlocking { renderGate.yieldTo(priority) }
-                                val started = System.nanoTime()
-                                when (inpaint) {
-                                    InpaintModel.HAYAI_NANO -> HayaiEraser.erase(page, missing, texts, outlines)
-                                    InpaintModel.ASCENT_UV -> AscentEraser.erase(page, missing, texts, outlines)
-                                    InpaintModel.OPENCV -> false
-                                }.also { // KMK
-                                    if (it) {
-                                        restoreNanos += System.nanoTime() - started
-                                        restored++
-                                    }
-                                }
-                            }
-                        }
-                        if (modelRestored) {
-                            true
-                        } else {
-                            if (inpaint != InpaintModel.OPENCV) modelFailed = true
-                            // OpenCV results are also persisted, so font/OCR/retranslation changes
-                            // reuse the cleaned artwork and never rerun the inpaint pass unnecessarily.
-                            cleanBackground.erase(openCvPatches, page, area) { missing -> // KMK
-                                runBlocking { renderGate.yieldTo(priority) }
-                                val started = System.nanoTime()
-                                TextEraser.erase(page, missing, texts, outlines).also { // KMK
-                                    if (it) {
-                                        openCvNanos += System.nanoTime() - started
-                                        openCvRestored++
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    onOpenCv = {
-                        openCvNanos += it
-                        openCvRestored++
-                    },
-                    onModelFailed = { modelFailed = true },
-                )
-                HayaiEraser.recordTime(inpaint, restoreNanos / 1_000_000, restored)
-                if (inpaint != InpaintModel.OPENCV) {
-                    HayaiEraser.recordTime(InpaintModel.OPENCV, openCvNanos / 1_000_000, openCvRestored)
+                if (forceRetranslate && !restorationCacheCleared) {
+                    val inpaint = InpaintModel.fromId(style.inpaint)
+                    cleanBackground.forget("$imageHash-${inpaint.id}-$CLEAN_PATCH_VERSION")
+                    cleanBackground.forget("$imageHash-opencv-$CLEAN_PATCH_VERSION")
+                    restorationCacheCleared = true
                 }
-                val out = encode(rendered)
-                if (complete && !modelFailed) {
+                val manualTranslated = withManual(emptyList(), manual)
+                val unrendered = translatedBlocks.filter { block ->
+                    block.translated.isNotBlank() &&
+                        block.id !in renderedBlockIds &&
+                        manualTranslated.none { Rect.intersects(it.box, block.box) }
+                }
+                val finalBlocks = unrendered + manualTranslated
+                if (renderedBlockIds.isEmpty() && finalBlocks.isEmpty()) {
+                    scan?.onRecognised?.invoke(false)
+                    return@withLock null
+                }
+                if (finalBlocks.isNotEmpty()) {
+                    renderSuccessful = renderBlocksInto(
+                        bitmap = bitmap,
+                        blocks = finalBlocks,
+                        style = style,
+                        targetLanguage = target,
+                        imageHash = imageHash,
+                        priority = priority,
+                        analysedPage = analysedPage,
+                        publishStatus = publishStatus,
+                    ) && renderSuccessful
+                }
+                ensureVisiblePage(publishStatus, priority)
+                val out = encode(bitmap)
+                if (complete && renderSuccessful) {
                     cache.put(pageKey, out)
                     readyPages[readyKey] = pageKey // KMK
                 }
@@ -1266,11 +1356,102 @@ object PageTranslationService {
                 pageAnalysis?.let { job -> withContext(NonCancellable) { runCatching { job.await() } } }
                 decoded?.recycle()
                 if (gateHeld) gate.release()
-                if (renderHeld) renderGate.release()
             }
             }
         } finally {
             if (!publishStatus) prefetchPermit.release()
+        }
+    }
+
+    /** Draws only newly completed bubbles into the existing mutable page bitmap. */
+    private suspend fun renderBlocksInto(
+        bitmap: Bitmap,
+        blocks: List<TranslatedBlock>,
+        style: RenderStyle,
+        targetLanguage: String,
+        imageHash: String,
+        priority: () -> Int,
+        analysedPage: CaptionRegion.Page?,
+        publishStatus: Boolean,
+    ): Boolean {
+        if (blocks.isEmpty()) return true
+        ensureVisiblePage(publishStatus, priority)
+        renderGate.acquire(priority)
+        try {
+            var modelFailed = false
+            val inpaint = InpaintModel.fromId(style.inpaint)
+            val modelPatches = "$imageHash-${inpaint.id}-$CLEAN_PATCH_VERSION"
+            val openCvPatches = "$imageHash-opencv-$CLEAN_PATCH_VERSION"
+            var restoreNanos = 0L
+            var restored = 0
+            var openCvNanos = 0L
+            var openCvRestored = 0
+
+            PageRenderer.render(
+                bitmap,
+                blocks,
+                style,
+                targetLanguage = targetLanguage,
+                analysedPage = analysedPage,
+                modelErase = { page, area, texts, outlines ->
+                    val modelRestored = if (inpaint == InpaintModel.OPENCV) {
+                        false
+                    } else {
+                        cleanBackground.erase(modelPatches, page, area) { missing ->
+                            runBlocking { renderGate.yieldTo(priority) }
+                            ensureVisiblePage(publishStatus, priority)
+                            val started = System.nanoTime()
+                            when (inpaint) {
+                                InpaintModel.HAYAI_NANO -> HayaiEraser.erase(page, missing, texts, outlines)
+                                InpaintModel.ASCENT_UV -> AscentEraser.erase(page, missing, texts, outlines)
+                                InpaintModel.OPENCV -> false
+                            }.also {
+                                if (it) {
+                                    restoreNanos += System.nanoTime() - started
+                                    restored++
+                                }
+                            }
+                        }
+                    }
+                    if (modelRestored) {
+                        true
+                    } else {
+                        if (inpaint != InpaintModel.OPENCV) modelFailed = true
+                        cleanBackground.erase(openCvPatches, page, area) { missing ->
+                            runBlocking { renderGate.yieldTo(priority) }
+                            ensureVisiblePage(publishStatus, priority)
+                            val started = System.nanoTime()
+                            TextEraser.erase(page, missing, texts, outlines).also {
+                                if (it) {
+                                    openCvNanos += System.nanoTime() - started
+                                    openCvRestored++
+                                }
+                            }
+                        }
+                    }
+                },
+                onOpenCv = {
+                    openCvNanos += it
+                    openCvRestored++
+                },
+                onModelFailed = { modelFailed = true },
+            )
+            HayaiEraser.recordTime(inpaint, restoreNanos / 1_000_000, restored)
+            if (inpaint != InpaintModel.OPENCV) {
+                HayaiEraser.recordTime(InpaintModel.OPENCV, openCvNanos / 1_000_000, openCvRestored)
+            }
+            return !modelFailed
+        } finally {
+            renderGate.release()
+        }
+    }
+
+    /** Visible work is cancelled at OCR, provider-batch and render boundaries as soon as a newer page wins. */
+    private fun ensureVisiblePage(publishStatus: Boolean, priority: () -> Int) {
+        // Keep the selected page and the bounded forward window. Cancel work that has fallen behind
+        // the reader or is outside the reserve; a previous page may still finish as a useful cache hit.
+        if (publishStatus && priority() > PageOrder.AHEAD) {
+            throw CancellationException("Page translation was superseded by a newer reader page")
         }
     }
 
@@ -1341,63 +1522,174 @@ object PageTranslationService {
         texts: List<String>,
         source: String,
         target: String,
+        priority: () -> Int = { 0 },
+        checkCurrentPage: () -> Unit = {},
+        onBatchTranslated: suspend (Map<Int, String>) -> Unit = {},
     ): Outcome {
-        // Vision is an explicit user preference. Attach the relevant page band only when enabled;
-        // providers without vision support may still safely fall back to their text-only path.
+        if (texts.isEmpty()) return Outcome(emptyList(), false, "")
         val wantsVision = preferences.engine().get() == TranslationEngine.AI.id && preferences.visionEnabled().get()
-        // Groups of indexes sent together, with the vertical band of the page they live in (vision only).
-        val batchLimit = preferences.batchSize().get().coerceIn(MIN_BATCH, MAX_BATCH)
-        val groupedIndexes: List<Pair<List<Int>, IntRange?>> = if (wantsVision) {
+        val batchLimit = preferences.batchSize().get().coerceIn(1, TranslationBatchPlanner.MAX_ITEMS)
+
+        data class Planned(val batch: TranslationBatch, val band: IntRange?)
+        val planned = ArrayList<Planned>()
+        if (wantsVision) {
             val bandHeight = max(bitmap.width * 2, MIN_BAND_PX)
-            val bands: List<Pair<List<Int>, IntRange>> = if (bitmap.height <= bandHeight * 13 / 10) {
+            val bands = if (bitmap.height <= bandHeight * 13 / 10) {
                 listOf(texts.indices.toList() to (0 until bitmap.height))
             } else {
                 blocks.indices.groupBy { blocks[it].box.centerY() / bandHeight }.toSortedMap().map { (bandIndex, indexes) ->
                     indexes to (bandIndex * bandHeight until min(bitmap.height, (bandIndex + 1) * bandHeight))
                 }
             }
-            bands.flatMap { (indexes, range) -> indexes.chunked(batchLimit).map { it to range } }
+            bands.forEach { (pageIndexes, range) ->
+                TranslationBatchPlanner.plan(pageIndexes.map { texts[it] }, batchLimit, MAX_BATCH_CHARS)
+                    .forEach { local ->
+                        planned += Planned(
+                            local.copy(parts = local.parts.map { part -> part.copy(blockIndex = pageIndexes[part.blockIndex]) }),
+                            range,
+                        )
+                    }
+            }
         } else {
-            texts.indices.chunked(batchLimit).map { it to null }
+            TranslationBatchPlanner.plan(texts, batchLimit, MAX_BATCH_CHARS)
+                .forEach { planned += Planned(it, null) }
         }
 
-        val speed = preferences.translationSpeed().get().coerceIn(0, 2)
-        val delayBetweenBatches = when (speed) {
+        val partCounts = IntArray(texts.size)
+        planned.flatMap { it.batch.parts }.forEach { part ->
+            partCounts[part.blockIndex] = max(partCounts[part.blockIndex], part.partCount)
+        }
+        val assembled = Array(texts.size) { index -> arrayOfNulls<String>(partCounts[index]) }
+        val emitted = BooleanArray(texts.size)
+        var usedVision = false
+        var profileName = ""
+        val delayBetweenBatches = when (preferences.translationSpeed().get().coerceIn(0, 2)) {
             0 -> 0L
             1 -> MEDIUM_BATCH_DELAY_MS
             else -> SLOW_BATCH_DELAY_MS
         }
-        // Fast overlaps up to three provider batches; balanced overlaps two; slow is sequential.
-        // Batch size controls the number of OCR blocks per request independently.
-        val maxParallelBatches = when (speed) {
-            0 -> 3
-            1 -> 2
-            else -> 1
-        }
-        val limiter = Semaphore(maxParallelBatches)
-        val replies = coroutineScope {
-            groupedIndexes.mapIndexed { batchIndex, (indexes, band) ->
-                async {
-                    if (batchIndex > 0 && delayBetweenBatches > 0L) {
-                        delay(delayBetweenBatches * batchIndex)
-                    }
-                    limiter.withPermit {
-                        val jpeg = band?.let { jpegOf(bitmap, it.first, it.last + 1) }
-                        indexes to translator.translate(TranslateRequest(indexes.map { texts[it] }, source, target, jpeg))
+
+        planned.forEachIndexed { batchIndex, plannedBatch ->
+            checkCurrentPage()
+            if (delayBetweenBatches > 0L && batchIndex > 0) delay(delayBetweenBatches)
+            val parts = plannedBatch.batch.parts
+            val requestTexts = parts.map { it.text }
+            var locked = false
+            var acceptedTexts = List(parts.size) { "" }
+            try {
+                translationGate.acquire(priority)
+                locked = true
+                checkCurrentPage()
+                val image = plannedBatch.band?.let { jpegOf(bitmap, it.first, it.last + 1) }
+                val first = translator.translate(TranslateRequest(requestTexts, source, target, image))
+                usedVision = usedVision || first.usedVision
+                if (first.profileName.isNotBlank()) profileName = first.profileName
+                acceptedTexts = List(parts.size) { index -> first.texts.getOrNull(index).orEmpty() }
+
+                val failed = parts.indices.filter { index ->
+                    !TranslationQualityGate.inspect(parts[index].text, acceptedTexts[index], target, source).accepted
+                }
+                if (failed.isNotEmpty()) {
+                    try {
+                        val retry = translator.retryLowQuality(
+                            TranslateRequest(
+                                texts = failed.map { requestTexts[it] },
+                                source = source,
+                                target = target,
+                                pageJpeg = null,
+                                qualityRetry = true,
+                            ),
+                        )
+                        if (retry.profileName.isNotBlank()) profileName = retry.profileName
+                        failed.forEachIndexed { retryIndex, localIndex ->
+                            val original = acceptedTexts[localIndex]
+                            val alternative = retry.texts.getOrNull(retryIndex).orEmpty()
+                            acceptedTexts = acceptedTexts.toMutableList().also { values ->
+                                val chosen = TranslationQualityGate.choose(
+                                    requestTexts[localIndex], original, alternative, target, source,
+                                )
+                                values[localIndex] = if (
+                                    TranslationQualityGate.inspect(requestTexts[localIndex], chosen, target, source).accepted
+                                ) chosen else ""
+                            }
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        logcat(LogPriority.WARN, error) { "Arabic-script quality retry failed for one translation batch" }
+                        acceptedTexts = acceptedTexts.toMutableList().also { values ->
+                            failed.forEach { index ->
+                                if (!TranslationQualityGate.inspect(requestTexts[index], values[index], target, source).accepted) {
+                                    values[index] = ""
+                                }
+                            }
+                        }
                     }
                 }
-            }.awaitAll()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                logcat(LogPriority.WARN, error) { "Translation batch failed; trying one bounded alternate-provider retry" }
+                acceptedTexts = try {
+                    val retry = translator.retryLowQuality(
+                        TranslateRequest(
+                            texts = requestTexts,
+                            source = source,
+                            target = target,
+                            pageJpeg = null,
+                            qualityRetry = true,
+                        ),
+                    )
+                    List(parts.size) { index ->
+                        retry.texts.getOrNull(index).orEmpty().takeIf { text ->
+                            TranslationQualityGate.inspect(requestTexts[index], text, target, source).accepted
+                        }.orEmpty()
+                    }
+                } catch (retryError: CancellationException) {
+                    throw retryError
+                } catch (retryError: Exception) {
+                    logcat(LogPriority.WARN, retryError) { "Alternate provider retry failed for this batch; continuing with later bubbles" }
+                    List(parts.size) { "" }
+                }
+            } finally {
+                if (locked) translationGate.release()
+            }
+
+            parts.forEachIndexed { localIndex, part ->
+                val translated = acceptedTexts.getOrNull(localIndex).orEmpty()
+                if (translated.isNotBlank()) {
+                    assembled[part.blockIndex][part.partIndex] = translated
+                }
+            }
+
+            val newlyCompleted = LinkedHashMap<Int, String>()
+            parts.map { it.blockIndex }.distinct().forEach { blockIndex ->
+                if (emitted[blockIndex]) return@forEach
+                val values = assembled[blockIndex]
+                if (values.isNotEmpty() && values.all { !it.isNullOrBlank() }) {
+                    val joined = TranslationBatchPlanner.join(values.map { it.orEmpty() }, target)
+                    if (TranslationQualityGate.inspect(texts[blockIndex], joined, target, source).accepted) {
+                        emitted[blockIndex] = true
+                        newlyCompleted[blockIndex] = joined
+                    }
+                }
+            }
+            if (newlyCompleted.isNotEmpty()) {
+                checkCurrentPage()
+                onBatchTranslated(newlyCompleted)
+            }
         }
-        val result = arrayOfNulls<String>(texts.size)
-        replies.forEach { (indexes, reply) ->
-            indexes.forEachIndexed { n, i -> result[i] = reply.texts.getOrNull(n) }
+
+        val result = texts.indices.map { index ->
+            val values = assembled[index]
+            if (values.isNotEmpty() && values.all { !it.isNullOrBlank() }) {
+                val joined = TranslationBatchPlanner.join(values.map { it.orEmpty() }, target)
+                if (TranslationQualityGate.inspect(texts[index], joined, target, source).accepted) joined else ""
+            } else {
+                ""
+            }
         }
-        if (result.any { it == null }) {
-            throw PageTranslationException("The translation engine returned an incomplete batch; the page was not rendered")
-        }
-        val usedVision = replies.any { it.second.usedVision }
-        val name = replies.lastOrNull()?.second?.profileName.orEmpty()
-        return Outcome(result.map { it.orEmpty() }, usedVision, name)
+        return Outcome(result, usedVision, profileName)
     }
 
     /** A page band as JPEG, downscaled so the longest side stays within what vision models accept. */
@@ -1465,6 +1757,7 @@ object PageTranslationService {
         // KMK -->
         exhaustive: Boolean = false,
         // KMK <--
+        sureThreshold: Float = if (level >= OCR_LEVEL_ACCURATE) 0.97f else 0.85f,
         betweenStrips: suspend () -> Unit,
     ): List<TextBlock> {
         // KMK -->
@@ -1473,11 +1766,16 @@ object PageTranslationService {
         val firstRaw = recogniseTall(bitmap, source, engine, betweenStrips)
         val first = filterOcr(bitmap, firstRaw)
         // KMK -->
-        // Fast: one pass. Medium: retry only an empty result. Accurate: also retry uncertain text,
-        // but never repeat a cloud request just because of its confidence.
+        // FASTEST is one pass. Balanced and careful reread uncertain local OCR; Tiny Quick escalates
+        // to the full V6 recogniser instead of repeating the lightweight detector.
         if (level == OCR_LEVEL_FAST) return firstRaw
-        val retryUncertain = level == OCR_LEVEL_ACCURATE
-        val needsConfidenceRetry = retryUncertain && needsConfidenceRetry(firstRaw)
+        val retryUncertain = level >= 1
+        val retryEngine = if (engine === paddleTinyQuickOcr) {
+            if (OcrLanguageProfiles.prefersManga(source, firstRaw)) paddleMangaOcr else paddleOcr
+        } else {
+            engine
+        }
+        val needsConfidenceRetry = retryUncertain && needsConfidenceRetry(firstRaw, sureThreshold)
         // KMK <--
         if (first.isNotEmpty() && !needsConfidenceRetry) return firstRaw
         var bestRaw = firstRaw
@@ -1500,7 +1798,7 @@ object PageTranslationService {
                 )
                 val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(contrast) }
                 Canvas(enhanced).drawBitmap(bitmap, 0f, 0f, paint)
-                val raw = recogniseTall(enhanced, source, engine)
+                val raw = recogniseTall(enhanced, source, retryEngine)
                 val filtered = filterOcr(bitmap, raw)
                 val score = ocrQualityScore(filtered)
                 if (score > bestScore + 0.015f) {
@@ -1519,7 +1817,7 @@ object PageTranslationService {
             val desiredFactor = if (bitmap.width < 900 || bitmap.height < 900) 1.5f else 1.2f
             val safeFactor = kotlin.math.sqrt(MAX_RETRY_PIXELS.toDouble() / pixelCount.toDouble()).toFloat()
             val factor = min(desiredFactor, safeFactor)
-            if (factor > 1.03f && (bestFiltered.isEmpty() || (retryUncertain && needsConfidenceRetry(bestRaw)))) {
+            if (factor > 1.03f && (bestFiltered.isEmpty() || (retryUncertain && needsConfidenceRetry(bestRaw, sureThreshold)))) {
                 val scaled = Bitmap.createScaledBitmap(
                     bitmap,
                     (bitmap.width * factor).toInt().coerceAtLeast(32),
@@ -1527,7 +1825,7 @@ object PageTranslationService {
                     true,
                 )
                 try {
-                    val raw = recogniseTall(scaled, source, engine).map { block ->
+                    val raw = recogniseTall(scaled, source, retryEngine).map { block ->
                         val b = block.box
                         TextBlock(
                             Rect((b.left / factor).toInt(), (b.top / factor).toInt(),
@@ -1626,13 +1924,13 @@ object PageTranslationService {
 
     // KMK <--
 
-    private fun needsConfidenceRetry(blocks: List<TextBlock>): Boolean {
+    private fun needsConfidenceRetry(blocks: List<TextBlock>, sureThreshold: Float): Boolean {
         if (blocks.isEmpty()) return true
         val confidences = blocks.mapNotNull { it.confidence?.takeIf(Float::isFinite) }
         if (confidences.isEmpty()) return false
         val average = confidences.average()
-        val lowConfidenceRatio = confidences.count { it < 0.68f }.toFloat() / confidences.size
-        return average < 0.73 || lowConfidenceRatio >= 0.30f
+        val lowConfidenceRatio = confidences.count { it < sureThreshold }.toFloat() / confidences.size
+        return average < sureThreshold || lowConfidenceRatio >= 0.30f
     }
 
     private fun ocrQualityScore(blocks: List<TextBlock>): Float {
@@ -1658,6 +1956,7 @@ object PageTranslationService {
         source: String,
         level: Int,
         engine: OcrEngine,
+        sureThreshold: Float = 0.97f,
         betweenRegions: suspend () -> Unit,
     ): Pair<List<TextBlock>, Int>? {
         val located = ArrayList<Rect>()
@@ -1698,7 +1997,7 @@ object PageTranslationService {
                 base
             }
             try {
-                val read = recogniseWithRetry(input, source, level, engine) {}
+                val read = recogniseWithRetry(input, source, level, engine, sureThreshold = sureThreshold) {}
                 for (line in read) {
                     if (line.text.isBlank()) continue
                     val back = line.fromCrop(factor, region.left, region.top)
@@ -1721,6 +2020,7 @@ object PageTranslationService {
         source: String,
         level: Int,
         engine: OcrEngine,
+        sureThreshold: Float = 0.97f,
         betweenWindows: suspend () -> Unit,
     ): List<TextBlock> {
         val windows = PageWindows.plan(bitmap.width, bitmap.height)
@@ -1745,7 +2045,7 @@ object PageTranslationService {
                     base
                 }
                 try {
-                    for (line in recogniseWithRetry(input, source, level, engine) {}) {
+                    for (line in recogniseWithRetry(input, source, level, engine, sureThreshold = sureThreshold) {}) {
                         if (line.text.isBlank()) continue
                         val back = line.fromCrop(factor, area.left, area.top)
                         if (window.core.contains(back.box.centerX(), back.box.centerY())) lines.add(back)
@@ -1833,8 +2133,9 @@ object PageTranslationService {
     private const val MAX_PIXELS = 40_000_000L
     private const val BLOCKS_CACHE_BYTES = 32L * 1024 * 1024
     private const val MAX_RETRY_PIXELS = 12_000_000L
-    private const val MIN_BATCH = 4
-    private const val MAX_BATCH = 90
+    private const val MIN_BATCH = 1
+    private const val MAX_BATCH = 8
+    private const val MAX_BATCH_CHARS = 6_000
     private const val MEDIUM_BATCH_DELAY_MS = 180L
     private const val SLOW_BATCH_DELAY_MS = 500L
     private const val MIN_BAND_PX = 1200

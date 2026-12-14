@@ -72,6 +72,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
     private var config: Config? = null
 
+    /** Captured before a progressive page snapshot is swapped in, so zoom and scroll do not jump. */
+    private data class ViewportSnapshot(val scale: Float, val center: PointF?)
+
     var onImageLoaded: (() -> Unit)? = null
     var onImageLoadError: ((Throwable?) -> Unit)? = null
     var onScaleChanged: ((newScale: Float) -> Unit)? = null
@@ -219,14 +222,26 @@ open class ReaderPageImageView @JvmOverloads constructor(
         }
     }
 
-    fun setImage(source: BufferedSource, isAnimated: Boolean, config: Config) {
+    fun setImage(
+        source: BufferedSource,
+        isAnimated: Boolean,
+        config: Config,
+        preserveViewport: Boolean = false,
+    ) {
         this.config = config
         if (isAnimated) {
             prepareAnimatedImageView()
             setAnimatedImage(source, config)
         } else {
+            val viewport = if (preserveViewport) {
+                (pageView as? SubsamplingScaleImageView)?.takeIf { it.isReady }?.let {
+                    ViewportSnapshot(it.scale, it.center?.let(::PointF))
+                }
+            } else {
+                null
+            }
             prepareNonAnimatedImageView()
-            setNonAnimatedImage(source, config)
+            setNonAnimatedImage(source, config, viewport)
         }
     }
 
@@ -381,6 +396,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     private fun setNonAnimatedImage(
         data: Any,
         config: Config,
+        viewport: ViewportSnapshot? = null,
     ) = (pageView as? SubsamplingScaleImageView)?.apply {
         setDoubleTapZoomDuration(config.zoomDuration.getSystemScaledDuration())
         setMinimumScaleType(config.minimumScaleType)
@@ -391,7 +407,10 @@ open class ReaderPageImageView @JvmOverloads constructor(
             object : SubsamplingScaleImageView.DefaultOnImageEventListener() {
                 override fun onReady() {
                     setupZoom(config)
-                    if (isVisibleOnScreen()) landscapeZoom(true)
+                    viewport?.center?.let { savedCenter ->
+                        setScaleAndCenter(viewport.scale.coerceIn(minScale, maxScale), PointF(savedCenter))
+                    }
+                    if (viewport == null && isVisibleOnScreen()) landscapeZoom(true)
                     this@ReaderPageImageView.onImageLoaded()
                 }
 

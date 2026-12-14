@@ -17,6 +17,19 @@ class PageOrderTest {
     }
 
     @Test
+    fun `focus cancels pages behind and ranks the visible page before its reserve`() {
+        PageOrder.focus(null, 0)
+        PageOrder.moveTo(chapterId = 10L, index = 5, nextChapterId = 11L)
+        PageOrder.focus(chapterId = 10L, index = 6)
+
+        PageOrder.rank(10L, 6) shouldBe 0
+        PageOrder.rank(10L, 7) shouldBe 1
+        PageOrder.rank(10L, 5) shouldBe PageOrder.AHEAD + 1
+        PageOrder.rank(11L, 0) shouldBe PageOrder.AHEAD + 2
+        PageOrder.focus(null, 0)
+    }
+
+    @Test
     fun `only the first two selected chapter pages use quick OCR`() {
         PageOrder.moveTo(chapterId = 1L, index = 0, nextChapterId = 2L)
         PageOrder.isQuickPage() shouldBe true

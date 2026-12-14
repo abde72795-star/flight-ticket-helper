@@ -19,6 +19,7 @@ data class PromptOptions(
     val customStyle: String,
     val profileInstructions: String,
     val withImage: Boolean,
+    val qualityRetry: Boolean = false,
 )
 
 /** Prompt building and reply parsing shared by every provider. */
@@ -42,6 +43,12 @@ object LlmPrompt {
             append("The reader's own style instructions (they take priority over the style above): $it ")
         }
         options.profileInstructions.trim().takeIf { it.isNotEmpty() }?.let { append("Extra instructions: $it ") }
+        if (options.target.substringBefore('-') == "ar") {
+            append("The target output MUST be written entirely in Arabic script. Translate character names, personal names, nicknames, place names, titles, and sound effects by natural Arabic transliteration; do not preserve their Latin spelling. Translate the meaning of onomatopoeia into readable Arabic sound words. Never leave an English/Japanese/Korean/Chinese word untranslated merely because it is a name or sound effect. Keep numbers and punctuation when meaningful. ")
+        }
+        if (options.qualityRetry) {
+            append("QUALITY RETRY: the previous attempt left untranslated source-language text. Re-read every supplied item and produce a complete Arabic-script translation/transliteration. No Latin words, names, credits, or sound effects may remain. ")
+        }
         if (options.withImage) {
             append("An image of the page is attached; use it only as context (speaker, tone), the strings are what you translate. ")
         }

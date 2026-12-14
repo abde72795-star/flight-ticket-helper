@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
 import okio.Buffer
 import okio.BufferedSource
@@ -107,6 +109,9 @@ class WebtoonPageHolder(
     private var previewConfig: ReaderPageImageView.Config? = null
     private var originalPreviewJob: Job? = null
     private var selectionJob: Job? = null
+    private val translationMutex = Mutex()
+    private var translationComplete = false
+    private var translationInFlight = false
     // KMK <--
 
     init {
@@ -122,6 +127,7 @@ class WebtoonPageHolder(
      */
     fun bind(page: ReaderPage) {
         this.page = page
+        translationComplete = false
         imageGeneration++
         loadJob?.cancel()
         loadJob = scope.launch { loadPageAndProcessStatus() }
@@ -248,6 +254,7 @@ class WebtoonPageHolder(
         selectionJob = null
         originalImageBytes = null
         translatedImageBytes = null
+        translationComplete = false
         // KMK <--
 
         removeErrorLayout()
@@ -317,7 +324,32 @@ class WebtoonPageHolder(
     /**
      * Called when the page is ready.
      */
-    private suspend fun setImage(forceRetranslate: Boolean = false): Boolean {
+    /** Restart this exact page when it becomes the dominant visible page after background cancellation. */
+    fun resumeTranslationIfNeeded(chapterId: Long, pageIndex: Int) {
+        val current = page ?: return
+        if (
+            current.chapter.chapter.id == chapterId &&
+            current.index == pageIndex &&
+            current.status == Page.State.Ready &&
+            translationPreferences.enabled().get() &&
+            !translationComplete
+        ) {
+            scope.launch { setImage() }
+        }
+    }
+
+    private suspend fun setImage(forceRetranslate: Boolean = false): Boolean = translationMutex.withLock {
+        if (!forceRetranslate && translationComplete && translatedImageBytes != null) return@withLock true
+        translationInFlight = true
+        try {
+            setImageLocked(forceRetranslate)
+        } finally {
+            translationInFlight = false
+        }
+    }
+
+    private suspend fun setImageLocked(forceRetranslate: Boolean = false): Boolean {
+        translationComplete = false
         val generation = ++imageGeneration
         var translationSucceeded = false
         progressIndicator.setProgress(0)
@@ -356,22 +388,44 @@ class WebtoonPageHolder(
                 val translated = PageTranslationService.translateBytes(
                     sourceBytes,
                     forceRetranslate = forceRetranslate,
-                    seriesId = page?.chapter?.chapter?.manga_id,
-                ) { PageOrder.rank(page?.chapter?.chapter?.id, page?.index ?: 0) }
+                    seriesId = page.chapter.chapter.manga_id,
+                    onPartialImage = { partialBytes ->
+                        if (
+                            generation == imageGeneration &&
+                            translationPreferences.enabled().get() &&
+                            PageOrder.rank(page.chapter.chapter.id, page.index) == 0
+                        ) {
+                            // Keep only the latest cumulative image snapshot; the service draws just the new batch.
+                            translatedImageBytes = partialBytes
+                            val visibleBytes = if (TranslationWindowState.showOriginal.value) sourceBytes else partialBytes
+                            withUIContext {
+                                if (
+                                    generation == imageGeneration &&
+                                    translationPreferences.enabled().get() &&
+                                    PageOrder.rank(page.chapter.chapter.id, page.index) == 0
+                                ) {
+                                    frame.setImage(Buffer().write(visibleBytes), false, config, preserveViewport = true)
+                                    removeErrorLayout()
+                                }
+                            }
+                        }
+                    },
+                ) { PageOrder.rank(page.chapter.chapter.id, page.index) }
                 // Nothing to show for the new settings: back to the original rather than a stale result.
                 if (translated == null && previous != null && generation == imageGeneration) {
                     translatedImageBytes = null
-                    withUIContext { frame.setImage(Buffer().write(sourceBytes), false, config) }
+                    withUIContext { frame.setImage(Buffer().write(sourceBytes), false, config, preserveViewport = true) }
                 }
                 // KMK <--
                 if (translated != null && generation == imageGeneration && translationPreferences.enabled().get()) {
                     translatedImageBytes = translated
                     val visibleBytes = if (TranslationWindowState.showOriginal.value) sourceBytes else translated
                     withUIContext {
-                        frame.setImage(Buffer().write(visibleBytes), false, config)
+                        frame.setImage(Buffer().write(visibleBytes), false, config, preserveViewport = true)
                         removeErrorLayout()
                     }
                     translationSucceeded = true
+                    translationComplete = true
                 }
 
             }

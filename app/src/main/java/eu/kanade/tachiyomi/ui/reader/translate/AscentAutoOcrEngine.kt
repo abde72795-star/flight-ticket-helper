@@ -110,7 +110,7 @@ class AscentAutoOcrEngine(
                 val ppEngine = selectPaddleEngine(sourceLanguage, mlKitBlocks)
                 // KMK -->
                 // Lines ML Kit is unsure of are not counted as read, so PP-OCR reads those places too.
-                val doubted = mlKitBlocks.filter { DoubtedReading.isDoubted(it) }
+                val doubted = mlKitBlocks.filter { DoubtedReading.isDoubted(it, sourceLanguage) }
                 val confident = if (doubted.isEmpty()) mlKitBlocks else mlKitBlocks.filter { it !in doubted }
                 // KMK <--
                 // Keep successful ML Kit regions, and ask PP-OCR only for boxes it did not cover.
@@ -230,9 +230,6 @@ class AscentAutoOcrEngine(
 // KMK -->
 /** ML Kit lines that PP-OCR reads again, and how its readings are put back among them. */
 internal object DoubtedReading {
-    /** A line is doubted below this confidence, or when stray symbols make up a quarter of its letters. */
-    private const val DOUBT_CONFIDENCE = 0.5f
-
     /** PP-OCR's reading takes a doubted line's place only at this confidence. */
     private const val REPLACE_CONFIDENCE = 0.6f
 
@@ -243,14 +240,16 @@ internal object DoubtedReading {
 
     class Merged(val lines: List<TextBlock>, val replaced: Int, val added: Int)
 
-    fun isDoubted(line: TextBlock): Boolean {
-        val confidence = line.confidence
-        if (confidence != null && confidence.isFinite() && confidence < DOUBT_CONFIDENCE) return true
+    fun isDoubted(line: TextBlock, language: String): Boolean {
+        // Ascent's confidence floors are script-specific: Latin confidence alone never triggers a second read.
+        if (UncertainTextDetector.reasons(line, language).isNotEmpty()) return true
+        val script = UncertainTextDetector.scriptOf(line, language)
+        if (script != Script.LATIN && script != Script.OTHER) return false
         val text = line.text
-        if (text.isBlank() || text.any { it.code >= 0x250 && it.code !in 0x2000 until 0x2058 }) return false
-        val letters = text.count { it.isLetter() }
+        if (text.isBlank() || text.any { it.code >= 0x250 }) return false
+        val visibleCharacters = text.count { !it.isWhitespace() }
         val symbols = text.count { it in STRAY_SYMBOLS }
-        return symbols > 0 && symbols * 4 >= letters
+        return visibleCharacters > 0 && symbols > 0 && symbols * 4 >= visibleCharacters
     }
 
     /** Whether two boxes cover the same place: the overlap is at least half of the smaller one. */

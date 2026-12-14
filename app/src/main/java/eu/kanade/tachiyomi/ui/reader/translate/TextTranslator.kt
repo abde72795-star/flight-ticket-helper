@@ -13,6 +13,7 @@ class TranslateRequest(
     val target: String,
     /** JPEG of the page, only used when vision is enabled and the profile supports it. */
     val pageJpeg: ByteArray?,
+    val qualityRetry: Boolean = false,
 )
 
 class TranslateResult(val texts: List<String>, val usedVision: Boolean, val profileName: String)
@@ -36,6 +37,7 @@ class TextTranslator(
         customStyle = preferences.customStyle().get(),
         profileInstructions = profile.systemPrompt,
         withImage = vision,
+        qualityRetry = request.qualityRetry,
     )
 
     /** Everything that changes the translated text, for the cache key. Never contains the API key. */
@@ -137,6 +139,60 @@ class TextTranslator(
                     "${primary.name}: ${e.message}; ${fallback.name}: ${second.message}",
                     second,
                 )
+            }
+        }
+    }
+
+    /**
+     * One bounded quality retry for segments that were returned untranslated or outside the target script.
+     * Online mode deliberately switches provider family; AI mode asks the configured model again with a
+     * stronger target-script constraint and may use the configured fallback profile.
+     */
+    suspend fun retryLowQuality(request: TranslateRequest): TranslateResult {
+        if (online()) {
+            val selected = effectiveEngine()
+            val preferBing = selected !in setOf(TranslationEngine.BING_WEB.id, TranslationEngine.MICROSOFT.id)
+            val first = if (preferBing) "Bing Web" else "Google Web"
+            val (texts, provider) = try {
+                if (preferBing) {
+                    bing.translate(request.texts, request.source, request.target) to first
+                } else {
+                    google.translate(request.texts, request.source, request.target) to first
+                }
+            } catch (primary: Exception) {
+                if (primary is CancellationException) throw primary
+                try {
+                    if (preferBing) {
+                        google.translate(request.texts, request.source, request.target) to "Google Web (quality fallback)"
+                    } else {
+                        bing.translate(request.texts, request.source, request.target) to "Bing Web (quality fallback)"
+                    }
+                } catch (fallback: Exception) {
+                    if (fallback is CancellationException) throw fallback
+                    throw PageTranslationException("Quality retry failed: ${fallback.message ?: primary.message}", fallback)
+                }
+            }
+            return TranslateResult(texts, false, provider)
+        }
+
+        val retry = TranslateRequest(
+            texts = request.texts,
+            source = request.source,
+            target = request.target,
+            pageJpeg = null,
+            qualityRetry = true,
+        )
+        val primary = store.defaultProfile()
+            ?: throw PageTranslationException("Add an AI model first (Reader settings > Your AI model)")
+        try {
+            return attempt(primary, retry)
+        } catch (error: AiException) {
+            val fallback = store.fallbackProfile()
+            if (fallback == null || !error.fallbackHelps) throw PageTranslationException(error.message ?: "Quality retry failed", error)
+            return try {
+                attempt(fallback, retry)
+            } catch (second: AiException) {
+                throw PageTranslationException("${primary.name}: ${error.message}; ${fallback.name}: ${second.message}", second)
             }
         }
     }

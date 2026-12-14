@@ -92,6 +92,9 @@ class WebtoonViewer(
     /* [EXH] private */
     var currentPage: Any? = null
 
+    /** The page currently receiving progressive translation priority. */
+    private var translationFocus: Pair<Long, Int>? = null
+
     private val threshold: Int =
         // KMK -->
         readerPreferences
@@ -261,6 +264,7 @@ class WebtoonViewer(
         super.destroy()
         scope.cancel()
         PageOrder.focus(null, 0) // KMK
+        translationFocus = null
     }
 
     /**
@@ -342,7 +346,22 @@ class WebtoonViewer(
                 bestHeight = visible
             }
         }
-        best?.let { PageOrder.focus(it.chapter.chapter.id, it.index) }
+        best?.let { page ->
+            val key = page.chapter.chapter.id to page.index
+            PageOrder.focus(key.first, key.second)
+            if (translationFocus != key) {
+                translationFocus = key
+                // A page that was paused when it left the focus window resumes from its page cache
+                // as soon as it becomes the dominant visible page again.
+                for (i in 0 until recycler.childCount) {
+                    val child = recycler.getChildAt(i)
+                    val holder = recycler.getChildViewHolder(child)
+                    if (holder is WebtoonPageHolder) {
+                        holder.resumeTranslationIfNeeded(key.first, key.second)
+                    }
+                }
+            }
+        }
     }
     // KMK <--
 
