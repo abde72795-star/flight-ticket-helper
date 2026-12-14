@@ -5,10 +5,10 @@ internal object TranslationQualityGate {
     data class Verdict(val accepted: Boolean, val score: Int, val reason: String)
 
     fun inspect(original: String, translated: String, target: String, source: String = TranslationLanguages.AUTO): Verdict {
+        if (translated.isBlank()) return Verdict(false, 0, "empty")
         if (source.substringBefore('-') == target.substringBefore('-')) {
             return Verdict(true, 100, "source and target are the same language")
         }
-        if (translated.isBlank()) return Verdict(false, 0, "empty")
         if (target.substringBefore('-') == "ar" && source == TranslationLanguages.AUTO) {
             val sourceCodePoints = original.codePoints().toArray()
             val sourceArabic = sourceCodePoints.count { ScriptDetector.isArabicCodePoint(it) }

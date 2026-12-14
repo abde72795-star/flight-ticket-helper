@@ -321,10 +321,7 @@ class WebtoonPageHolder(
         removeErrorLayout()
     }
 
-    /**
-     * Called when the page is ready.
-     */
-    /** Restart this exact page when it becomes the dominant visible page after background cancellation. */
+    // Restart this exact page when it becomes dominant after background cancellation.
     fun resumeTranslationIfNeeded(chapterId: Long, pageIndex: Int) {
         val current = page ?: return
         if (

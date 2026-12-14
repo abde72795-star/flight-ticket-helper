@@ -63,15 +63,15 @@ interface UncoveredOcrEngine : OcrEngine {
     ): List<TextBlock>?
 }
 
-/**
- * Carries model/timing reports with the page coroutine instead of sharing mutable "last result"
- * state across concurrent lookahead pages.
- */
 /** Associates script voting with one manga/series so parallel titles cannot contaminate each other. */
 class ScriptVoteScope(val seriesId: Long?) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ScriptVoteScope>
 }
 
+/**
+ * Carries model/timing reports with the page coroutine instead of sharing mutable "last result"
+ * state across concurrent lookahead pages.
+ */
 class OcrRunDiagnosticsCollector : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<OcrRunDiagnosticsCollector>
 

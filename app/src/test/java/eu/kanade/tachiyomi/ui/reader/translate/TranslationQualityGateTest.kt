@@ -34,6 +34,11 @@ class TranslationQualityGateTest {
     }
 
     @Test
+    fun `empty provider output is rejected even when source and target languages match`() {
+        TranslationQualityGate.inspect("hello", "", "en", "en").accepted shouldBe false
+    }
+
+    @Test
     fun `Japanese and Chinese names cannot remain in the Arabic result`() {
         TranslationQualityGate.inspect("ナルト", "ناروتو ナルト", "ar", "ja").accepted shouldBe false
         TranslationQualityGate.inspect("悟空", "غوكو", "ar", "zh").accepted shouldBe true
