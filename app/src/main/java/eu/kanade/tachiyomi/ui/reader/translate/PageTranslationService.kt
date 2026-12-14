@@ -775,7 +775,7 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v16-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1"
+        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v17-progressive-batches-arabic-quality-v1-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1"
         val blocksKey = TranslatedPageCache.sha256("$imageHash|$cacheOcrId$blockCacheSuffix")
         // A page can reach the reader from Ascent's quick lookahead pass. Its OCR and translated blocks
         // are still valid for the same image/settings, even when the visible-page OCR level differs.
@@ -1164,6 +1164,44 @@ object PageTranslationService {
                     gate.release()
                     gateHeld = false
                     // KMK <--
+                    // Redraw validated bubbles restored from a partial-page cache immediately; only missing
+                    // bubbles should wait for provider responses after the user returns to this page.
+                    if (reusedTitleIndexes.isNotEmpty()) {
+                        val reusedBlocks = reusedTitleIndexes.mapNotNull { index ->
+                            val block = blocks.getOrNull(index) ?: return@mapNotNull null
+                            val translated = translatedTexts.getOrNull(index).orEmpty()
+                            if (
+                                translated.isBlank() ||
+                                manual.any { Rect.intersects(Rect(it.left, it.top, it.right, it.bottom), block.box) }
+                            ) {
+                                null
+                            } else {
+                                PageTranslationMapping.associate(listOf(block), listOf(translated)).firstOrNull()
+                            }
+                        }
+                        if (reusedBlocks.isNotEmpty()) {
+                            ensureVisiblePage(publishStatus, priority)
+                            if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.RENDERING)
+                            if (!analysisResolved) {
+                                analysedPage = pageAnalysis?.let { runCatching { it.await() }.getOrNull() }
+                                analysisResolved = true
+                            }
+                            val restored = renderBlocksInto(
+                                bitmap = bitmap,
+                                blocks = reusedBlocks,
+                                style = style,
+                                targetLanguage = target,
+                                imageHash = imageHash,
+                                priority = priority,
+                                analysedPage = analysedPage,
+                                publishStatus = publishStatus,
+                            )
+                            renderSuccessful = restored && renderSuccessful
+                            renderedBlockIds += reusedBlocks.map { it.id }
+                            ensureVisiblePage(publishStatus, priority)
+                            if (publishStatus) onPartialImage(encode(bitmap))
+                        }
+                    }
                     // Once asked for, a translation is kept even if the reader scrolls the page away.
                     if (pendingIndexes.isNotEmpty()) {
                         if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.TRANSLATING)
