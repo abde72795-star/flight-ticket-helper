@@ -2547,5 +2547,5 @@ object PageTranslationService {
     private const val REGION_TARGET_SIDE = 900f
     private const val REGION_MAX_ENLARGE = 3f
     // KMK <--
-    private const val CLEAN_PATCH_VERSION = "hayai-v2" // KMK: OpenCV threshold fix, dominant-colour flat fill
+    private const val CLEAN_PATCH_VERSION = "hayai-v3" // KMK: Shinpo UV rewritten, older patches are stale
 }

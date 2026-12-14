@@ -14,12 +14,15 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Local colour-propagation inpainter rebuilt from the Ascent diagnostic implementation.
+ * Shinpo UV: removes lettering from artwork without a model. It follows the method seen in the static
+ * analysis of Ascent's eraser, written anew.
  *
- * It deliberately has no model/runtime dependency. OCR geometry limits the editable zone; background
- * and ink palettes are inferred from the pixels; a four-connected flood fill distinguishes enclosed
- * lettering from the connected background; and a confidence-weighted image pyramid propagates colour
- * into the resulting mask. The source bitmap is changed only after the complete reconstruction succeeds.
+ * 1. The ground colours come from a ring around the lettering, checked against a light/dark split of the text zone.
+ * 2. Ink is what in the zone is unlike the ground and close to the few ink colours found.
+ * 3. What the ink walls off from the ground (the inside of outlined letters) is erased with it.
+ * 4. The mask grows over soft edges, is filled from clean pixels only by a push-pull pyramid, and evened out.
+ *
+ * Only masked pixels change, and the bitmap is written only after the whole repair succeeds.
  */
 internal object AscentEraser {
 
@@ -28,18 +31,17 @@ internal object AscentEraser {
     private const val BACKGROUND_CLUSTER_DISTANCE = 40
     private const val INK_CLUSTER_DISTANCE = 110
     private const val BACKGROUND_CANDIDATE_DISTANCE = 84
+    private const val INK_DISTANCE = 120
     private const val ANTIALIAS_DISTANCE = 36
     private const val PALETTE_SEPARATION = 120
-    private const val RESIDUAL_INK_DISTANCE = 160
     private const val MIN_BORDER_SAMPLES = 12
-    private const val MAX_BACKGROUND_COLOURS = 7
     private const val MAX_CONTEXT_SAMPLES = 6_000
-    private const val MAX_LOCAL_RECONSTRUCTION_PIXELS = 350_000
-    private const val LOCAL_BLUR_PASSES = 3
     private const val MAX_INK_COLOURS = 3
+    private const val MIN_INK_SHARE = 0.1f
     private const val MIN_MASK_PIXELS = 3
-    private const val MAX_MASK_SHARE = 0.72f
-    private const val PYRAMID_SMOOTH_PASSES = 4
+    private const val MAX_MASK_SHARE = 0.92f
+    private const val MAX_ENCLOSED_SHARE = 0.5f
+    private const val SMOOTH_PASSES = 4
 
     private data class ColourCluster(
         var red: Long,
@@ -62,13 +64,6 @@ internal object AscentEraser {
     }
 
     internal data class PaletteColour(val colour: Int, val count: Int)
-
-    private data class PyramidLevel(
-        val width: Int,
-        val height: Int,
-        val colours: IntArray,
-        val confidence: ByteArray,
-    )
 
     /**
      * Attempts to remove lettering inside the original OCR geometry.
@@ -107,7 +102,6 @@ internal object AscentEraser {
         return runCatching {
             val width = work.width()
             val height = work.height()
-            val count = width * height
             val original = readPixels(bitmap, work)
             val geometry = buildGeometryMask(work, bounds, texts, outlines)
             if (geometry.count { it } < MIN_MASK_PIXELS) {
@@ -115,187 +109,10 @@ internal object AscentEraser {
                 return false
             }
 
-            // Ascent works in a bounded region around the scan-line/text geometry, not the whole page.
-            val zoneRadius = (scale * 0.30f).roundToInt().coerceIn(4, 18)
-            val zone = dilateMask(geometry, width, height, zoneRadius)
-            val zoneCount = zone.count { it }
-            if (zoneCount < MIN_MASK_PIXELS) {
-                logSkip(bounds, "OCR geometry produced no usable zone")
-                return false
-            }
-
-            // Sample a ring around the actual OCR geometry, not only the outside edge of its crop.
-            // This avoids borrowing ink/near-letter pixels and captures the bubble's local colour field.
-            val contextRadius = (scale * 1.05f).roundToInt().coerceIn(zoneRadius + 2, 48)
-            val contextSamples = collectGeometryRingSamples(
-                original,
-                width,
-                height,
-                geometry,
-                zone,
-                contextRadius,
-            )
-            val borderSamples = if (contextSamples.size >= MIN_BORDER_SAMPLES) {
-                contextSamples
-            } else {
-                collectBorderSamples(original, width, height).also { fallback ->
-                    if (fallback.size < MIN_BORDER_SAMPLES) {
-                        collectInteriorSamples(original, width, height, zone, fallback)
-                    }
-                }
-            }
-            val backgroundPalette = clusterColours(borderSamples, BACKGROUND_CLUSTER_DISTANCE)
-                .take(MAX_BACKGROUND_COLOURS)
-                .map { it.colour }
-
-            // The Ascent helper uses an Otsu split of the sampled luminance and connectivity ratios
-            // when perimeter colours alone cannot distinguish the two sides of the artwork.
-            val otsuColour = estimateConnectedBackground(original, zone, width, height)
-            val backgrounds = backgroundPalette.toMutableList()
-            if (otsuColour != null && backgrounds.none { colourDistance(it, otsuColour) <= 36 }) {
-                backgrounds.add(otsuColour)
-            }
-            if (backgrounds.isEmpty()) {
-                logSkip(bounds, "no background palette")
-                return false
-            }
-
-            // Keep palette sampling bounded; Ascent also downsamples candidate pixels to about 6,000.
-            var candidateTotal = 0
-            for (index in 0 until count) {
-                if (zone[index] && nearestDistance(original[index], backgrounds) > BACKGROUND_CANDIDATE_DISTANCE) {
-                    candidateTotal++
-                }
-            }
-            val candidateStride = max(1, candidateTotal / 6_000)
-            val candidateColours = ArrayList<Int>(min(6_000, candidateTotal))
-            var candidateIndex = 0
-            for (index in 0 until count) {
-                if (zone[index] && nearestDistance(original[index], backgrounds) > BACKGROUND_CANDIDATE_DISTANCE) {
-                    if (candidateIndex % candidateStride == 0) candidateColours.add(original[index])
-                    candidateIndex++
-                }
-            }
-            if (candidateColours.size < MIN_MASK_PIXELS) {
-                logSkip(bounds, "no lettering candidates")
-                return false
-            }
-
-            // Foreground colours are clustered independently: up to three dominant ink colours survive.
-            val inkPalette = clusterColours(candidateColours, INK_CLUSTER_DISTANCE)
-                .filter { it.count >= max(3, (candidateColours.size * 0.04f).roundToInt()) }
-                .take(MAX_INK_COLOURS)
-                .map { it.colour }
-                .ifEmpty {
-                    clusterColours(candidateColours, INK_CLUSTER_DISTANCE).take(1).map { it.colour }
-                }
-            if (inkPalette.isEmpty()) {
-                logSkip(bounds, "no lettering colour")
-                return false
-            }
-
-            val possibleInk = BooleanArray(count)
-            var possibleInkCount = 0
-            for (index in 0 until count) {
-                if (!zone[index]) continue
-                val backgroundDistance = nearestDistance(original[index], backgrounds)
-                val inkDistance = nearestDistance(original[index], inkPalette)
-                // Keep ink-coloured pixels that are clearly unlike the inferred background.
-                if (backgroundDistance > BACKGROUND_CANDIDATE_DISTANCE &&
-                    inkDistance <= PALETTE_SEPARATION &&
-                    inkDistance < backgroundDistance
-                ) {
-                    possibleInk[index] = true
-                    possibleInkCount++
-                }
-            }
-            if (possibleInkCount == 0) {
-                logSkip(bounds, "no strokes")
-                return false
-            }
-
-            // Pixels connected to the patch edge or to the area outside the OCR zone are background.
-            // The flood fill is four-connected, matching Ascent's edge-connectivity test.
-            val connectedBackground = floodConnectedBackground(possibleInk, zone, width, height)
-            val strokes = BooleanArray(count)
-            var strokeCount = 0
-            for (index in 0 until count) {
-                if (zone[index] && possibleInk[index] && !connectedBackground[index]) {
-                    strokes[index] = true
-                    strokeCount++
-                }
-            }
-            if (strokeCount == 0) {
-                logSkip(bounds, "stroke candidates connect to the background")
-                return false
-            }
-
-            val firstRadius = (scale * 0.10f).roundToInt().coerceIn(2, 8)
-            val secondRadius = (scale * 0.06f).roundToInt().coerceIn(2, 5)
-            val firstGrowth = dilateMask(strokes, width, height, firstRadius, zone)
-
-            // Extend the mask to anti-aliased pixels that sit between the ink and background palettes.
-            val antiAliased = firstGrowth.copyOf()
-            for (index in 0 until count) {
-                if (zone[index] && !antiAliased[index] &&
-                    nearestDistance(original[index], backgrounds) > ANTIALIAS_DISTANCE &&
-                    nearestDistance(original[index], inkPalette) <= RESIDUAL_INK_DISTANCE
-                ) {
-                    antiAliased[index] = true
-                }
-            }
-            val secondGrowth = dilateMask(antiAliased, width, height, secondRadius, zone)
-            val repairMask = dilateMask(secondGrowth, width, height, 2, zone)
-            val repairCount = repairMask.count { it }
-            if (repairCount < MIN_MASK_PIXELS || repairCount > zoneCount * MAX_MASK_SHARE) {
-                logSkip(bounds, "repair mask is empty or too broad")
-                return false
-            }
-
-            val pyramid = reconstructPyramid(original, repairMask, width, height)
-            if (pyramid == null) {
-                logSkip(bounds, "multiscale propagation had no trusted colour seeds")
-                return false
-            }
-            // Preserve horizontal/vertical colour transitions from the safe pixels around the OCR mask.
-            // This repairs flat white bubbles and blue-white gradients without copying an adjacent glyph edge.
-            val localField = if (repairCount <= MAX_LOCAL_RECONSTRUCTION_PIXELS) {
-                reconstructLocalBackground(original, pyramid, repairMask, backgrounds, width, height, scale)
-            } else {
-                // Large paragraph-sized masks use the multiscale fallback to keep CPU and memory bounded.
-                pyramid
-            }
-            // Larger masks get fewer blur passes; small speech bubbles receive the full soft reconstruction.
-            val blurPasses = when {
-                repairCount <= 100_000 -> LOCAL_BLUR_PASSES
-                repairCount <= MAX_LOCAL_RECONSTRUCTION_PIXELS -> 2
-                else -> 1
-            }
-            val smoothed = blurReconstruction(localField, repairMask, width, height, blurPasses)
-            // Feather only the outer edge inside OCR's bounded context zone, so repairs blend into artwork.
-            val reconstructed = featherRepairBoundary(original, smoothed, repairMask, zone, width, height)
-
-            // Ascent also has a post-pass for tiny residual connected specks. Keep it tightly bounded
-            // to the OCR zone and only accept components matching the detected ink palette.
-            repairResidualSpecks(
-                original,
-                reconstructed,
-                zone,
-                repairMask,
-                inkPalette,
-                backgrounds,
-                width,
-                height,
-                scale,
-            )
-
-            // Alpha belongs to the source artwork; only the RGB colour is reconstructed.
-            for (index in reconstructed.indices) {
-                reconstructed[index] = (original[index] and -0x1000000) or (reconstructed[index] and 0x00FFFFFF)
-            }
-
+            val restored = inpaint(original, width, height, geometry, scale) { logSkip(bounds, it) }
+                ?: return false
             // Commit atomically: no partial pixels are written when any earlier stage fails.
-            bitmap.setPixels(reconstructed, 0, width, work.left, work.top, width, height)
+            bitmap.setPixels(restored, 0, width, work.left, work.top, width, height)
             true
         }.onFailure { error ->
             logcat(LogPriority.WARN, error) { "Ascent Inpainter failed; OpenCV fallback will take over" }
@@ -303,14 +120,192 @@ internal object AscentEraser {
     }
 
     private fun textScale(area: Rect, texts: List<Rect>): Int {
-        val heights = texts.asSequence()
+        // The thickness of a line, so that a tall vertical column does not count as huge lettering.
+        val sizes = texts.asSequence()
             .filter { Rect.intersects(it, area) }
-            .map { min(it.height(), area.height()) }
+            .map { min(it.width(), it.height()) }
             .filter { it >= 3 }
             .sorted()
             .toList()
-        return (heights.getOrNull(heights.size / 2) ?: min(area.width(), area.height()))
+        return (sizes.getOrNull(sizes.size / 2) ?: min(area.width(), area.height()))
             .coerceIn(3, 256)
+    }
+
+    /**
+     * The patch [pixels] with the lettering inside [geometry] removed, or null when lettering and ground
+     * cannot be told apart safely. [lineSize] is the thickness of a text line in pixels.
+     */
+    internal fun inpaint(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        geometry: BooleanArray,
+        lineSize: Int,
+        onSkip: (String) -> Unit = {},
+    ): IntArray? {
+        val zoneRadius = (lineSize * 0.30f).roundToInt().coerceIn(4, 18)
+        val zone = dilateMask(geometry, width, height, zoneRadius)
+        val zoneCount = zone.count { it }
+        if (zoneCount < MIN_MASK_PIXELS) return skip(onSkip, "OCR geometry produced no usable zone")
+
+        val ringRadius = (lineSize * 1.05f).roundToInt().coerceIn(zoneRadius + 2, 48)
+        var ring = collectGeometryRingSamples(pixels, width, height, geometry, zone, ringRadius)
+        if (ring.size < MIN_BORDER_SAMPLES) ring = collectBorderSamples(pixels, width, height)
+        val backgrounds = groundColours(pixels, width, height, zone, ring)
+        if (backgrounds.isEmpty()) return skip(onSkip, "no background palette")
+
+        val candidates = ArrayList<Int>()
+        for (index in pixels.indices) {
+            if (zone[index] && nearestDistance(pixels[index], backgrounds) > BACKGROUND_CANDIDATE_DISTANCE) {
+                candidates.add(pixels[index])
+            }
+        }
+        if (candidates.size < MIN_MASK_PIXELS) return skip(onSkip, "no lettering candidates")
+        val sampled = thin(candidates)
+        val inks = clusterColours(sampled, INK_CLUSTER_DISTANCE)
+            .filter { it.count >= max(MIN_MASK_PIXELS, (sampled.size * MIN_INK_SHARE).toInt()) }
+            .take(MAX_INK_COLOURS)
+            .map { it.colour }
+        if (inks.isEmpty()) return skip(onSkip, "no lettering colour")
+
+        fun inkLike(colour: Int): Boolean {
+            val ink = nearestDistance(colour, inks)
+            return ink <= INK_DISTANCE && ink < nearestDistance(colour, backgrounds)
+        }
+
+        val mask = BooleanArray(pixels.size) { index ->
+            zone[index] &&
+                nearestDistance(pixels[index], backgrounds) > BACKGROUND_CANDIDATE_DISTANCE &&
+                inkLike(pixels[index])
+        }
+        if (mask.none { it }) return skip(onSkip, "no strokes")
+        addEnclosed(mask, zone, zoneCount, width, height)
+
+        // Soft edges: only next to lettering, and only what is not plainly ground.
+        val grown = dilateMask(mask, width, height, (lineSize * 0.10f).toInt().coerceIn(2, 8), zone)
+        for (index in mask.indices) {
+            if (grown[index] && !mask[index] &&
+                nearestDistance(pixels[index], backgrounds) > ANTIALIAS_DISTANCE
+            ) {
+                mask[index] = true
+            }
+        }
+        val repair = dilateMask(mask, width, height, (lineSize * 0.06f).toInt().coerceIn(2, 5), zone)
+        val repairCount = repair.count { it }
+        if (repairCount < MIN_MASK_PIXELS || repairCount > zoneCount * MAX_MASK_SHARE) {
+            return skip(onSkip, "repair mask is empty or too broad")
+        }
+
+        // Clean sources: near the repair, past its soft rim, and never left-over ink.
+        val rim = dilateMask(repair, width, height, 2)
+        val near = dilateMask(repair, width, height, (lineSize / 2).coerceIn(8, 48))
+        val sources = BooleanArray(pixels.size) { near[it] && !rim[it] && !inkLike(pixels[it]) }
+        if (sources.none { it }) return skip(onSkip, "no clean pixels to fill from")
+        return fill(pixels, width, height, repair, sources)
+    }
+
+    private fun skip(onSkip: (String) -> Unit, reason: String): IntArray? {
+        onSkip(reason)
+        return null
+    }
+
+    private fun thin(colours: List<Int>): List<Int> {
+        val step = max(1, colours.size / MAX_CONTEXT_SAMPLES)
+        return if (step == 1) colours else colours.filterIndexed { index, _ -> index % step == 0 }
+    }
+
+    /** What lies under the lettering: the ring's colours, corrected by what the text zone itself shows. */
+    private fun groundColours(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        zone: BooleanArray,
+        ring: List<Int>,
+    ): List<Int> {
+        val around = clusterColours(ring, BACKGROUND_CLUSTER_DISTANCE)
+        val split = splitZone(pixels, zone, width, height)
+        if (split != null) {
+            val (ink, ground) = split
+            val kept = around.map { it.colour }.filter {
+                val toInk = colourDistance(it, ink)
+                toInk > INK_CLUSTER_DISTANCE || toInk >= colourDistance(it, ground)
+            }
+            // Stray ring colours (a border, a speck) are not ground.
+            val common = around.filter { it.count >= ring.size * 0.04f }.map { it.colour }.toSet()
+            return (kept.filter { it in common } + ground).distinct()
+        }
+        val inside = ArrayList<Int>()
+        for (index in pixels.indices) if (zone[index]) inside.add(pixels[index])
+        val sample = thin(inside)
+        val dominant = clusterColours(sample, INK_CLUSTER_DISTANCE).filter { it.count >= sample.size * 0.1f }
+        val matching = around.filter { cluster ->
+            val close = dominant.filter { colourDistance(it.colour, cluster.colour) <= INK_CLUSTER_DISTANCE }
+            close.isEmpty() || close.sumOf { it.count } >= sample.size * 0.3f
+        }.ifEmpty { around }
+        val common = matching.filter { it.count >= ring.size * 0.04f }.ifEmpty { matching.take(1) }
+        return common.map { it.colour }
+    }
+
+    /**
+     * Splits the zone into light and dark, and says which is ink and which is ground: the ground hangs
+     * together, or else the ink is the small part. Null when the zone does not show two clear tones.
+     */
+    private fun splitZone(pixels: IntArray, zone: BooleanArray, width: Int, height: Int): Pair<Int, Int>? {
+        val histogram = IntArray(256)
+        var total = 0
+        for (index in pixels.indices) {
+            if (zone[index]) {
+                histogram[luminance(pixels[index])]++
+                total++
+            }
+        }
+        if (total < 24) return null
+        val threshold = otsuThreshold(histogram)
+        if (threshold < 0) return null
+
+        val masks = arrayOf(BooleanArray(pixels.size), BooleanArray(pixels.size))
+        val sums = Array(2) { LongArray(3) }
+        val counts = IntArray(2)
+        for (index in pixels.indices) {
+            if (!zone[index]) continue
+            val colour = pixels[index]
+            val side = if (luminance(colour) <= threshold) 0 else 1
+            masks[side][index] = true
+            sums[side][0] += Color.red(colour).toLong()
+            sums[side][1] += Color.green(colour).toLong()
+            sums[side][2] += Color.blue(colour).toLong()
+            counts[side]++
+        }
+        if (counts[0] == 0 || counts[1] == 0) return null
+        val (dark, light) = List(2) { side ->
+            Color.rgb(
+                (sums[side][0] / counts[side]).toInt(),
+                (sums[side][1] / counts[side]).toInt(),
+                (sums[side][2] / counts[side]).toInt(),
+            )
+        }
+        if (colourDistance(dark, light) < PALETTE_SEPARATION) return null
+        val darkHolds = largestComponentRatio(masks[0], width, height)
+        val lightHolds = largestComponentRatio(masks[1], width, height)
+        return when {
+            lightHolds >= 0.75f && darkHolds <= lightHolds - 0.15f -> dark to light
+            darkHolds >= 0.75f && lightHolds <= darkHolds - 0.15f -> light to dark
+            counts[0] <= total * 0.35f -> dark to light
+            counts[1] <= total * 0.35f -> light to dark
+            else -> null
+        }
+    }
+
+    /**
+     * Adds to [mask] what it walls off from the ground, such as the white inside of black-edged letters,
+     * unless that is so much of the zone that the wall is more likely a frame around the artwork.
+     */
+    private fun addEnclosed(mask: BooleanArray, zone: BooleanArray, zoneCount: Int, width: Int, height: Int) {
+        val open = floodConnectedBackground(mask, zone, width, height)
+        var enclosed = 0
+        for (index in mask.indices) if (zone[index] && !open[index] && !mask[index]) enclosed++
+        if (enclosed == 0 || enclosed > zoneCount * MAX_ENCLOSED_SHARE) return
+        for (index in mask.indices) if (zone[index] && !open[index]) mask[index] = true
     }
 
     private fun readPixels(bitmap: Bitmap, area: Rect): IntArray {
@@ -442,7 +437,6 @@ internal object AscentEraser {
         return samples
     }
 
-
     /**
      * Collects background samples from a ring surrounding OCR geometry.
      * The inner exclusion zone removes glyph edges and antialiasing; the outer limit avoids bubble borders
@@ -470,24 +464,6 @@ internal object AscentEraser {
             seen++
         }
         return samples
-    }
-
-    private fun collectInteriorSamples(
-        pixels: IntArray,
-        width: Int,
-        height: Int,
-        zone: BooleanArray,
-        output: MutableList<Int>,
-    ) {
-        output.clear()
-        val stepX = max(1, width / 40)
-        val stepY = max(1, height / 40)
-        for (y in stepY / 2 until height step stepY) {
-            for (x in stepX / 2 until width step stepX) {
-                val index = y * width + x
-                if (!zone[index]) output.add(pixels[index])
-            }
-        }
     }
 
     internal fun clusterColours(colours: List<Int>, tolerance: Int): List<PaletteColour> {
@@ -530,77 +506,6 @@ internal object AscentEraser {
         var best = Int.MAX_VALUE
         for (candidate in palette) best = min(best, colourDistance(colour, candidate))
         return best
-    }
-
-    private fun estimateConnectedBackground(
-        pixels: IntArray,
-        zone: BooleanArray,
-        width: Int,
-        height: Int,
-    ): Int? {
-        val histogram = IntArray(256)
-        var total = 0
-        for (index in pixels.indices) {
-            if (zone[index]) {
-                histogram[luminance(pixels[index])]++
-                total++
-            }
-        }
-        if (total < 24) return null
-        val threshold = otsuThreshold(histogram)
-        if (threshold < 0) return null
-
-        val low = BooleanArray(pixels.size)
-        val high = BooleanArray(pixels.size)
-        var lowRed = 0L
-        var lowGreen = 0L
-        var lowBlue = 0L
-        var highRed = 0L
-        var highGreen = 0L
-        var highBlue = 0L
-        var lowCount = 0
-        var highCount = 0
-        for (index in pixels.indices) {
-            if (!zone[index]) continue
-            val colour = pixels[index]
-            if (luminance(colour) <= threshold) {
-                low[index] = true
-                lowRed += Color.red(colour)
-                lowGreen += Color.green(colour)
-                lowBlue += Color.blue(colour)
-                lowCount++
-            } else {
-                high[index] = true
-                highRed += Color.red(colour)
-                highGreen += Color.green(colour)
-                highBlue += Color.blue(colour)
-                highCount++
-            }
-        }
-        if (lowCount == 0 || highCount == 0) return null
-        val lowColour = Color.rgb(
-            (lowRed / lowCount).toInt(),
-            (lowGreen / lowCount).toInt(),
-            (lowBlue / lowCount).toInt(),
-        )
-        val highColour = Color.rgb(
-            (highRed / highCount).toInt(),
-            (highGreen / highCount).toInt(),
-            (highBlue / highCount).toInt(),
-        )
-        if (colourDistance(lowColour, highColour) < PALETTE_SEPARATION) return null
-        val lowConnectivity = largestComponentRatio(low, width, height)
-        val highConnectivity = largestComponentRatio(high, width, height)
-
-        return when {
-            highCount > lowCount * 1.5f -> highColour
-            lowCount > highCount * 1.5f -> lowColour
-            highConnectivity >= 0.75f && highConnectivity > lowConnectivity - 0.15f -> highColour
-            lowConnectivity >= 0.75f && lowConnectivity > highConnectivity - 0.15f -> lowColour
-            highConnectivity > lowConnectivity + 0.15f -> highColour
-            lowConnectivity > highConnectivity + 0.15f -> lowColour
-            else -> null
-        }
     }
 
     private fun luminance(colour: Int): Int =
@@ -771,498 +676,156 @@ internal object AscentEraser {
         return result
     }
 
-    private fun reconstructPyramid(
-        original: IntArray,
-        repairMask: BooleanArray,
-        width: Int,
-        height: Int,
-    ): IntArray? {
-        val firstConfidence = ByteArray(original.size)
-        for (index in original.indices) {
-            if (!repairMask[index]) firstConfidence[index] = 0xFF.toByte()
-        }
-        val levels = ArrayList<PyramidLevel>()
-        levels.add(PyramidLevel(width, height, original.copyOf(), firstConfidence))
-        while (levels.last().width > 1 || levels.last().height > 1) {
-            levels.add(downsample(levels.last()))
+    /** One level of the pyramid: colours multiplied by how much each pixel can be trusted. */
+    private class Level(val width: Int, val height: Int) {
+        val red = FloatArray(width * height)
+        val green = FloatArray(width * height)
+        val blue = FloatArray(width * height)
+        val weight = FloatArray(width * height)
+
+        fun halved(): Level {
+            val half = Level((width + 1) / 2, (height + 1) / 2)
+            for (y in 0 until height) {
+                for (x in 0 until width) {
+                    val from = y * width + x
+                    val to = (y / 2) * half.width + x / 2
+                    half.red[to] += red[from]
+                    half.green[to] += green[from]
+                    half.blue[to] += blue[from]
+                    half.weight[to] += weight[from]
+                }
+            }
+            for (index in half.weight.indices) {
+                val total = half.weight[index]
+                if (total > 1f) {
+                    half.red[index] /= total
+                    half.green[index] /= total
+                    half.blue[index] /= total
+                    half.weight[index] = 1f
+                }
+            }
+            return half
         }
 
-        // Coarse-to-fine weighted bilinear propagation fills unknown pixels from progressively
-        // finer trusted neighbours, as in Ascent's image pyramid.
-        for (levelIndex in levels.size - 2 downTo 0) {
-            val fine = levels[levelIndex]
-            val coarse = levels[levelIndex + 1]
-            for (y in 0 until fine.height) {
-                val cy = (y + 0.5f) * 0.5f - 0.5f
-                for (x in 0 until fine.width) {
-                    val index = y * fine.width + x
-                    if ((fine.confidence[index].toInt() and 0xFF) == 0xFF) continue
-                    val sample = interpolate(coarse, (x + 0.5f) * 0.5f - 0.5f, cy)
-                    if (sample.second > 0f) {
-                        fine.colours[index] = sample.first
-                        fine.confidence[index] = 0xFF.toByte()
+        /** Tops up every pixel that is not fully trusted from the [coarse] level above it. */
+        fun pull(coarse: Level) {
+            for (y in 0 until height) {
+                val cy = ((y + 0.5f) / 2f - 0.5f).coerceIn(0f, coarse.height - 1f)
+                val y0 = cy.toInt()
+                val y1 = min(y0 + 1, coarse.height - 1)
+                val fy = cy - y0
+                for (x in 0 until width) {
+                    val index = y * width + x
+                    val missing = 1f - weight[index]
+                    if (missing <= 0f) continue
+                    val cx = ((x + 0.5f) / 2f - 0.5f).coerceIn(0f, coarse.width - 1f)
+                    val x0 = cx.toInt()
+                    val x1 = min(x0 + 1, coarse.width - 1)
+                    val fx = cx - x0
+                    var r = 0f
+                    var g = 0f
+                    var b = 0f
+                    var w = 0f
+                    fun take(at: Int, share: Float) {
+                        r += coarse.red[at] * share
+                        g += coarse.green[at] * share
+                        b += coarse.blue[at] * share
+                        w += coarse.weight[at] * share
                     }
-                }
-            }
-            if (levelIndex == 0) smoothRepair(fine, repairMask, PYRAMID_SMOOTH_PASSES)
-        }
-        val output = levels.first()
-        if (repairMask.indices.any { repairMask[it] && (output.confidence[it].toInt() and 0xFF) == 0 }) {
-            return null
-        }
-        return output.colours
-    }
-
-    private fun downsample(source: PyramidLevel): PyramidLevel {
-        val width = max(1, (source.width + 1) / 2)
-        val height = max(1, (source.height + 1) / 2)
-        val colours = IntArray(width * height)
-        val confidence = ByteArray(width * height)
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                var red = 0L
-                var green = 0L
-                var blue = 0L
-                var weight = 0
-                for (dy in 0..1) for (dx in 0..1) {
-                    val sx = x * 2 + dx
-                    val sy = y * 2 + dy
-                    if (sx >= source.width || sy >= source.height) continue
-                    val index = sy * source.width + sx
-                    val w = source.confidence[index].toInt() and 0xFF
-                    if (w == 0) continue
-                    val colour = source.colours[index]
-                    red += Color.red(colour).toLong() * w
-                    green += Color.green(colour).toLong() * w
-                    blue += Color.blue(colour).toLong() * w
-                    weight += w
-                }
-                val target = y * width + x
-                if (weight > 0) {
-                    colours[target] = Color.rgb(
-                        (red / weight).toInt(),
-                        (green / weight).toInt(),
-                        (blue / weight).toInt(),
-                    )
-                    confidence[target] = min(255, weight / 4).toByte()
+                    take(y0 * coarse.width + x0, (1f - fx) * (1f - fy))
+                    take(y0 * coarse.width + x1, fx * (1f - fy))
+                    take(y1 * coarse.width + x0, (1f - fx) * fy)
+                    take(y1 * coarse.width + x1, fx * fy)
+                    if (w <= 0f) continue
+                    red[index] += r / w * missing
+                    green[index] += g / w * missing
+                    blue[index] += b / w * missing
+                    weight[index] = 1f
                 }
             }
         }
-        return PyramidLevel(width, height, colours, confidence)
     }
 
-    /** Returns a packed colour and its interpolated confidence. */
-    private fun interpolate(level: PyramidLevel, x: Float, y: Float): Pair<Int, Float> {
-        val px = x.coerceIn(0f, (level.width - 1).toFloat())
-        val py = y.coerceIn(0f, (level.height - 1).toFloat())
-        val x0 = floor(px).toInt()
-        val y0 = floor(py).toInt()
-        val x1 = min(level.width - 1, x0 + 1)
-        val y1 = min(level.height - 1, y0 + 1)
-        val fx = px - x0
-        val fy = py - y0
-        val indices = intArrayOf(
-            y0 * level.width + x0,
-            y0 * level.width + x1,
-            y1 * level.width + x0,
-            y1 * level.width + x1,
-        )
-        val weights = floatArrayOf(
-            (1f - fx) * (1f - fy),
-            fx * (1f - fy),
-            (1f - fx) * fy,
-            fx * fy,
-        )
-        var total = 0f
-        var red = 0f
-        var green = 0f
-        var blue = 0f
-        for (slot in indices.indices) {
-            val confidence = (level.confidence[indices[slot]].toInt() and 0xFF) / 255f
-            val weight = weights[slot] * confidence
-            if (weight <= 0f) continue
-            val colour = level.colours[indices[slot]]
-            red += Color.red(colour) * weight
-            green += Color.green(colour) * weight
-            blue += Color.blue(colour) * weight
-            total += weight
-        }
-        if (total <= 0f) return Color.BLACK to 0f
-        return Color.rgb(
-            (red / total).roundToInt().coerceIn(0, 255),
-            (green / total).roundToInt().coerceIn(0, 255),
-            (blue / total).roundToInt().coerceIn(0, 255),
-        ) to total.coerceIn(0f, 1f)
-    }
-
-    private fun smoothRepair(level: PyramidLevel, repairMask: BooleanArray, passes: Int) {
-        val width = level.width
-        val height = level.height
-        repeat(passes) {
-            val next = level.colours.copyOf()
-            for (index in repairMask.indices) {
-                if (!repairMask[index]) continue
-                val x = index % width
-                val y = index / width
-                var red = 0
-                var green = 0
-                var blue = 0
-                var neighbours = 0
-                fun add(neighbour: Int) {
-                    if ((level.confidence[neighbour].toInt() and 0xFF) == 0) return
-                    val colour = level.colours[neighbour]
-                    red += Color.red(colour)
-                    green += Color.green(colour)
-                    blue += Color.blue(colour)
-                    neighbours++
-                }
-                if (x > 0) add(index - 1)
-                if (x + 1 < width) add(index + 1)
-                if (y > 0) add(index - width)
-                if (y + 1 < height) add(index + width)
-                if (neighbours > 0) {
-                    val current = level.colours[index]
-                    val average = Color.rgb(red / neighbours, green / neighbours, blue / neighbours)
-                    // A restrained neighbour pass smooths seams without flattening the full patch.
-                    next[index] = mixColour(current, average, 0.25f)
-                }
-            }
-            for (index in repairMask.indices) if (repairMask[index]) level.colours[index] = next[index]
-        }
-    }
-
-
-    /**
-     * Reconstructs masked pixels from opposing samples outside the glyph mask.
-     *
-     * Four directional rays estimate the local colour field. Opposing samples are interpolated by
-     * their distances, which retains horizontal and vertical gradients (for example blue fading to white).
-     * The multiscale pyramid is the fallback where a side is clipped or no clean sample exists.
-     */
-    internal fun reconstructLocalBackground(
-        original: IntArray,
-        pyramid: IntArray,
-        repairMask: BooleanArray,
-        backgroundPalette: List<Int>,
-        width: Int,
-        height: Int,
-        textScale: Int,
-    ): IntArray {
-        require(original.size == width * height)
-        require(pyramid.size == original.size)
-        require(repairMask.size == original.size)
-        require(backgroundPalette.isNotEmpty())
-
-        // The pyramid output is private to this render pass, so refine it in place and avoid
-        // allocating another full-size ARGB buffer on memory-constrained phones.
-        val output = pyramid
-        val minimumGap = (textScale * 0.12f).roundToInt().coerceIn(2, 6)
-        val maximumSearch = (textScale * 1.0f).roundToInt().coerceIn(10, 28)
-
-        for (index in repairMask.indices) {
-            if (!repairMask[index]) continue
-            val x = index % width
-            val y = index / width
-            val left = sampleRay(original, repairMask, backgroundPalette, width, height, x, y, -1, 0, minimumGap, maximumSearch)
-            val right = sampleRay(original, repairMask, backgroundPalette, width, height, x, y, 1, 0, minimumGap, maximumSearch)
-            val up = sampleRay(original, repairMask, backgroundPalette, width, height, x, y, 0, -1, minimumGap, maximumSearch)
-            val down = sampleRay(original, repairMask, backgroundPalette, width, height, x, y, 0, 1, minimumGap, maximumSearch)
-
-            val horizontal = interpolateSamples(left, right)
-            val vertical = interpolateSamples(up, down)
-            val local = when {
-                horizontal != null && vertical != null -> mixColour(horizontal, vertical, 0.5f)
-                horizontal != null -> horizontal
-                vertical != null -> vertical
-                else -> null
-            } ?: continue
-
-            val support = (if (left != NO_SAMPLE) 1 else 0) +
-                (if (right != NO_SAMPLE) 1 else 0) +
-                (if (up != NO_SAMPLE) 1 else 0) +
-                (if (down != NO_SAMPLE) 1 else 0)
-            val localWeight = when (support) {
-                4 -> 0.88f
-                3 -> 0.84f
-                2 -> 0.78f
-                else -> 0.62f
-            }
-            output[index] = mixColour(pyramid[index], local, localWeight)
-        }
-        return output
-    }
-
-    /** A packed directional sample: distance in the high 32 bits, ARGB in the low 32 bits. */
-    private const val NO_SAMPLE = 0L
-
-    private fun sampleRay(
+    /** Fills [repair] from [sources], working only on the box around both. */
+    private fun fill(
         pixels: IntArray,
-        repairMask: BooleanArray,
-        backgroundPalette: List<Int>,
         width: Int,
         height: Int,
-        startX: Int,
-        startY: Int,
-        directionX: Int,
-        directionY: Int,
-        minimumGap: Int,
-        maximumSearch: Int,
-    ): Long {
-        val tangentX = -directionY
-        val tangentY = directionX
-        for (distance in minimumGap..maximumSearch) {
-            val x = startX + directionX * distance
-            val y = startY + directionY * distance
-            if (x !in 0 until width || y !in 0 until height) return NO_SAMPLE
-            val centreIndex = y * width + x
-            if (repairMask[centreIndex]) continue
-
-            // The centre sample has double weight; two tangent samples suppress isolated dots/halftone specks.
-            val centre = pixels[centreIndex]
-            // Ignore nearby ink or border pixels even if they fall just outside the OCR dilation.
-            if (nearestDistance(centre, backgroundPalette) > 170) continue
-            var red = Color.red(centre) * 2
-            var green = Color.green(centre) * 2
-            var blue = Color.blue(centre) * 2
-            var totalWeight = 2
-            for (side in -1..1 step 2) {
-                val sx = x + tangentX * side
-                val sy = y + tangentY * side
-                if (sx !in 0 until width || sy !in 0 until height) continue
-                val sideIndex = sy * width + sx
-                if (repairMask[sideIndex]) continue
-                val colour = pixels[sideIndex]
-                if (nearestDistance(colour, backgroundPalette) > 190) continue
-                red += Color.red(colour)
-                green += Color.green(colour)
-                blue += Color.blue(colour)
-                totalWeight++
-            }
-            val sampled = Color.rgb(red / totalWeight, green / totalWeight, blue / totalWeight)
-            return (distance.toLong() shl 32) or (sampled.toLong() and 0xFFFFFFFFL)
-        }
-        return NO_SAMPLE
-    }
-
-    private fun interpolateSamples(first: Long, second: Long): Int? {
-        if (first == NO_SAMPLE && second == NO_SAMPLE) return null
-        if (first == NO_SAMPLE) return second.toInt()
-        if (second == NO_SAMPLE) return first.toInt()
-        val firstDistance = (first ushr 32).toInt().coerceAtLeast(1)
-        val secondDistance = (second ushr 32).toInt().coerceAtLeast(1)
-        val fraction = firstDistance.toFloat() / (firstDistance + secondDistance)
-        return mixColour(first.toInt(), second.toInt(), fraction)
-    }
-
-    /**
-     * Applies a short Gaussian-like blur only inside the repair mask.
-     * Interior pixels receive a stronger blend; the outer mask row is left nearly sharp to protect edges.
-     */
-    internal fun blurReconstruction(
-        source: IntArray,
-        repairMask: BooleanArray,
-        width: Int,
-        height: Int,
-        passes: Int,
+        repair: BooleanArray,
+        sources: BooleanArray,
     ): IntArray {
-        require(source.size == width * height)
-        require(repairMask.size == source.size)
-        var current = source
-        var next = source.copyOf()
-        val weights = intArrayOf(1, 2, 3, 2, 1)
+        var left = width
+        var top = height
+        var right = 0
+        var bottom = 0
+        for (index in pixels.indices) {
+            if (!repair[index] && !sources[index]) continue
+            left = min(left, index % width)
+            right = max(right, index % width + 1)
+            top = min(top, index / width)
+            bottom = max(bottom, index / width + 1)
+        }
+        val base = Level(right - left, bottom - top)
+        for (y in 0 until base.height) {
+            for (x in 0 until base.width) {
+                val from = (y + top) * width + x + left
+                if (!sources[from]) continue
+                val to = y * base.width + x
+                val colour = pixels[from]
+                base.red[to] = Color.red(colour).toFloat()
+                base.green[to] = Color.green(colour).toFloat()
+                base.blue[to] = Color.blue(colour).toFloat()
+                base.weight[to] = 1f
+            }
+        }
+        val levels = arrayListOf(base)
+        while (levels.last().width > 1 || levels.last().height > 1) levels.add(levels.last().halved())
+        for (index in levels.size - 2 downTo 0) levels[index].pull(levels[index + 1])
 
-        repeat(passes.coerceIn(0, 5)) {
-            // Pixels outside the mask remain unchanged in both buffers.
-            for (index in repairMask.indices) {
-                if (!repairMask[index]) continue
-                val x = index % width
-                val y = index / width
-                var red = 0L
-                var green = 0L
-                var blue = 0L
-                var total = 0L
-                var edge = false
-                for (dy in -2..2) {
-                    val ny = y + dy
-                    if (ny !in 0 until height) {
-                        edge = true
-                        continue
-                    }
-                    for (dx in -2..2) {
-                        val nx = x + dx
-                        if (nx !in 0 until width) {
-                            edge = true
-                            continue
-                        }
-                        val neighbour = ny * width + nx
-                        if (!repairMask[neighbour]) {
-                            edge = true
-                            continue
-                        }
-                        val weight = (weights[dx + 2] * weights[dy + 2]).toLong()
-                        val colour = current[neighbour]
-                        red += Color.red(colour).toLong() * weight
-                        green += Color.green(colour).toLong() * weight
-                        blue += Color.blue(colour).toLong() * weight
-                        total += weight
-                    }
+        val masked = ArrayList<Int>()
+        for (y in 0 until base.height) {
+            for (x in 0 until base.width) {
+                if (repair[(y + top) * width + x + left]) masked.add(y * base.width + x)
+            }
+        }
+        // Each masked pixel becomes the mean of its four neighbours, which removes the pyramid's blocks.
+        repeat(SMOOTH_PASSES) {
+            for (index in masked) {
+                val x = index % base.width
+                val y = index / base.width
+                var r = 0f
+                var g = 0f
+                var b = 0f
+                var n = 0
+                fun take(at: Int) {
+                    r += base.red[at]
+                    g += base.green[at]
+                    b += base.blue[at]
+                    n++
                 }
-                if (total == 0L) continue
-                val blurred = Color.rgb(
-                    (red / total).toInt(),
-                    (green / total).toInt(),
-                    (blue / total).toInt(),
-                )
-                val amount = if (edge) 0.16f else 0.34f
-                next[index] = mixColour(current[index], blurred, amount)
+                if (x > 0) take(index - 1)
+                if (x + 1 < base.width) take(index + 1)
+                if (y > 0) take(index - base.width)
+                if (y + 1 < base.height) take(index + base.width)
+                if (n == 0) continue
+                base.red[index] = r / n
+                base.green[index] = g / n
+                base.blue[index] = b / n
             }
-            val previous = current
-            current = next
-            next = previous
         }
-        return current
-    }
 
-    /**
-     * Fades reconstructed pixels into nearby unmasked artwork over two pixels, constrained to OCR's zone.
-     * The blend is intentionally small: it softens a seam without repainting a bubble outline or nearby ink.
-     */
-    private fun featherRepairBoundary(
-        original: IntArray,
-        reconstructed: IntArray,
-        repairMask: BooleanArray,
-        allowed: BooleanArray,
-        width: Int,
-        height: Int,
-    ): IntArray {
-        val expanded = dilateMask(repairMask, width, height, 2, allowed)
-        // Outside-mask pixels only read from the immutable repair mask, so writing this buffer
-        // in place is safe and avoids a second page-patch allocation.
-        val output = reconstructed
-        for (index in expanded.indices) {
-            if (!expanded[index] || repairMask[index]) continue
-            val x = index % width
-            val y = index / width
-            var red = 0L
-            var green = 0L
-            var blue = 0L
-            var total = 0L
-            var nearestDistance = 3
-            for (dy in -2..2) for (dx in -2..2) {
-                val nx = x + dx
-                val ny = y + dy
-                if (nx !in 0 until width || ny !in 0 until height) continue
-                val neighbour = ny * width + nx
-                if (!repairMask[neighbour]) continue
-                val distance = max(abs(dx), abs(dy))
-                if (distance > 2) continue
-                nearestDistance = min(nearestDistance, distance)
-                val weight = (3 - distance).toLong()
-                val colour = reconstructed[neighbour]
-                red += Color.red(colour).toLong() * weight
-                green += Color.green(colour).toLong() * weight
-                blue += Color.blue(colour).toLong() * weight
-                total += weight
-            }
-            if (total == 0L) continue
-            val local = Color.rgb(
-                (red / total).toInt(),
-                (green / total).toInt(),
-                (blue / total).toInt(),
+        val result = pixels.copyOf()
+        for (index in masked) {
+            val to = (index / base.width + top) * width + index % base.width + left
+            // Alpha belongs to the source artwork; only the colour is rebuilt.
+            val colour = Color.rgb(
+                base.red[index].roundToInt().coerceIn(0, 255),
+                base.green[index].roundToInt().coerceIn(0, 255),
+                base.blue[index].roundToInt().coerceIn(0, 255),
             )
-            val amount = if (nearestDistance <= 1) 0.18f else 0.08f
-            output[index] = mixColour(original[index], local, amount)
+            result[to] = (pixels[to] and -0x1000000) or (colour and 0x00FFFFFF)
         }
-        return output
-    }
-
-    private fun mixColour(first: Int, second: Int, amount: Float): Int = Color.rgb(
-        (Color.red(first) * (1f - amount) + Color.red(second) * amount).roundToInt(),
-        (Color.green(first) * (1f - amount) + Color.green(second) * amount).roundToInt(),
-        (Color.blue(first) * (1f - amount) + Color.blue(second) * amount).roundToInt(),
-    )
-
-    private fun repairResidualSpecks(
-        original: IntArray,
-        output: IntArray,
-        zone: BooleanArray,
-        repairMask: BooleanArray,
-        inkPalette: List<Int>,
-        backgroundPalette: List<Int>,
-        width: Int,
-        height: Int,
-        scale: Int,
-    ) {
-        val candidates = BooleanArray(original.size)
-        for (index in original.indices) {
-            if (zone[index] && !repairMask[index] &&
-                nearestDistance(original[index], inkPalette) <= PALETTE_SEPARATION &&
-                nearestDistance(original[index], backgroundPalette) > BACKGROUND_CANDIDATE_DISTANCE
-            ) {
-                candidates[index] = true
-            }
-        }
-        val visited = BooleanArray(original.size)
-        val queue = IntArray(original.size)
-        val member = BooleanArray(original.size)
-        val maxSpeck = (scale / 3).coerceIn(2, 12)
-        for (start in candidates.indices) {
-            if (!candidates[start] || visited[start]) continue
-            var head = 0
-            var tail = 0
-            queue[tail++] = start
-            visited[start] = true
-            while (head < tail) {
-                val index = queue[head++]
-                val x = index % width
-                val y = index / width
-                if (x > 0) tail = componentEnqueue(candidates, visited, queue, tail, index - 1)
-                if (x + 1 < width) tail = componentEnqueue(candidates, visited, queue, tail, index + 1)
-                if (y > 0) tail = componentEnqueue(candidates, visited, queue, tail, index - width)
-                if (y + 1 < height) tail = componentEnqueue(candidates, visited, queue, tail, index + width)
-            }
-            if (tail > maxSpeck || tail == 0) continue
-            val component = queue.copyOfRange(0, tail)
-            component.forEach { member[it] = true }
-            var red = 0
-            var green = 0
-            var blue = 0
-            var samples = 0
-            for (index in component) {
-                val x = index % width
-                val y = index / width
-                for (dy in -1..1) for (dx in -1..1) {
-                    val nx = x + dx
-                    val ny = y + dy
-                    if (nx !in 0 until width || ny !in 0 until height) continue
-                    val neighbour = ny * width + nx
-                    if (member[neighbour]) continue
-                    val colour = output[neighbour]
-                    red += Color.red(colour)
-                    green += Color.green(colour)
-                    blue += Color.blue(colour)
-                    samples++
-                }
-            }
-            if (samples > 0) {
-                val fill = Color.rgb(red / samples, green / samples, blue / samples)
-                component.forEach { output[it] = (output[it] and -0x1000000) or (fill and 0x00FFFFFF) }
-            }
-            component.forEach { member[it] = false }
-        }
-    }
-
-    private fun componentEnqueue(
-        candidates: BooleanArray,
-        visited: BooleanArray,
-        queue: IntArray,
-        tail: Int,
-        index: Int,
-    ): Int {
-        if (!candidates[index] || visited[index]) return tail
-        visited[index] = true
-        queue[tail] = index
-        return tail + 1
+        return result
     }
 
     private fun logSkip(area: Rect, reason: String) {

@@ -66,85 +66,48 @@ class AscentEraserTest {
         bitmap.recycle()
     }
 
-    @Test
-    fun reconstructsFlatColourUnderAnOcrStroke() {
-        val bitmap = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(Color.WHITE)
-        val pixels = IntArray(80 * 60) { Color.WHITE }
-        for (y in 28..31) for (x in 25..54) pixels[y * 80 + x] = Color.BLACK
-        bitmap.setPixels(pixels, 0, 80, 0, 0, 80, 60)
+    private fun patch(colour: (x: Int, y: Int) -> Int) = IntArray(100 * 60) { colour(it % 100, it / 100) }
 
-        val restored = AscentEraser.erase(
-            bitmap,
-            Rect(15, 15, 65, 45),
-            listOf(Rect(25, 28, 55, 32)),
-            listOf(TextGeometry.rectCorners(19f, 22f, 61f, 38f)),
-        )
-
-        restored shouldBe true
-        bitmap.getPixel(40, 30) shouldBe Color.WHITE
-        bitmap.getPixel(5, 5) shouldBe Color.WHITE
-        bitmap.recycle()
-    }
-
+    private fun lettering() = BooleanArray(100 * 60) { it % 100 in 30 until 70 && it / 100 in 20 until 40 }
 
     @Test
-    fun localBackgroundSamplingPreservesBlueToWhiteBubbleGradient() {
-        val width = 60
-        val height = 32
-        val repairMask = BooleanArray(width * height)
-        val original = IntArray(width * height) { index ->
-            val x = index % width
-            val fraction = x / (width - 1f)
-            Color.rgb(
-                (32 + 218 * fraction).toInt(),
-                (92 + 156 * fraction).toInt(),
-                (188 + 67 * fraction).toInt(),
-            )
-        }
-        // Simulate dark glyphs after the OCR mask has been expanded around the full text.
-        for (y in 10..21) {
-            for (x in 18..42) {
-                val index = y * width + x
-                repairMask[index] = true
-                original[index] = Color.BLACK
+    fun erasesTheInsideOfOutlinedLetters() {
+        val grey = Color.rgb(150, 150, 150)
+        // A white letter with a black edge: only the edge looks like ink, the inside is walled off by it.
+        val pixels = patch { x, y ->
+            when {
+                x in 40 until 60 && y in 24 until 36 ->
+                    if (x < 43 || x >= 57 || y < 27 || y >= 33) Color.BLACK else Color.WHITE
+                else -> grey
             }
         }
-        val pyramidFallback = IntArray(original.size) { Color.GRAY }
-        val backgroundPalette = listOf(
-            Color.rgb(32, 92, 188),
-            Color.rgb(250, 244, 255),
-            Color.rgb(140, 168, 222),
-        )
 
-        val locallyRestored = AscentEraser.reconstructLocalBackground(
-            original = original,
-            pyramid = pyramidFallback,
-            repairMask = repairMask,
-            backgroundPalette = backgroundPalette,
-            width = width,
-            height = height,
-            textScale = 18,
-        )
-        val blurred = AscentEraser.blurReconstruction(
-            source = locallyRestored,
-            repairMask = repairMask,
-            width = width,
-            height = height,
-            passes = 3,
-        )
+        val restored = AscentEraser.inpaint(pixels, 100, 60, lettering(), 20)!!
 
-        val expectedFraction = 30 / (width - 1f)
-        val expected = Color.rgb(
-            (32 + 218 * expectedFraction).toInt(),
-            (92 + 156 * expectedFraction).toInt(),
-            (188 + 67 * expectedFraction).toInt(),
-        )
-        val actual = blurred[15 * width + 30]
-        (kotlin.math.abs(Color.red(actual) - Color.red(expected)) < 35) shouldBe true
-        (kotlin.math.abs(Color.green(actual) - Color.green(expected)) < 35) shouldBe true
-        (kotlin.math.abs(Color.blue(actual) - Color.blue(expected)) < 35) shouldBe true
-        (Color.red(blurred[15 * width + 38]) > Color.red(blurred[15 * width + 22])) shouldBe true
+        restored[30 * 100 + 50] shouldBe grey
+        restored[25 * 100 + 41] shouldBe grey
+        restored[5 * 100 + 5] shouldBe grey
+    }
+
+    @Test
+    fun keepsAGradientUnderTheLettering() {
+        val gradient = { x: Int -> Color.rgb(120 + x, 140 + x / 2, 200) }
+        val pixels = patch { x, y -> if (x in 35 until 65 && y in 28 until 32) Color.BLACK else gradient(x) }
+
+        val restored = AscentEraser.inpaint(pixels, 100, 60, lettering(), 20)!!
+
+        for (x in listOf(36, 50, 63)) {
+            val expected = gradient(x)
+            val actual = restored[30 * 100 + x]
+            (AscentEraser.colourDistance(actual, expected) < 30) shouldBe true
+        }
+    }
+
+    @Test
+    fun leavesAPatchWithoutLetteringAlone() {
+        val pixels = patch { _, _ -> Color.WHITE }
+
+        AscentEraser.inpaint(pixels, 100, 60, lettering(), 20) shouldBe null
     }
 
     @Test
