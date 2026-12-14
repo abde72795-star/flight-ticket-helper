@@ -38,4 +38,23 @@ internal enum class ReadingMode(val sure: Float) {
         }
     }
 }
+
+
+internal enum class ReadingEngineRoute {
+    ML_KIT, ML_PLUS_PP, PP_V6_QUICK, PP_MANGA_V6, PP_V5_VERTICAL, PP_V6_SMALL,
+}
+
+/** Route each level to a recogniser that supports the language's script and text orientation. */
+internal fun ReadingMode.engineRoute(language: String): ReadingEngineRoute {
+    val code = language.substringBefore('-').substringBefore('_').lowercase()
+    return when {
+        this == ReadingMode.ML_KIT -> ReadingEngineRoute.ML_KIT
+        this == ReadingMode.ML_PLUS_PP -> ReadingEngineRoute.ML_PLUS_PP
+        code == TranslationLanguages.AUTO -> ReadingEngineRoute.ML_PLUS_PP
+        OcrLanguageProfiles.prefersManga(language) -> ReadingEngineRoute.PP_MANGA_V6
+        code == "ko" || code == "kor" || code == "korean" -> ReadingEngineRoute.PP_V5_VERTICAL
+        this == ReadingMode.PP_FULL -> ReadingEngineRoute.PP_V6_SMALL
+        else -> ReadingEngineRoute.PP_V6_QUICK
+    }
+}
 // KMK <--

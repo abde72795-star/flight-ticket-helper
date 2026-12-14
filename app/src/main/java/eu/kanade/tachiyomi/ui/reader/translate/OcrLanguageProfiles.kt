@@ -104,6 +104,13 @@ internal object OcrLanguageProfiles {
         return explicitCjk || detectedCjk
     }
 
+    /** Korean uses a rotatable recogniser profile, not the horizontal-only default V6 profile. */
+    fun prefersKorean(language: String, blocks: List<TextBlock> = emptyList()): Boolean {
+        val code = parse(language).language
+        return code in setOf("ko", "kor", "korean") ||
+            blocks.any { ScriptDetector.detect(it.text) == Script.KOREAN }
+    }
+
     fun profileLabel(language: String, mobileV5: Boolean = false): String {
         val repository = recognitionRepository(language, mobileV5)
         return when {

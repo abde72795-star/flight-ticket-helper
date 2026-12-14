@@ -230,9 +230,6 @@ class AscentAutoOcrEngine(
 // KMK -->
 /** ML Kit lines that PP-OCR reads again, and how its readings are put back among them. */
 internal object DoubtedReading {
-    /** A line is doubted below this confidence, or when stray symbols make up a quarter of its letters. */
-    private const val DOUBT_CONFIDENCE = 0.5f
-
     /** PP-OCR's reading takes a doubted line's place only at this confidence. */
     private const val REPLACE_CONFIDENCE = 0.6f
 
@@ -244,13 +241,16 @@ internal object DoubtedReading {
     class Merged(val lines: List<TextBlock>, val replaced: Int, val added: Int)
 
     fun isDoubted(line: TextBlock): Boolean {
-        val confidence = line.confidence
-        if (confidence != null && confidence.isFinite() && confidence < DOUBT_CONFIDENCE) return true
         val text = line.text
-        if (text.isBlank() || text.any { it.code >= 0x250 && it.code !in 0x2000 until 0x2058 }) return false
+        if (text.isBlank()) return false
+        // Confidence floors are script-specific: Latin is not retried for confidence alone.
+        val floor = UncertainTextDetector.confidenceFloor(ScriptDetector.detect(text))
+        val confidence = line.confidence
+        if (floor > 0f && (confidence == null || !confidence.isFinite() || confidence < floor)) return true
+        if (text.any { it.code >= 0x250 && it.code !in 0x2000 until 0x2058 }) return false
         val letters = text.count { it.isLetter() }
         val symbols = text.count { it in STRAY_SYMBOLS }
-        return symbols > 0 && symbols * 4 >= letters
+        return symbols > 0 && symbols * 4 >= maxOf(1, letters)
     }
 
     /** Whether two boxes cover the same place: the overlap is at least half of the smaller one. */

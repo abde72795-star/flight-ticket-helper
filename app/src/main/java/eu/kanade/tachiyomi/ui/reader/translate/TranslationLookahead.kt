@@ -5,8 +5,9 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -14,70 +15,122 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.injectLazy
 
 /**
- * Keeps a continuous translation reserve ahead of the reader: every remaining page of the active chapter,
- * then the first page of the next chapter. Work already scheduled is allowed to finish when the reader moves;
- * the latest position is queued and handled next. Blank pages are skipped without OCR. Ascent's configured
- * OCR schedule and engine routing remain authoritative.
+ * Keeps a rolling two-page translation reserve ahead of the reader.
+ *
+ * Each pair completes OCR, translation and rendering before the next pair starts. Moving the reader or
+ * hiding it cancels obsolete lookahead work immediately; visible-page work wins through PageOrder/PriorityGate.
+ * Completed page caches remain available for instant back-navigation.
  */
 class TranslationLookahead(
     private val scope: CoroutineScope,
     private val preload: suspend (ReaderChapter) -> Unit,
 ) {
-    private data class Request(val page: ReaderPage, val next: ReaderChapter?)
+    private data class Request(val page: ReaderPage, val next: ReaderChapter?, val generation: Long)
 
     private class Target(val chapter: ReaderChapter, val page: ReaderPage, val index: Int)
 
     private val requests = Channel<Request>(Channel.CONFLATED)
+    private val generation = AtomicLong(0L)
+    private val requestLock = Any()
 
-    /** False while the reader is out of sight: reading ahead waits, so the phone is not kept busy in the background. */
+    /** False while the reader is out of sight: no background OCR or translation should continue. */
     private val visible = MutableStateFlow(true)
     private val preferences: TranslationPreferences by injectLazy()
 
+    @Volatile
+    private var activePass: Job? = null
+
+    @Volatile
+    private var latestRequest: Request? = null
+
     /** Pages that already had their strong reading, as (chapter id, page index). */
-    private val readStrongly = HashSet<Pair<Long?, Int>>()
+    private val readStrongly = ConcurrentHashMap.newKeySet<Pair<Long?, Int>>()
 
     init {
         scope.launch(Dispatchers.IO) {
-            for (request in requests) process(request)
+            for (request in requests) {
+                val pass = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+                    if (request.generation == generation.get() && visible.value) process(request)
+                }
+                synchronized(requestLock) {
+                    activePass = pass
+                    if (request.generation != generation.get() || !visible.value) {
+                        pass.cancel(CancellationException("Lookahead request was superseded"))
+                    }
+                }
+                pass.start()
+                pass.join()
+                synchronized(requestLock) {
+                    if (activePass === pass) activePass = null
+                }
+            }
         }
     }
 
-    /** Pauses or resumes reading ahead; work already started finishes, the next page waits. */
+    /** Pausing cancels active work; resuming starts again from the latest selected page. */
     fun setVisible(value: Boolean) {
-        visible.value = value
+        synchronized(requestLock) {
+            if (visible.value == value) return
+            visible.value = value
+            if (!value) {
+                generation.incrementAndGet()
+                activePass?.cancel(CancellationException("Reader is not visible"))
+            } else {
+                val last = latestRequest ?: return
+                val resumed = last.copy(generation = generation.incrementAndGet())
+                latestRequest = resumed
+                requests.trySend(resumed)
+            }
+        }
     }
 
     fun onPageSelected(page: ReaderPage, next: ReaderChapter?) {
-        PageOrder.moveTo(page.chapter.chapter.id, page.index, next?.chapter?.id)
-        val request = Request(page, next)
-        requests.trySend(request)
+        PageOrder.moveTo(
+            page.chapter.chapter.id,
+            page.index,
+            next?.chapter?.id,
+            seriesId = page.chapter.chapter.manga_id,
+        )
+        synchronized(requestLock) {
+            val previous = latestRequest
+            val sameSelection = previous != null &&
+                previous.page.chapter.chapter.id == page.chapter.chapter.id &&
+                previous.page.index == page.index &&
+                previous.next?.chapter?.id == next?.chapter?.id
+            if (sameSelection) return
+            val request = Request(page, next, generation.incrementAndGet())
+            latestRequest = request
+            activePass?.cancel(CancellationException("Reader moved; reprioritising OCR and translation"))
+            if (visible.value) requests.trySend(request)
+        }
     }
 
     private suspend fun process(request: Request) {
-        // KMK: OCR diagnostics no longer switch reading ahead off; each page keeps its report until it is reached.
-        visible.first { it }
+        currentCoroutineContext().ensureActive()
+        if (!visible.value || request.generation != generation.get()) return
         if (!preferences.enabled().get()) return
         val current = request.page.chapter
         val pages = current.pages ?: return
         val mode = OcrScheduleMode.fromId(preferences.ocrScheduleMode().get())
-        // Work the current chapter's remaining pages in pairs, then reserve the first page of the next chapter.
-        // A new page selection updates PageOrder immediately but never cancels this reserve-building pass.
-        // The conflated channel keeps only the newest position to process after this pass finishes.
-        val here = request.page.index
-        val firstPair = here - here % 2
-        val ahead = (firstPair until pages.size).filter { it > here }.map { false to it }
+        // The selected image belongs to the first pair; it is translated by the visible-page pipeline.
+        // Read only the other member, then advance through complete (two-image) pairs.
+        val aheadPairs = PageOrder.upcomingPairs(request.page.index, pages.size)
+            .map { pair -> pair.map { false to it } }
         val next = if (request.next == null) emptyList() else (0 until NEXT_CHAPTER_PAGES).map { true to it }
-        val pairs = (firstPair until pages.size step 2).map { pairStart ->
-            ahead.filter { (_, index) -> index == pairStart || index == pairStart + 1 }
-        }.filter { it.isNotEmpty() } + next.chunked(PAIR)
+        val pairs = aheadPairs + next.chunked(PAIR)
         for (pair in pairs) {
-            visible.first { it }
+            currentCoroutineContext().ensureActive()
+            if (!visible.value || request.generation != generation.get()) return
             val loaded = coroutineScope {
                 pair.map { (inNext, index) -> async(Dispatchers.IO) {
                     val chapter = if (inNext) request.next else current
@@ -147,26 +200,23 @@ class TranslationLookahead(
     }
 
     /**
-     * Returns once the page has been read: true when it holds text, false when not, null when unknown.
-     * Its translation carries on by itself, so the next page can be read meanwhile.
+     * Completes one page's full pipeline before the pair advances: OCR, translation, erase and render.
+     * This is a child of the active generation, not a detached job, so navigation cancels stale work.
      */
     private suspend fun read(target: Target, level: Int, final: Boolean, quick: Boolean, priority: () -> Int): Outcome {
-        val found = CompletableDeferred<Boolean?>()
         val blank = java.util.concurrent.atomic.AtomicBoolean(false)
-        scope.launch(Dispatchers.IO) {
-            try {
-                val bytes = target.page.stream?.invoke()?.use { it.readBytes() } ?: return@launch
-                val scan = PageTranslationService.Scan(level, final, quick, onBlank = { blank.set(true) }) { found.complete(it) }
-                PageTranslationService.pretranslate(bytes, target.chapter.chapter.manga_id, scan, priority)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                logcat(LogPriority.WARN, e) { "Could not translate an upcoming page" }
-            } finally {
-                found.complete(null)
-            }
+        var found: Boolean? = null
+        return try {
+            val bytes = target.page.stream?.invoke()?.use { it.readBytes() } ?: return Outcome(null, false)
+            val scan = PageTranslationService.Scan(level, final, quick, onBlank = { blank.set(true) }) { found = it }
+            PageTranslationService.pretranslate(bytes, target.chapter.chapter.manga_id, scan, priority)
+            Outcome(found, blank.get())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logcat(LogPriority.WARN, e) { "Could not translate an upcoming page" }
+            Outcome(found, blank.get())
         }
-        return Outcome(found.await(), blank.get())
     }
 
     private suspend fun awaitReady(page: ReaderPage): Boolean {

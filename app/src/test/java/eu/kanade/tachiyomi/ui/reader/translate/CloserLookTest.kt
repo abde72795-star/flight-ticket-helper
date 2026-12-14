@@ -21,6 +21,12 @@ class CloserLookTest {
     }
 
     @Test
+    fun `quick scout confidence override also reviews Latin text`() {
+        UncertainTextDetector.reasons(line("Hello there", 0.72f), "en", 0.85f).isNotEmpty() shouldBe true
+        UncertainTextDetector.reasons(line("Hello there", 0.92f), "en", 0.85f).shouldBeEmpty()
+    }
+
+    @Test
     fun `each script has its own confidence floor`() {
         UncertainTextDetector.reasons(line("안녕하세요", 0.55f), "ko").shouldBeEmpty()
         UncertainTextDetector.reasons(line("안녕하세요", 0.45f), "ko").isNotEmpty() shouldBe true
@@ -33,6 +39,13 @@ class CloserLookTest {
     fun `a lookalike mark after kana is doubted`() {
         UncertainTextDetector.looksMisread("そうだl") shouldBe true
         UncertainTextDetector.looksMisread("そうだー") shouldBe false
+    }
+
+    @Test
+    fun `latin lines with a high stray symbol ratio are doubted`() {
+        UncertainTextDetector.hasSuspiciousSymbolRatio("Hi #world%") shouldBe true
+        UncertainTextDetector.reasons(line("Hi #world%", 0.99f), "en").isNotEmpty() shouldBe true
+        UncertainTextDetector.hasSuspiciousSymbolRatio("Hello there") shouldBe false
     }
 
     @Test
@@ -55,6 +68,7 @@ class CloserLookTest {
         OcrResultResolver.decide(first, "こんにち ほ", 0.5f, Script.JAPANESE) shouldBe CloserLookDecision.AGREED
         OcrResultResolver.decide(first, "は", 0.9f, Script.JAPANESE) shouldBe CloserLookDecision.KEPT
         OcrResultResolver.decide(first, "は", 0.97f, Script.JAPANESE) shouldBe CloserLookDecision.TAKEN
+        OcrResultResolver.decide(line("h", 0.4f), "H", 0.97f, Script.LATIN) shouldBe CloserLookDecision.TAKEN
     }
 
     @Test
@@ -83,8 +97,11 @@ class CloserLookTest {
     }
 
     @Test
-    fun `low confidence and stray symbols mark a line as doubted`() {
-        DoubtedReading.isDoubted(line("ok", 0.4f)) shouldBe true
+    fun `confidence doubt follows the line script while stray symbols apply to Latin`() {
+        DoubtedReading.isDoubted(line("ok", 0.4f)) shouldBe false
+        DoubtedReading.isDoubted(line("안녕하세요", 0.4f)) shouldBe true
+        DoubtedReading.isDoubted(line("こんにちは", 0.55f)) shouldBe true
+        DoubtedReading.isDoubted(line("你好吗", 0.65f)) shouldBe true
         DoubtedReading.isDoubted(line("a#b%", 0.9f)) shouldBe true
         DoubtedReading.isDoubted(line("Hello there", 0.9f)) shouldBe false
     }

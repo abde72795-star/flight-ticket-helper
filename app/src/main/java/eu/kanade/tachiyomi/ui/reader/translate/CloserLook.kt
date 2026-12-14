@@ -33,19 +33,29 @@ internal object UncertainTextDetector {
     }
 
     /** Why [line] is read again; empty means it stands. */
-    fun reasons(line: TextBlock, language: String): List<String> {
+    fun reasons(line: TextBlock, language: String, confidenceFloorOverride: Float? = null): List<String> {
         val text = line.text
-        val floor = confidenceFloor(scriptOf(line, language))
-        if (floor <= 0f || text.isBlank()) return emptyList()
+        val floor = max(confidenceFloor(scriptOf(line, language)), confidenceFloorOverride ?: 0f)
+        if (text.isBlank()) return emptyList()
         val reasons = ArrayList<String>()
         if (looksMisread(text)) reasons += "suspect marks"
         if (suspectBrackets(text)) reasons += "suspect brackets"
+        if (hasSuspiciousSymbolRatio(text)) reasons += "stray symbols"
         val confidence = line.confidence
-        if (confidence == null || !confidence.isFinite() || confidence < floor) {
+        if (floor > 0f && (confidence == null || !confidence.isFinite() || confidence < floor)) {
             reasons += "confidence ${confidence ?: "none"} under $floor"
         }
         return reasons
     }
+
+    /** One stray OCR symbol per four letters or more is suspicious, including in Latin lettering. */
+    fun hasSuspiciousSymbolRatio(text: String): Boolean {
+        val letters = text.count(Char::isLetter)
+        val symbols = text.count { it in STRAY_SYMBOLS }
+        return symbols > 0 && symbols * 4 >= maxOf(1, letters)
+    }
+
+    private const val STRAY_SYMBOLS = "$&@#%^*=+<>|~`_{}[]\\/"
 
     /** A bracket pair whose content is only look-alike marks or stray symbols, which no speech holds. */
     fun suspectBrackets(text: String): Boolean {
@@ -248,7 +258,14 @@ internal object OcrResultResolver {
         val letters = candidate.filter { it.isLetter() }
         if (letters.length < 2) {
             val lone = letters.firstOrNull() ?: return CloserLookDecision.KEPT
-            val readable = ScriptVote.isKana(lone) || ScriptVote.isHangul(lone) || ScriptVote.isHan(lone)
+            val readable = when (script) {
+                Script.LATIN -> ScriptVote.isLatinLetter(lone)
+                Script.JAPANESE -> ScriptVote.isKana(lone) || ScriptVote.isHan(lone)
+                Script.KOREAN -> ScriptVote.isHangul(lone)
+                Script.CHINESE -> ScriptVote.isHan(lone)
+                Script.ARABIC -> ScriptDetector.isArabicCodePoint(lone.code)
+                else -> false
+            }
             if (!readable || confidence < LONE_LETTER_CONFIDENCE) return CloserLookDecision.KEPT
         }
         return CloserLookDecision.TAKEN
@@ -281,6 +298,7 @@ internal class CloserLook(
     private val language: String,
     private val maxPixels: Long,
     private val maxRegions: Int = MAX_REGIONS,
+    private val confidenceFloorOverride: Float? = null,
 ) {
     val entries = ArrayList<CloserLookEntry>()
 
@@ -294,7 +312,7 @@ internal class CloserLook(
         repeat(ROUNDS) {
             val doubtful = result.mapNotNull { line ->
                 if (line.box in asked) return@mapNotNull null
-                UncertainTextDetector.reasons(line, language).takeIf { it.isNotEmpty() }?.let { line to it }
+                UncertainTextDetector.reasons(line, language, confidenceFloorOverride).takeIf { it.isNotEmpty() }?.let { line to it }
             }.take(maxRegions)
             if (doubtful.isEmpty()) return@repeat
             for (item in doubtful) {

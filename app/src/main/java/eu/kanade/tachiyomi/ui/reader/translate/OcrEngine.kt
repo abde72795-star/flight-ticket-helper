@@ -11,11 +11,17 @@ import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+/** Manga/site identity for keeping Auto's script vote isolated between series. */
+internal class OcrScriptScope(val seriesId: Long?) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<OcrScriptScope>
+}
 
 interface OcrEngine {
     /** Identifier and version, part of the cache key. */
@@ -120,23 +126,23 @@ class MlKitOcrEngine : OcrEngine {
             emptyList()
         }
         val known = ScriptVote.scriptFor(sourceLanguage)
+        val seriesId = currentCoroutineContext()[OcrScriptScope]?.seriesId
         if (known != null) {
             ask(known)
         } else {
-            // Ascent's script vote: Latin first; a CJK recogniser is asked only when the reading gives a reason.
-            val settled = ScriptVote.settled()
+            // Reuse this manga's settled script only; weak pages reopen its vote.
+            val settled = ScriptVote.settled(seriesId)
             if (settled != null) {
-                // The page script settled on earlier pages; this reading must bear it out, or the vote is held again.
                 val reading = ask(settled)
                 if (reading.size >= ScriptVote.MIN_LINES) {
-                    ScriptVote.record(settled)
+                    ScriptVote.record(seriesId, settled)
                 } else {
-                    ScriptVote.forget()
+                    ScriptVote.forget(seriesId)
                     candidates.clear()
-                    vote { ask(it) }
+                    vote(seriesId) { ask(it) }
                 }
             } else {
-                vote { ask(it) }
+                vote(seriesId) { ask(it) }
             }
         }
         // KMK <--
@@ -154,29 +160,29 @@ class MlKitOcrEngine : OcrEngine {
 
     // KMK -->
     /** Latin first; then the Japanese, Chinese and Korean packs one by one, only while the evidence points there. */
-    private suspend fun vote(ask: suspend (Script) -> List<ScriptReading>) {
+    private suspend fun vote(seriesId: Long?, ask: suspend (Script) -> List<ScriptReading>) {
         val latin = ask(Script.LATIN)
         val latinLetters = latin.sumOf { r -> r.block.text.count { ScriptVote.isLatinLetter(it) } }
         if (latinLetters >= ScriptVote.LATIN_EVIDENCE) {
-            ScriptVote.record(Script.LATIN)
+            ScriptVote.record(seriesId, Script.LATIN)
             return
         }
         val japanese = ask(Script.JAPANESE)
         val kana = japanese.sumOf { r -> r.block.text.count { ScriptVote.isKana(it) } }
         val han = japanese.sumOf { r -> r.block.text.count { ScriptVote.isHan(it) } }
         if (kana >= ScriptVote.CJK_EVIDENCE) {
-            ScriptVote.record(Script.JAPANESE)
+            ScriptVote.record(seriesId, Script.JAPANESE)
             return
         }
         if (han >= ScriptVote.CJK_EVIDENCE) {
             // Han without kana: the Chinese pack reads it better.
             ask(Script.CHINESE)
-            ScriptVote.record(Script.CHINESE)
+            ScriptVote.record(seriesId, Script.CHINESE)
             return
         }
         val korean = ask(Script.KOREAN)
         val hangul = korean.sumOf { r -> r.block.text.count { ScriptVote.isHangul(it) } }
-        if (hangul >= ScriptVote.CJK_EVIDENCE) ScriptVote.record(Script.KOREAN) else ScriptVote.forget()
+        if (hangul >= ScriptVote.CJK_EVIDENCE) ScriptVote.record(seriesId, Script.KOREAN) else ScriptVote.forget(seriesId)
     }
     // KMK <--
 
@@ -243,40 +249,50 @@ private suspend fun Task<Text>.await(): Text = suspendCancellableCoroutine { con
 }
 
 // KMK -->
-/** The page script the recognisers settle on, remembered across pages as Ascent does (three in a row). */
+/** The page script, settled independently per manga after three consecutive pages. */
 internal object ScriptVote {
     const val LATIN_EVIDENCE = 12
     const val CJK_EVIDENCE = 4
     const val MIN_LINES = 3
     private const val SETTLE_AFTER = 3
+    private const val MAX_SERIES = 32
 
-    private var lastScript: Script? = null
-    private var streak = 0
+    private data class VoteState(var lastScript: Script? = null, var streak: Int = 0)
+    private val states = LinkedHashMap<Long?, VoteState>()
 
-    /** The script to read with, once [SETTLE_AFTER] pages in a row agreed; null while it is still being voted. */
+    private fun state(seriesId: Long?): VoteState =
+        states.getOrPut(seriesId) { VoteState() }.also {
+            while (states.size > MAX_SERIES) {
+                val iterator = states.entries.iterator()
+                if (iterator.hasNext()) states.remove(iterator.next().key) else break
+            }
+        }
+
+    /** Latin is also a valid settled script; it must not trigger four recognisers on every later page. */
     @Synchronized
-    fun settled(): Script? = lastScript?.takeIf { streak >= SETTLE_AFTER && it != Script.LATIN }
+    fun settled(seriesId: Long?): Script? =
+        states[seriesId]?.takeIf { it.streak >= SETTLE_AFTER }?.lastScript
 
     @Synchronized
-    fun record(script: Script) {
-        if (script == lastScript) streak++ else {
-            lastScript = script
-            streak = 1
+    fun record(seriesId: Long?, script: Script) {
+        val vote = state(seriesId)
+        if (script == vote.lastScript) vote.streak++ else {
+            vote.lastScript = script
+            vote.streak = 1
         }
     }
 
     @Synchronized
-    fun forget() {
-        lastScript = null
-        streak = 0
+    fun forget(seriesId: Long?) {
+        states.remove(seriesId)
     }
 
     /** The recogniser a chosen language needs, or null for Auto, where the vote decides. */
     fun scriptFor(language: String): Script? = when (language.substringBefore('-').substringBefore('_').lowercase()) {
         TranslationLanguages.AUTO, "" -> null
-        "ja" -> Script.JAPANESE
-        "ko" -> Script.KOREAN
-        "zh" -> Script.CHINESE
+        "ja", "jpn", "japan" -> Script.JAPANESE
+        "ko", "kor", "korean" -> Script.KOREAN
+        "zh", "cmn", "yue", "ch", "chinese" -> Script.CHINESE
         else -> Script.LATIN
     }
 

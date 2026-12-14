@@ -29,6 +29,15 @@ class PageOrderTest {
     }
 
     @Test
+    fun `future pairs include the selected page and only queue its unseen partner`() {
+        PageOrder.upcomingPairs(0, 6) shouldBe listOf(listOf(1), listOf(2, 3), listOf(4, 5))
+        PageOrder.upcomingPairs(1, 6) shouldBe listOf(listOf(2, 3), listOf(4, 5))
+        PageOrder.upcomingPairs(2, 6) shouldBe listOf(listOf(3), listOf(4, 5))
+        PageOrder.upcomingPairs(5, 6) shouldBe emptyList()
+        PageOrder.upcomingPairs(-1, 3) shouldBe listOf(listOf(0, 1), listOf(2))
+    }
+
+    @Test
     fun `look ahead continues into the next chapter`() {
         PageOrder.upcoming(2, 10) shouldBe (3..7).map { false to it }
         PageOrder.upcoming(8, 10) shouldBe listOf(false to 9) + (0..3).map { true to it }
