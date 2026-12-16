@@ -93,7 +93,13 @@ class BalloonFieldTest {
                                     }
                                 }
                             }
-                            val c = if (edge) black else if (inside) fill(y) else base
+                            val c = if (edge) {
+                                black
+                            } else if (inside) {
+                                fill(y)
+                            } else {
+                                base
+                            }
                             r += (c shr 16) and 255
                             g += (c shr 8) and 255
                             b += c and 255
