@@ -20,6 +20,7 @@ on:
       - claude/ascent-background-inpaint-ci
       - claude/ascent-reading-levels
       - claude/batch-tiers-400-700-1500
+      - claude/balloon-field-ascent
       - ascent/checkmate-ocr-routing
       - ascent/checkmate-ocr-completion
     paths:
