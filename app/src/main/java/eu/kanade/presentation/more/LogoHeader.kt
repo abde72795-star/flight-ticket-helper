@@ -13,8 +13,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.R
 
-@Composable
 // Uses Shinpo's own artwork; Bandrs assets belong to a separate app variant.
+@Composable
 fun LogoHeader() {
     Column(
         modifier = Modifier.fillMaxWidth(),

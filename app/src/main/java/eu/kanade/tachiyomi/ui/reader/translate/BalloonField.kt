@@ -157,7 +157,9 @@ internal class BalloonField private constructor(
             if (size == a.size) a = a.copyOf(size * 2)
             a[size++] = v
         }
-        fun clear() { size = 0 }
+        fun clear() {
+            size = 0
+        }
     }
 
     // ---- public API --------------------------------------------------------------------------------------------
@@ -201,22 +203,32 @@ internal class BalloonField private constructor(
         fun take(x: Int, y: Int) {
             if (x < 0 || y < 0 || x >= width || y >= height) return
             val c = src[y * width + x]
-            rs.add((c shr 16) and 255); gs.add((c shr 8) and 255); bs.add(c and 255)
+            rs.add((c shr 16) and 255)
+            gs.add((c shr 8) and 255)
+            bs.add(c and 255)
         }
         val sx = max(1, (r - l) / 24)
         val sy = max(1, (b - t) / 12)
         var x = l
         while (x < r) {
-            for (k in 1..3) { take(x, t - k); take(x, b + k - 1) }
+            for (k in 1..3) {
+                take(x, t - k)
+                take(x, b + k - 1)
+            }
             x += sx
         }
         var y = t
         while (y < b) {
-            for (k in 1..3) { take(l - k, y); take(r + k - 1, y) }
+            for (k in 1..3) {
+                take(l - k, y)
+                take(r + k - 1, y)
+            }
             y += sy
         }
         if (rs.isEmpty()) return -1
-        rs.sort(); gs.sort(); bs.sort()
+        rs.sort()
+        gs.sort()
+        bs.sort()
         val m = rs.size / 2
         return (0xFF shl 24) or (rs[m] shl 16) or (gs[m] shl 8) or bs[m]
     }
@@ -273,7 +285,10 @@ internal class BalloonField private constructor(
             val c = pix(samples[i])
             val bin = (((c shr 16) and 255) shr 4 shl 8) or (((c shr 8) and 255) shr 4 shl 4) or ((c and 255) shr 4)
             val v = ++bins[bin]
-            if (v > best) { best = v; bestBin = bin }
+            if (v > best) {
+                best = v
+                bestBin = bin
+            }
         }
         var ref = 0
         if (best >= ns * 0.42) {
@@ -324,13 +339,25 @@ internal class BalloonField private constructor(
         fun rowOk(y: Int, a: Int, c: Int): Boolean = (0..10).all { inside(a + (c - a) * it / 10, y) }
         fun colOk(x: Int, a: Int, c: Int): Boolean = (0..10).all { inside(x, a + (c - a) * it / 10) }
         var grown = 0
-        while (grown < limit && colOk(l - step, t, b)) { l -= step; grown += step }
+        while (grown < limit && colOk(l - step, t, b)) {
+            l -= step
+            grown += step
+        }
         grown = 0
-        while (grown < limit && colOk(r + step, t, b)) { r += step; grown += step }
+        while (grown < limit && colOk(r + step, t, b)) {
+            r += step
+            grown += step
+        }
         grown = 0
-        while (grown < limit && rowOk(t - step, l, r)) { t -= step; grown += step }
+        while (grown < limit && rowOk(t - step, l, r)) {
+            t -= step
+            grown += step
+        }
         grown = 0
-        while (grown < limit && rowOk(b + step, l, r)) { b += step; grown += step }
+        while (grown < limit && rowOk(b + step, l, r)) {
+            b += step
+            grown += step
+        }
         return Box(l * scale, t * scale, r * scale, b * scale)
     }
 
@@ -364,7 +391,10 @@ internal class BalloonField private constructor(
             var ok = true
             loop@ for (yy in max(0, y - rho)..min(height - 1, y + rho)) {
                 for (xx in max(0, x - rho)..min(width - 1, x + rho)) {
-                    if (!likeCore(yy * width + xx)) { ok = false; break@loop }
+                    if (!likeCore(yy * width + xx)) {
+                        ok = false
+                        break@loop
+                    }
                 }
             }
             cacheState[i] = if (ok) 1 else 2
@@ -423,10 +453,22 @@ internal class BalloonField private constructor(
         fun grow(i: Int) {
             val x = i % width
             val y = i / width
-            if (x > 0 && admit(i - 1, i)) { mark[i - 1] = true; touched[tn++] = i - 1 }
-            if (x < width - 1 && admit(i + 1, i)) { mark[i + 1] = true; touched[tn++] = i + 1 }
-            if (y > 0 && admit(i - width, i)) { mark[i - width] = true; touched[tn++] = i - width }
-            if (y < height - 1 && admit(i + width, i)) { mark[i + width] = true; touched[tn++] = i + width }
+            if (x > 0 && admit(i - 1, i)) {
+                mark[i - 1] = true
+                touched[tn++] = i - 1
+            }
+            if (x < width - 1 && admit(i + 1, i)) {
+                mark[i + 1] = true
+                touched[tn++] = i + 1
+            }
+            if (y > 0 && admit(i - width, i)) {
+                mark[i - width] = true
+                touched[tn++] = i - width
+            }
+            if (y < height - 1 && admit(i + width, i)) {
+                mark[i + width] = true
+                touched[tn++] = i + width
+            }
         }
 
         while (head < tn) {
@@ -446,7 +488,10 @@ internal class BalloonField private constructor(
                 if (v > maxV) maxV = v
             }
             grow(i)
-            if (tn > cap) { escaped = true; break }
+            if (tn > cap) {
+                escaped = true
+                break
+            }
         }
 
         // SHINOBU: restore the rim that the clearance test took away, at most rho pixels (8-connected).
@@ -460,28 +505,33 @@ internal class BalloonField private constructor(
                     val i = touched[k]
                     val x = i % width
                     val y = i / width
-                    for (dy in -1..1) for (dx in -1..1) {
-                        if (dx == 0 && dy == 0) continue
-                        val xx = x + dx
-                        val yy = y + dy
-                        if (xx < 0 || yy < 0 || xx >= width || yy >= height) continue
-                        val j = yy * width + xx
-                        if (mark[j] || owner[j] >= 0 || !likeCore(j)) continue
-                        if (distance(soft[j], ref) > TOLERANCE && distance(soft[j], soft[i]) > STEP) continue
-                        if (tn > cap) { escaped = true; break }
-                        mark[j] = true
-                        touched[tn++] = j
-                        if (xx < minX) minX = xx
-                        if (xx > maxX) maxX = xx
-                        if (yy < minY) minY = yy
-                        if (yy > maxY) maxY = yy
-                        if (tilted) {
-                            val u = yy * sn + xx * cs
-                            val v = yy * cs - xx * sn
-                            if (u < minU) minU = u
-                            if (u > maxU) maxU = u
-                            if (v < minV) minV = v
-                            if (v > maxV) maxV = v
+                    for (dy in -1..1) {
+                        for (dx in -1..1) {
+                            if (dx == 0 && dy == 0) continue
+                            val xx = x + dx
+                            val yy = y + dy
+                            if (xx < 0 || yy < 0 || xx >= width || yy >= height) continue
+                            val j = yy * width + xx
+                            if (mark[j] || owner[j] >= 0 || !likeCore(j)) continue
+                            if (distance(soft[j], ref) > TOLERANCE && distance(soft[j], soft[i]) > STEP) continue
+                            if (tn > cap) {
+                                escaped = true
+                                break
+                            }
+                            mark[j] = true
+                            touched[tn++] = j
+                            if (xx < minX) minX = xx
+                            if (xx > maxX) maxX = xx
+                            if (yy < minY) minY = yy
+                            if (yy > maxY) maxY = yy
+                            if (tilted) {
+                                val u = yy * sn + xx * cs
+                                val v = yy * cs - xx * sn
+                                if (u < minU) minU = u
+                                if (u > maxU) maxU = u
+                                if (v < minV) minV = v
+                                if (v > maxV) maxV = v
+                            }
                         }
                     }
                 }
@@ -548,8 +598,14 @@ internal class BalloonField private constructor(
             seen[i] = true
             stack.add(i)
         }
-        for (x in 0 until fw) { push(x); push((fh - 1) * fw + x) }
-        for (y in 0 until fh) { push(y * fw); push(y * fw + fw - 1) }
+        for (x in 0 until fw) {
+            push(x)
+            push((fh - 1) * fw + x)
+        }
+        for (y in 0 until fh) {
+            push(y * fw)
+            push(y * fw + fw - 1)
+        }
         while (stack.size > 0) {
             val i = stack.a[--stack.size]
             val x = i % fw
@@ -570,7 +626,10 @@ internal class BalloonField private constructor(
             seen[start] = true
             comp.add(start)
             var k = 0
-            var hx0 = fw; var hx1 = 0; var hy0 = fh; var hy1 = 0
+            var hx0 = fw
+            var hx1 = 0
+            var hy0 = fh
+            var hy1 = 0
             var touchesOwned = false
             while (k < comp.size) {
                 val i = comp.a[k++]
@@ -581,10 +640,22 @@ internal class BalloonField private constructor(
                 if (y < hy0) hy0 = y
                 if (y > hy1) hy1 = y
                 if (owner[(frame.top + y) * width + frame.left + x] >= 0) touchesOwned = true
-                if (x > 0 && !seen[i - 1] && !fill[i - 1]) { seen[i - 1] = true; comp.add(i - 1) }
-                if (x < fw - 1 && !seen[i + 1] && !fill[i + 1]) { seen[i + 1] = true; comp.add(i + 1) }
-                if (y > 0 && !seen[i - fw] && !fill[i - fw]) { seen[i - fw] = true; comp.add(i - fw) }
-                if (y < fh - 1 && !seen[i + fw] && !fill[i + fw]) { seen[i + fw] = true; comp.add(i + fw) }
+                if (x > 0 && !seen[i - 1] && !fill[i - 1]) {
+                    seen[i - 1] = true
+                    comp.add(i - 1)
+                }
+                if (x < fw - 1 && !seen[i + 1] && !fill[i + 1]) {
+                    seen[i + 1] = true
+                    comp.add(i + 1)
+                }
+                if (y > 0 && !seen[i - fw] && !fill[i - fw]) {
+                    seen[i - fw] = true
+                    comp.add(i - fw)
+                }
+                if (y < fh - 1 && !seen[i + fw] && !fill[i + fw]) {
+                    seen[i + fw] = true
+                    comp.add(i + fw)
+                }
             }
             val w = hx1 - hx0 + 1
             val h = hy1 - hy0 + 1
@@ -611,7 +682,10 @@ internal class BalloonField private constructor(
 
         // own the pixels, and take the paper colour from the original fill
         val id = balloonList.size
-        var sr = 0L; var sg = 0L; var sb = 0L; var sc = 0L
+        var sr = 0L
+        var sg = 0L
+        var sb = 0L
+        var sc = 0L
         for (y in 0 until fh) {
             val row = (frame.top + y) * width + frame.left
             for (x in 0 until fw) {
@@ -621,7 +695,10 @@ internal class BalloonField private constructor(
                     owner[row + x] = id.toShort()
                     if (wasFill) {
                         val c = src[row + x]
-                        sr += (c shr 16) and 255; sg += (c shr 8) and 255; sb += c and 255; sc++
+                        sr += (c shr 16) and 255
+                        sg += (c shr 8) and 255
+                        sb += c and 255
+                        sc++
                     }
                 }
             }
@@ -637,7 +714,12 @@ internal class BalloonField private constructor(
         for (y in 0 until fh) {
             var first = -1
             var last = -1
-            for (x in 0 until fw) if (fill[y * fw + x]) { if (first < 0) first = x; last = x }
+            for (x in 0 until fw) {
+                if (fill[y * fw + x]) {
+                    if (first < 0) first = x
+                    last = x
+                }
+            }
             if (first >= 0) for (x in first..last) hull[y * fw + x] = true
         }
         if (carved != null) for (i in 0 until cells) if (carved[i]) hull[i] = false
@@ -667,9 +749,11 @@ internal class BalloonField private constructor(
                 ratio <= 30f -> 1f
                 else -> (1f - (ratio - 30f) / 30f).coerceIn(0.2f, 1f)
             }
-            confidence = (0.45f * ((outline - 0.30f) / 0.60f).coerceIn(0f, 1f) +
-                0.30f * ((solidity - 0.50f) / 0.40f).coerceIn(0f, 1f) +
-                0.15f * sizeTerm + 0.10f * cover).coerceIn(0f, 1f)
+            confidence = (
+                0.45f * ((outline - 0.30f) / 0.60f).coerceIn(0f, 1f) +
+                    0.30f * ((solidity - 0.50f) / 0.40f).coerceIn(0f, 1f) +
+                    0.15f * sizeTerm + 0.10f * cover
+                ).coerceIn(0f, 1f)
         }
         val balloon = Balloon(
             id,
@@ -689,24 +773,44 @@ internal class BalloonField private constructor(
         var total = 0
         var covered = 0
         val reach = 4
-        for (y in 0 until fh) for (x in 0 until fw) {
-            if (!fill[y * fw + x]) continue
-            for (d in 0..3) {
-                val dx = if (d == 0) -1 else if (d == 1) 1 else 0
-                val dy = if (d == 2) -1 else if (d == 3) 1 else 0
-                if (inFill(x + dx, y + dy)) continue
-                var onImage = true
-                var hit = false
-                for (k in 1..reach) {
-                    val px = frame.left + x + dx * k
-                    val py = frame.top + y + dy * k
-                    if (px < 0 || py < 0 || px >= width || py >= height) { onImage = false; break }
-                    val i = py * width + px
-                    if (edge[i] >= EDGE_BARRIER / 2 || luma(soft[i]) <= paper - 60) { hit = true; break }
+        for (y in 0 until fh) {
+            for (x in 0 until fw) {
+                if (!fill[y * fw + x]) continue
+                for (d in 0..3) {
+                    val dx = if (d == 0) {
+                        -1
+                    } else if (d == 1) {
+                        1
+                    } else {
+                        0
+                    }
+                    val dy = if (d == 2) {
+                        -1
+                    } else if (d == 3) {
+                        1
+                    } else {
+                        0
+                    }
+                    if (inFill(x + dx, y + dy)) continue
+                    var onImage = true
+                    var hit = false
+                    for (k in 1..reach) {
+                        val px = frame.left + x + dx * k
+                        val py = frame.top + y + dy * k
+                        if (px < 0 || py < 0 || px >= width || py >= height) {
+                            onImage = false
+                            break
+                        }
+                        val i = py * width + px
+                        if (edge[i] >= EDGE_BARRIER / 2 || luma(soft[i]) <= paper - 60) {
+                            hit = true
+                            break
+                        }
+                    }
+                    if (!onImage) continue
+                    total++
+                    if (hit) covered++
                 }
-                if (!onImage) continue
-                total++
-                if (hit) covered++
             }
         }
         return if (total == 0) 1f else covered.toFloat() / total
@@ -737,23 +841,37 @@ internal class BalloonField private constructor(
     }
 
     private fun medianOfBin(samples: IntArray, ns: Int, bin: Int): Int {
-        val rs = ArrayList<Int>(); val gs = ArrayList<Int>(); val bs = ArrayList<Int>()
+        val rs = ArrayList<Int>()
+        val gs = ArrayList<Int>()
+        val bs = ArrayList<Int>()
         for (i in 0 until ns) {
             val c = pix(samples[i])
-            if (binOf(c) == bin) { rs.add((c shr 16) and 255); gs.add((c shr 8) and 255); bs.add(c and 255) }
+            if (binOf(c) == bin) {
+                rs.add((c shr 16) and 255)
+                gs.add((c shr 8) and 255)
+                bs.add(c and 255)
+            }
         }
-        rs.sort(); gs.sort(); bs.sort()
+        rs.sort()
+        gs.sort()
+        bs.sort()
         val m = rs.size / 2
         return (0xFF shl 24) or (rs[m] shl 16) or (gs[m] shl 8) or bs[m]
     }
 
     private fun medianOf(samples: IntArray, ns: Int): Int {
-        val rs = IntArray(ns); val gs = IntArray(ns); val bs = IntArray(ns)
+        val rs = IntArray(ns)
+        val gs = IntArray(ns)
+        val bs = IntArray(ns)
         for (i in 0 until ns) {
             val c = pix(samples[i])
-            rs[i] = (c shr 16) and 255; gs[i] = (c shr 8) and 255; bs[i] = c and 255
+            rs[i] = (c shr 16) and 255
+            gs[i] = (c shr 8) and 255
+            bs[i] = c and 255
         }
-        rs.sort(); gs.sort(); bs.sort()
+        rs.sort()
+        gs.sort()
+        bs.sort()
         return (0xFF shl 24) or (rs[ns / 2] shl 16) or (gs[ns / 2] shl 8) or bs[ns / 2]
     }
 
@@ -882,7 +1000,13 @@ internal class BalloonField private constructor(
             for (y in 0 until h) {
                 var first = -1
                 var last = -1
-                for (x in 0 until w) if (mask[y * w + x]) { count++; if (first < 0) first = x; last = x }
+                for (x in 0 until w) {
+                    if (mask[y * w + x]) {
+                        count++
+                        if (first < 0) first = x
+                        last = x
+                    }
+                }
                 if (first >= 0) {
                     xs.add(intArrayOf(first, y))
                     xs.add(intArrayOf(last + 1, y + 1))

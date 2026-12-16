@@ -30,9 +30,11 @@ class PageRendererStyleTest {
         val blue = 0xFF1E5AD2.toInt()
         val pixels = IntArray(24 * 24) { white }
         // A dark outline surrounds a blue fill. The extracted colour must come from the fill.
-        for (y in 4 until 20) for (x in 4 until 20) {
-            val border = x < 6 || x >= 18 || y < 6 || y >= 18
-            pixels[y * 24 + x] = if (border) black else blue
+        for (y in 4 until 20) {
+            for (x in 4 until 20) {
+                val border = x < 6 || x >= 18 || y < 6 || y >= 18
+                pixels[y * 24 + x] = if (border) black else blue
+            }
         }
 
         PageRenderer.sampleInkPixels(pixels, 24, 24, white) shouldBe blue

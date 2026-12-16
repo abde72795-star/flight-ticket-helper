@@ -31,10 +31,14 @@ class NcnnPaddleOcrEngine(
 
     private val modelDirectory = File(context.applicationContext.filesDir, "ocr-models/ppocrv5-ncnn")
     private val memoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     @Volatile private var ready = false
+
     @Volatile private var nativeFailure: String? = null
+
     @Volatile private var retryAtMs = 0L
     private var retryDelayMs = INITIAL_RETRY_DELAY_MS
+
     @Volatile private var lastUseAtMs = SystemClock.elapsedRealtime()
 
     init {
@@ -50,8 +54,10 @@ class NcnnPaddleOcrEngine(
                     if (
                         level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
                         level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
-                        (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW &&
-                            SystemClock.elapsedRealtime() - lastUseAtMs > 30_000L)
+                        (
+                            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW &&
+                                SystemClock.elapsedRealtime() - lastUseAtMs > 30_000L
+                            )
                     ) {
                         scheduleNativeRelease("onTrimMemory($level)")
                     }
@@ -114,7 +120,9 @@ class NcnnPaddleOcrEngine(
             val safe = if (bitmap.config == Bitmap.Config.HARDWARE) {
                 bitmap.copy(Bitmap.Config.ARGB_8888, false)
                     ?: throw PageTranslationException("Could not copy the hardware bitmap for NCNN OCR.")
-            } else bitmap
+            } else {
+                bitmap
+            }
             try {
                 val rows = synchronized(this@NcnnPaddleOcrEngine) {
                     if (!ensureReady()) {

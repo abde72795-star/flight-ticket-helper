@@ -201,7 +201,9 @@ class MlKitOcrEngine : OcrEngine {
             .takeIf { it.isNotEmpty() }?.average()?.toFloat() ?: 0.5f
         val verticalBonus = if (script == Script.CHINESE || script == Script.JAPANESE) {
             blocks.count { it.box.height() >= 24 && it.box.height() > it.box.width() * 1.2f } * 1.5f
-        } else 0f
+        } else {
+            0f
+        }
         return matchingChars + confidence * 0.5f + verticalBonus
     }
 
@@ -268,12 +270,21 @@ internal object ScriptVote {
     @Synchronized
     fun record(seriesId: Long?, script: Script) {
         val state = states.getOrPut(seriesId) { State() }
-        if (script == state.lastScript) state.streak++ else {
+        if (script == state.lastScript) {
+            state.streak++
+        } else {
             state.lastScript = script
             state.streak = 1
         }
         // Keep the process-wide vote cache small when a reader opens many different series.
-        while (states.size > 64) states.entries.iterator().run { if (hasNext()) { next(); remove() } }
+        while (states.size > 64) {
+            states.entries.iterator().run {
+                if (hasNext()) {
+                    next()
+                    remove()
+                }
+            }
+        }
     }
 
     @Synchronized

@@ -192,10 +192,11 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                 onPick = { prefs.ocrScheduleMode().set(it) },
             )
             Text(
-                if (ocrScheduleMode == OcrScheduleMode.HYBRID_LOOKAHEAD.id)
+                if (ocrScheduleMode == OcrScheduleMode.HYBRID_LOOKAHEAD.id) {
                     "الصفحة الحالية تُقرأ بالمحرك الدقيق. الصفحات القادمة تُفحص سريعاً في الخلفية، وأي صفحة لا يظهر فيها نص تُعاد قراءتها بالدقيق."
-                else
-                    "أول صفحتين من كل فصل تستخدمان القراءة السريعة، وبقية الصفحات تستخدم محرك OCR الدقيق.",
+                } else {
+                    "أول صفحتين من كل فصل تستخدمان القراءة السريعة، وبقية الصفحات تستخدم محرك OCR الدقيق."
+                },
                 color = Color.LightGray,
                 fontSize = 12.sp,
             )

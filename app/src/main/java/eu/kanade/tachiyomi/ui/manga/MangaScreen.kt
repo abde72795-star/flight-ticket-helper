@@ -8,11 +8,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.ui.Alignment
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -289,202 +289,202 @@ class MangaScreen(
         // KMK <--
 
         Box(Modifier.fillMaxSize()) {
-        MangaScreen(
-            state = successState,
-            snackbarHostState = screenModel.snackbarHostState,
-            nextUpdate = successState.manga.expectedNextUpdate,
-            isTabletUi = isTabletUi(),
-            chapterSwipeStartAction = screenModel.chapterSwipeStartAction,
-            chapterSwipeEndAction = screenModel.chapterSwipeEndAction,
-            navigateUp = navigator::pop,
-            onChapterClicked = { openChapter(context, it) },
-            onDownloadChapter = screenModel::runChapterDownloadActions.takeIf { !successState.source.isLocalOrStub() },
-            onAddToLibraryClicked = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                screenModel.toggleFavorite()
-            },
-            // SY -->
-            onWebViewClicked = {
-                if (successState.mergedData == null) {
-                    openMangaInWebView(
-                        navigator,
-                        screenModel.manga,
-                        screenModel.source,
-                    )
-                } else {
-                    mergedMangaAction(
-                        context,
-                        navigator,
-                        successState.mergedData,
-                        // KMK -->
-                        action = { _, nav, manga, source -> openMangaInWebView(nav, manga, source) },
-                        titleRes = MR.strings.action_open_in_web_view,
-                        // KMK <--
-                    )
-                }
-            }.takeIf { isHttpSource },
-            // SY <--
-            onWebViewLongClicked = {
-                // KMK -->
-                if (successState.mergedData == null) {
-                    // KMK <--
-                    copyMangaUrl(
-                        context,
-                        screenModel.manga,
-                        screenModel.source,
-                    )
-                    // KMK -->
-                } else {
-                    mergedMangaAction(
-                        context,
-                        navigator,
-                        successState.mergedData,
-                        action = { ctx, _, manga, source -> copyMangaUrl(ctx, manga, source) },
-                        titleRes = MR.strings.action_copy_link,
-                    )
-                    // KMK <--
-                }
-            }.takeIf { isHttpSource },
-            onTrackingClicked = {
-                if (!successState.hasLoggedInTrackers) {
-                    navigator.push(SettingsScreen(SettingsScreen.Destination.Tracking))
-                } else {
-                    screenModel.showTrackDialog()
-                }
-            },
-            onTagSearch = { scope.launch { performGenreSearch(navigator, it, screenModel.source!!) } },
-            onFilterButtonClicked = screenModel::showSettingsDialog,
-            onRefresh = screenModel::fetchAllFromSource,
-            onContinueReading = { continueReading(context, screenModel.getNextUnreadChapter()) },
-            onSearch = { query, global -> scope.launch { performSearch(navigator, query, global) } },
-            // KMK -->
-            librarySearch = { query ->
-                scope.launch { performSearch(navigator, query, global = false, library = true) }
-            },
-            // KMK <--
-            onCoverClicked = screenModel::showCoverDialog,
-            onShareClicked = {
-                // KMK -->
-                if (successState.mergedData == null) {
-                    // KMK <--
-                    shareManga(context, screenModel.manga, screenModel.source)
-                    // KMK -->
-                } else {
-                    mergedMangaAction(
-                        context,
-                        navigator,
-                        successState.mergedData,
-                        action = { ctx, _, manga, source -> shareManga(ctx, manga, source) },
-                        titleRes = MR.strings.action_share,
-                    )
-                    // KMK <--
-                }
-            }.takeIf { isHttpSource },
-            onDownloadActionClicked = screenModel::runDownloadAction.takeIf { !successState.source.isLocalOrStub() },
-            onEditCategoryClicked = screenModel::showChangeCategoryDialog.takeIf { successState.manga.favorite },
-            onEditFetchIntervalClicked = screenModel::showSetFetchIntervalDialog.takeIf {
-                successState.manga.favorite
-            },
-            onMigrateClicked = {
-                navigator.push(MigrationConfigScreen(successState.manga.id))
-            }.takeIf { successState.manga.favorite },
-            // SY -->
-            previewsRowCount = successState.previewsRowCount,
-            onMetadataViewerClicked = {
-                openMetadataViewer(
-                    navigator,
-                    successState.manga,
-                    // KMK -->
-                    successState.seedColor,
-                    // KMK <--
-                )
-            },
-            onEditInfoClicked = screenModel::showEditMangaInfoDialog,
-            onRecommendClicked = {
-                openRecommends(navigator, screenModel.source?.getMainSource(), successState.manga)
-            },
-            onMergedSettingsClicked = screenModel::showEditMergedSettingsDialog,
-            onMergeClicked = { openSmartSearch(navigator, successState.manga) },
-            onMergeWithAnotherClicked = {
-                mergeWithAnother(navigator, context, successState.manga, screenModel::smartSearchMerge)
-            },
-            onOpenPagePreview = { page ->
-                openPagePreview(context, successState.chapters.minByOrNull { it.chapter.sourceOrder }?.chapter, page)
-            },
-            onMorePreviewsClicked = { openMorePagePreviews(navigator, successState.manga) },
-            // SY <--
-            onEditNotesClicked = { navigator.push(MangaNotesScreen(manga = successState.manga)) },
-            onMultiBookmarkClicked = screenModel::bookmarkChapters,
-            onMultiMarkAsReadClicked = screenModel::markChaptersRead,
-            onMarkPreviousAsReadClicked = screenModel::markPreviousChapterRead,
-            onMultiDeleteClicked = screenModel::showDeleteChapterDialog,
-            onChapterSwipe = screenModel::chapterSwipe,
-            onChapterSelected = screenModel::toggleSelection,
-            onAllChapterSelected = screenModel::toggleAllSelection,
-            onInvertSelection = screenModel::invertSelection,
-            // KMK -->
-            getMangaState = { screenModel.getManga(initialManga = it) },
-            onClickSourceSettingsClicked = {
-                when {
-                    successState.source.isEhBasedSource() && isHentaiEnabled ->
-                        navigator.push(SettingsEhScreen)
-                    successState.source.anyIs<ConfigurableSource>() ->
-                        navigator.push(SourcePreferencesScreen(successState.source.id))
-                    else -> {}
-                }
-            }.takeIf { isConfigurableSource },
-            onClearManga = { screenModel.showClearMangaDialog() },
-            onOpenMangaFolder = {
-                if (successState.mergedData == null) {
-                    screenModel.openMangaFolder(screenModel.source, screenModel.manga)
-                } else {
-                    mergedMangaAction(
-                        context,
-                        navigator,
-                        successState.mergedData,
-                        action = { _, _, manga, source -> screenModel.openMangaFolder(source, manga) },
-                        titleRes = KMR.strings.action_open_folder,
-                    )
-                }
-            }
-                .takeIf { successState.source !is StubSource },
-            onRelatedMangasScreenClick = {
-                if (successState.isRelatedMangasFetched == null) {
-                    scope.launchIO { screenModel.fetchRelatedMangasFromSource(onDemand = true) }
-                }
-                showRelatedMangasScreen()
-            },
-            onRelatedMangaClick = { navigator.push(MangaScreen(it.id, true)) },
-            onRelatedMangaLongClick = { bulkFavoriteScreenModel.addRemoveManga(it, haptic) },
-            onSourceClick = {
-                if (successState.source !is StubSource) {
-                    // KMK -->
+            MangaScreen(
+                state = successState,
+                snackbarHostState = screenModel.snackbarHostState,
+                nextUpdate = successState.manga.expectedNextUpdate,
+                isTabletUi = isTabletUi(),
+                chapterSwipeStartAction = screenModel.chapterSwipeStartAction,
+                chapterSwipeEndAction = screenModel.chapterSwipeEndAction,
+                navigateUp = navigator::pop,
+                onChapterClicked = { openChapter(context, it) },
+                onDownloadChapter = screenModel::runChapterDownloadActions.takeIf { !successState.source.isLocalOrStub() },
+                onAddToLibraryClicked = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    screenModel.toggleFavorite()
+                },
+                // SY -->
+                onWebViewClicked = {
                     if (successState.mergedData == null) {
-                        screenModel.source?.let { browseSource(navigator, it, screenModel.useNewSourceNavigation) }
+                        openMangaInWebView(
+                            navigator,
+                            screenModel.manga,
+                            screenModel.source,
+                        )
                     } else {
                         mergedMangaAction(
                             context,
                             navigator,
                             successState.mergedData,
-                            action = { _, nav, _, source ->
-                                source?.let { browseSource(nav, it, screenModel.useNewSourceNavigation) }
-                            },
-                            titleRes = MR.strings.browse,
+                            // KMK -->
+                            action = { _, nav, manga, source -> openMangaInWebView(nav, manga, source) },
+                            titleRes = MR.strings.action_open_in_web_view,
+                            // KMK <--
                         )
                     }
-                    // KMK <--
-                } else {
-                    navigator.push(ExtensionsScreen(searchSource = successState.source.name))
+                }.takeIf { isHttpSource },
+                // SY <--
+                onWebViewLongClicked = {
+                    // KMK -->
+                    if (successState.mergedData == null) {
+                        // KMK <--
+                        copyMangaUrl(
+                            context,
+                            screenModel.manga,
+                            screenModel.source,
+                        )
+                        // KMK -->
+                    } else {
+                        mergedMangaAction(
+                            context,
+                            navigator,
+                            successState.mergedData,
+                            action = { ctx, _, manga, source -> copyMangaUrl(ctx, manga, source) },
+                            titleRes = MR.strings.action_copy_link,
+                        )
+                        // KMK <--
+                    }
+                }.takeIf { isHttpSource },
+                onTrackingClicked = {
+                    if (!successState.hasLoggedInTrackers) {
+                        navigator.push(SettingsScreen(SettingsScreen.Destination.Tracking))
+                    } else {
+                        screenModel.showTrackDialog()
+                    }
+                },
+                onTagSearch = { scope.launch { performGenreSearch(navigator, it, screenModel.source!!) } },
+                onFilterButtonClicked = screenModel::showSettingsDialog,
+                onRefresh = screenModel::fetchAllFromSource,
+                onContinueReading = { continueReading(context, screenModel.getNextUnreadChapter()) },
+                onSearch = { query, global -> scope.launch { performSearch(navigator, query, global) } },
+                // KMK -->
+                librarySearch = { query ->
+                    scope.launch { performSearch(navigator, query, global = false, library = true) }
+                },
+                // KMK <--
+                onCoverClicked = screenModel::showCoverDialog,
+                onShareClicked = {
+                    // KMK -->
+                    if (successState.mergedData == null) {
+                        // KMK <--
+                        shareManga(context, screenModel.manga, screenModel.source)
+                        // KMK -->
+                    } else {
+                        mergedMangaAction(
+                            context,
+                            navigator,
+                            successState.mergedData,
+                            action = { ctx, _, manga, source -> shareManga(ctx, manga, source) },
+                            titleRes = MR.strings.action_share,
+                        )
+                        // KMK <--
+                    }
+                }.takeIf { isHttpSource },
+                onDownloadActionClicked = screenModel::runDownloadAction.takeIf { !successState.source.isLocalOrStub() },
+                onEditCategoryClicked = screenModel::showChangeCategoryDialog.takeIf { successState.manga.favorite },
+                onEditFetchIntervalClicked = screenModel::showSetFetchIntervalDialog.takeIf {
+                    successState.manga.favorite
+                },
+                onMigrateClicked = {
+                    navigator.push(MigrationConfigScreen(successState.manga.id))
+                }.takeIf { successState.manga.favorite },
+                // SY -->
+                previewsRowCount = successState.previewsRowCount,
+                onMetadataViewerClicked = {
+                    openMetadataViewer(
+                        navigator,
+                        successState.manga,
+                        // KMK -->
+                        successState.seedColor,
+                        // KMK <--
+                    )
+                },
+                onEditInfoClicked = screenModel::showEditMangaInfoDialog,
+                onRecommendClicked = {
+                    openRecommends(navigator, screenModel.source?.getMainSource(), successState.manga)
+                },
+                onMergedSettingsClicked = screenModel::showEditMergedSettingsDialog,
+                onMergeClicked = { openSmartSearch(navigator, successState.manga) },
+                onMergeWithAnotherClicked = {
+                    mergeWithAnother(navigator, context, successState.manga, screenModel::smartSearchMerge)
+                },
+                onOpenPagePreview = { page ->
+                    openPagePreview(context, successState.chapters.minByOrNull { it.chapter.sourceOrder }?.chapter, page)
+                },
+                onMorePreviewsClicked = { openMorePagePreviews(navigator, successState.manga) },
+                // SY <--
+                onEditNotesClicked = { navigator.push(MangaNotesScreen(manga = successState.manga)) },
+                onMultiBookmarkClicked = screenModel::bookmarkChapters,
+                onMultiMarkAsReadClicked = screenModel::markChaptersRead,
+                onMarkPreviousAsReadClicked = screenModel::markPreviousChapterRead,
+                onMultiDeleteClicked = screenModel::showDeleteChapterDialog,
+                onChapterSwipe = screenModel::chapterSwipe,
+                onChapterSelected = screenModel::toggleSelection,
+                onAllChapterSelected = screenModel::toggleAllSelection,
+                onInvertSelection = screenModel::invertSelection,
+                // KMK -->
+                getMangaState = { screenModel.getManga(initialManga = it) },
+                onClickSourceSettingsClicked = {
+                    when {
+                        successState.source.isEhBasedSource() && isHentaiEnabled ->
+                            navigator.push(SettingsEhScreen)
+                        successState.source.anyIs<ConfigurableSource>() ->
+                            navigator.push(SourcePreferencesScreen(successState.source.id))
+                        else -> {}
+                    }
+                }.takeIf { isConfigurableSource },
+                onClearManga = { screenModel.showClearMangaDialog() },
+                onOpenMangaFolder = {
+                    if (successState.mergedData == null) {
+                        screenModel.openMangaFolder(screenModel.source, screenModel.manga)
+                    } else {
+                        mergedMangaAction(
+                            context,
+                            navigator,
+                            successState.mergedData,
+                            action = { _, _, manga, source -> screenModel.openMangaFolder(source, manga) },
+                            titleRes = KMR.strings.action_open_folder,
+                        )
+                    }
                 }
-            },
-            onCoverLoaded = {
-                if (screenModel.themeCoverBased || successState.manga.favorite) screenModel.setPaletteColor(it)
-            },
-            coverRatio = coverRatio,
-            onPaletteScreenClick = { navigator.push(PaletteScreen(successState.seedColor?.toArgb())) },
-            hazeState = hazeState,
-            // KMK <--
-        )
+                    .takeIf { successState.source !is StubSource },
+                onRelatedMangasScreenClick = {
+                    if (successState.isRelatedMangasFetched == null) {
+                        scope.launchIO { screenModel.fetchRelatedMangasFromSource(onDemand = true) }
+                    }
+                    showRelatedMangasScreen()
+                },
+                onRelatedMangaClick = { navigator.push(MangaScreen(it.id, true)) },
+                onRelatedMangaLongClick = { bulkFavoriteScreenModel.addRemoveManga(it, haptic) },
+                onSourceClick = {
+                    if (successState.source !is StubSource) {
+                        // KMK -->
+                        if (successState.mergedData == null) {
+                            screenModel.source?.let { browseSource(navigator, it, screenModel.useNewSourceNavigation) }
+                        } else {
+                            mergedMangaAction(
+                                context,
+                                navigator,
+                                successState.mergedData,
+                                action = { _, nav, _, source ->
+                                    source?.let { browseSource(nav, it, screenModel.useNewSourceNavigation) }
+                                },
+                                titleRes = MR.strings.browse,
+                            )
+                        }
+                        // KMK <--
+                    } else {
+                        navigator.push(ExtensionsScreen(searchSource = successState.source.name))
+                    }
+                },
+                onCoverLoaded = {
+                    if (screenModel.themeCoverBased || successState.manga.favorite) screenModel.setPaletteColor(it)
+                },
+                coverRatio = coverRatio,
+                onPaletteScreenClick = { navigator.push(PaletteScreen(successState.seedColor?.toArgb())) },
+                hazeState = hazeState,
+                // KMK <--
+            )
         }
 
         var showScanlatorsDialog by remember { mutableStateOf(false) }

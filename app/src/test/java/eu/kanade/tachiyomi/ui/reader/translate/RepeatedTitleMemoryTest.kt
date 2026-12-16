@@ -14,7 +14,8 @@ class RepeatedTitleMemoryTest {
         RepeatedTitleMemory.isCandidate("Chapter 12", 0.07f, 0.022f) shouldBe true
         RepeatedTitleMemory.isCandidate(
             "I cannot believe you came back after all these years.",
-            0.50f, 0.33f,
+            0.50f,
+            0.33f,
         ) shouldBe false
     }
 
@@ -30,12 +31,24 @@ class RepeatedTitleMemoryTest {
             "en", "ar", "provider-a", "page-b", now = 2L,
         )?.translated shouldBe "الفصل 12"
         RepeatedTitleMemory.find(
-            entries, "CHAPTER 12", 0.07f, 0.022f,
-            "en", "ar", "provider-b", "page-c",
+            entries,
+            "CHAPTER 12",
+            0.07f,
+            0.022f,
+            "en",
+            "ar",
+            "provider-b",
+            "page-c",
         ) shouldBe null
         RepeatedTitleMemory.find(
-            entries, "CHAPTER 12", 0.07f, 0.022f,
-            "en", "ar", "provider-a", "page-b",
+            entries,
+            "CHAPTER 12",
+            0.07f,
+            0.022f,
+            "en",
+            "ar",
+            "provider-a",
+            "page-b",
         ) shouldBe null
     }
 }

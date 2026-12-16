@@ -109,7 +109,6 @@ class GoogleWebTranslator(private val client: OkHttpClient) {
         return output.mapIndexed { index, value -> value ?: texts[index] }
     }
 
-
     /**
      * DeepL website frontend mode. The website URL is https://www.deepl.com/ar/translator;
      * its current no-key web request accepts an array of OCR text segments at oneshot-free.

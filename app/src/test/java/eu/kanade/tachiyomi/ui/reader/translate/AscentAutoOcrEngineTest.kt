@@ -275,6 +275,7 @@ class AscentAutoOcrEngineTest {
     }
 
     private var mlKitCalls = 0
+
     @Test
     fun shortDigitOnlyMlKitReadingsAreRereadButLongNumbersAreNot() {
         val mistaken = block(1, 1, "10", confidence = 0.99f)
@@ -295,6 +296,7 @@ class AscentAutoOcrEngineTest {
         assertEquals(listOf("TO"), merged.lines.map { it.text })
         assertEquals(1, merged.replaced)
     }
+
     @Test
     fun twoAndThreeLetterEnglishTokensUseTheLatinPpRecognizerInAutoMode() = runBlocking {
         val shortWord = block(1, 1, "yes", confidence = 0.35f)
@@ -309,6 +311,7 @@ class AscentAutoOcrEngineTest {
         assertEquals(listOf("yes"), result.map { it.text })
         assertEquals(1, paddle.uncoveredCalls)
     }
+
     @Test
     fun autoRoutesAnEnglishOnlyPagesMissedRegionsThroughTheLatinPpRecognizer() = runBlocking {
         val mlKit = FakeMlKit { _, _ ->

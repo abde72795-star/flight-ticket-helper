@@ -9,8 +9,8 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
-import android.text.TextPaint
 import android.text.TextDirectionHeuristics
+import android.text.TextPaint
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -70,7 +70,11 @@ object PageRenderer {
     private const val MIN_INK_SAMPLES = 8
     private const val INK_GRID = 200
 
-    internal fun render(source: Bitmap, blocks: List<TranslatedBlock>, style: RenderStyle, targetLanguage: String = "", // KMK: internal, takes the internal page map
+    internal fun render(
+        source: Bitmap,
+        blocks: List<TranslatedBlock>,
+        style: RenderStyle,
+        targetLanguage: String = "", // KMK: internal, takes the internal page map
         // KMK: (page, area, OCR boxes, exact OCR outlines grown by the erase margin)
         modelErase: (Bitmap, Rect, List<Rect>, List<List<Float>>) -> Boolean = { _, _, _, _ -> false },
         onOpenCv: (nanoseconds: Long) -> Unit = {},
@@ -105,7 +109,11 @@ object PageRenderer {
             )
             val background = sampleBackground(out, area)
             Prepared(
-                block, area, background, null, sampleInk(out, area, background),
+                block,
+                area,
+                background,
+                null,
+                sampleInk(out, area, background),
                 // Arabic and other RTL targets stay horizontal; the other targets follow the OCR angle.
                 outputRotation(targetLanguage, block.angle, block.translated),
                 eraseOutline,
@@ -256,14 +264,16 @@ object PageRenderer {
         val gaps = IntArray(gw * gh)
         val mask = BooleanArray(gw * gh)
         val candidates = ArrayList<Int>()
-        for (y in 0 until gh) for (x in 0 until gw) {
-            val i = y * gw + x
-            val c = pixels[y * step * width + x * step]
-            colors[i] = c
-            gaps[i] = colourGap(c, background)
-            if (gaps[i] >= INK_DISTANCE) {
-                mask[i] = true
-                candidates += i
+        for (y in 0 until gh) {
+            for (x in 0 until gw) {
+                val i = y * gw + x
+                val c = pixels[y * step * width + x * step]
+                colors[i] = c
+                gaps[i] = colourGap(c, background)
+                if (gaps[i] >= INK_DISTANCE) {
+                    mask[i] = true
+                    candidates += i
+                }
             }
         }
         if (candidates.size < MIN_INK_SAMPLES) return null
@@ -271,11 +281,13 @@ object PageRenderer {
         for (i in candidates) {
             val x = i % gw
             val y = i / gw
-            for (dy in -1..1) for (dx in -1..1) {
-                if (dx == 0 && dy == 0) continue
-                val nx = x + dx
-                val ny = y + dy
-                if (nx in 0 until gw && ny in 0 until gh && mask[ny * gw + nx]) neighbours[i]++
+            for (dy in -1..1) {
+                for (dx in -1..1) {
+                    if (dx == 0 && dy == 0) continue
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx in 0 until gw && ny in 0 until gh && mask[ny * gw + nx]) neighbours[i]++
+                }
             }
         }
         val core = candidates.filter { neighbours[it] >= 6 }
@@ -386,7 +398,9 @@ object PageRenderer {
             y += step
         }
         if (reds.isEmpty()) return Color.WHITE
-        reds.sort(); greens.sort(); blues.sort()
+        reds.sort()
+        greens.sort()
+        blues.sort()
         val middle = reds.size / 2
         return Color.rgb(reds[middle], greens[middle], blues[middle])
     }
@@ -457,7 +471,11 @@ object PageRenderer {
         val hsl = rgbToHsl(opaque)
         val targetLightness = if (
             contrastRatio(Color.BLACK, background) >= contrastRatio(Color.WHITE, background)
-        ) 0f else 1f
+        ) {
+            0f
+        } else {
+            1f
+        }
         var low = 0f
         var high = 1f
         repeat(20) {
@@ -502,8 +520,11 @@ object PageRenderer {
 
     /** Cap synthetic bolding for Arabic so joins and counters remain legible. */
     internal fun effectiveFontWeight(text: String, requestedWeight: Int): Int =
-        if (text.any { isArabicChar(it.code) }) requestedWeight.coerceIn(400, 600)
-        else requestedWeight.coerceIn(100, 900)
+        if (text.any { isArabicChar(it.code) }) {
+            requestedWeight.coerceIn(400, 600)
+        } else {
+            requestedWeight.coerceIn(100, 900)
+        }
 
     /** Keep Arabic outlines proportional and prevent heavy joins at small sizes. */
     internal fun effectiveStrokeWidth(text: String, textSize: Float, configuredWidth: Float): Float {
@@ -836,7 +857,6 @@ object PageRenderer {
     }
 }
 
-
 /**
  * Finds the flat interior of a comic speech balloon around an OCR seed rectangle.
  * It follows local colour continuity until a high-contrast outline or artwork edge is reached.
@@ -851,7 +871,14 @@ internal object BubbleRegionDetector {
             left <= l && top <= t && right >= r && bottom >= b
     }
     internal enum class Rejection {
-        TINY, NO_MAJORITY, NO_SEED, ESCAPED, MISSES_TEXT, TOO_SMALL, TOO_BIG, SPARSE,
+        TINY,
+        NO_MAJORITY,
+        NO_SEED,
+        ESCAPED,
+        MISSES_TEXT,
+        TOO_SMALL,
+        TOO_BIG,
+        SPARSE,
     }
 
     internal data class Detection(

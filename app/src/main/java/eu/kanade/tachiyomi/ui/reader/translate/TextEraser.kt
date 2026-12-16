@@ -99,7 +99,9 @@ internal object TextEraser {
                         if (left <= 0 || top <= 0 || left + width >= clipped.width() - 1 ||
                             top + height >= clipped.height() - 1 || pixels < 2 || pixels > maxComponentArea ||
                             width > clipped.width() * 0.40f || height > clipped.height() * 0.65f
-                        ) continue
+                        ) {
+                            continue
+                        }
                         centers += (left + width / 2.0) to (top + height / 2.0)
                         if (centers.size >= 160) break
                     }
@@ -211,8 +213,13 @@ internal object TextEraser {
             val letters = mat()
             found.copyTo(letters)
             Imgproc.adaptiveThreshold(
-                strokes, adaptive, 255.0, Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
-                Imgproc.THRESH_BINARY, adaptiveSide, -ADAPTIVE_LIFT,
+                strokes,
+                adaptive,
+                255.0,
+                Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
+                Imgproc.THRESH_BINARY,
+                adaptiveSide,
+                -ADAPTIVE_LIFT,
             )
             // KMK <--
             Core.bitwise_or(found, adaptive, found)
@@ -238,7 +245,7 @@ internal object TextEraser {
                 val top = (line.top - outer.top - LINE_GUARD_MARGIN).coerceIn(0, mask.rows())
                 val right = (line.right - outer.left + LINE_GUARD_MARGIN).coerceIn(0, mask.cols())
                 val bottom = (line.bottom - outer.top + LINE_GUARD_MARGIN).coerceIn(0, mask.rows())
-                if (right <= left || bottom <= top) null else org.opencv.core.Rect(left, top, right-left, bottom-top)
+                if (right <= left || bottom <= top) null else org.opencv.core.Rect(left, top, right - left, bottom - top)
             }
             // KMK -->
             val polygons = outlines.filter { it.size == 8 }
@@ -273,8 +280,11 @@ internal object TextEraser {
             val small = min(area.width(), area.height()) < SMALL_BLOCK_PX
             // Scale the halo with the glyph height: a fixed 7px halo misses large lettering,
             // while the same halo can erase neighbouring art on tiny captions.
-            val growSide = if (small) SMALL_GROW else
+            val growSide = if (small) {
+                SMALL_GROW
+            } else {
                 ((min(area.width(), area.height()) * 0.10f).roundToInt().coerceIn(GROW, LARGE_GROW) or 1)
+            }
             val grow = Imgproc.getStructuringElement(
                 Imgproc.MORPH_ELLIPSE,
                 Size(growSide.toDouble(), growSide.toDouble()),
@@ -365,11 +375,13 @@ internal object TextEraser {
         val width = outer.width()
         val height = outer.height()
         val grid = BooleanArray(width * height)
-        for (y in 0 until box.height()) for (x in 0 until box.width()) {
-            if (!inside[y * box.width() + x]) continue
-            val gx = box.left + x - outer.left
-            val gy = box.top + y - outer.top
-            if (gx in 0 until width && gy in 0 until height) grid[gy * width + gx] = true
+        for (y in 0 until box.height()) {
+            for (x in 0 until box.width()) {
+                if (!inside[y * box.width() + x]) continue
+                val gx = box.left + x - outer.left
+                val gy = box.top + y - outer.top
+                if (gx in 0 until width && gy in 0 until height) grid[gy * width + gx] = true
+            }
         }
         val ring = ringMask(grid, width, height, gap, reach)
         if (ring.count { it } < MIN_RING_PIXELS) return null
@@ -451,14 +463,16 @@ internal object TextEraser {
                 maxX = max(maxX, x)
                 minY = min(minY, y)
                 maxY = max(maxY, y)
-                for (dy in -1..1) for (dx in -1..1) {
-                    val nx = x + dx
-                    val ny = y + dy
-                    if (nx !in 0 until width || ny !in 0 until height) continue
-                    val q = ny * width + nx
-                    if (ink[q] && !seen[q]) {
-                        seen[q] = true
-                        stack[top++] = q
+                for (dy in -1..1) {
+                    for (dx in -1..1) {
+                        val nx = x + dx
+                        val ny = y + dy
+                        if (nx !in 0 until width || ny !in 0 until height) continue
+                        val q = ny * width + nx
+                        if (ink[q] && !seen[q]) {
+                            seen[q] = true
+                            stack[top++] = q
+                        }
                     }
                 }
             }

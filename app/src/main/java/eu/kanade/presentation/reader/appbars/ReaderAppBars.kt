@@ -1,37 +1,27 @@
 package eu.kanade.presentation.reader.appbars
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import kotlinx.coroutines.delay
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.Offset
 import android.graphics.RectF
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.foundation.Canvas
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,53 +29,63 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Gesture
-import androidx.compose.material.icons.outlined.Translate
-import eu.kanade.tachiyomi.ui.reader.translate.TranslationEngine
-import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.Text
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import eu.kanade.presentation.reader.components.ChapterNavigator
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
-import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
+import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
 import eu.kanade.tachiyomi.ui.reader.translate.PageOrder
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
+import eu.kanade.tachiyomi.ui.reader.translate.TranslationEngine
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationPreferences
 import eu.kanade.tachiyomi.ui.reader.translate.ui.TranslationWindowState
+import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.R2LPagerViewer
 import kotlinx.collections.immutable.ImmutableSet
+import kotlinx.coroutines.delay
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
@@ -167,226 +167,225 @@ fun ReaderAppBars(
     // KMK <--
 
     Box(modifier = Modifier.fillMaxSize()) {
-      Column(modifier = Modifier.fillMaxHeight()) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInVertically(initialOffsetY = { -it }, animationSpec = readerBarsSlideAnimationSpec) +
-                fadeIn(animationSpec = readerBarsFadeAnimationSpec),
-            exit = slideOutVertically(targetOffsetY = { -it }, animationSpec = readerBarsSlideAnimationSpec) +
-                fadeOut(animationSpec = readerBarsFadeAnimationSpec),
-        ) {
-            // SY -->
-            Column {
-                // SY <--
-                ReaderTopBar(
-                    modifier = Modifier
-                        .background(backgroundColor)
-                        .clickable(onClick = onClickTopAppBar),
-                    mangaTitle = mangaTitle,
-                    chapterTitle = chapterTitle,
-                    navigateUp = navigateUp,
-                    bookmarked = bookmarked,
-                    onToggleBookmarked = onToggleBookmarked,
+        Column(modifier = Modifier.fillMaxHeight()) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = slideInVertically(initialOffsetY = { -it }, animationSpec = readerBarsSlideAnimationSpec) +
+                    fadeIn(animationSpec = readerBarsFadeAnimationSpec),
+                exit = slideOutVertically(targetOffsetY = { -it }, animationSpec = readerBarsSlideAnimationSpec) +
+                    fadeOut(animationSpec = readerBarsFadeAnimationSpec),
+            ) {
+                // SY -->
+                Column {
+                    // SY <--
+                    ReaderTopBar(
+                        modifier = Modifier
+                            .background(backgroundColor)
+                            .clickable(onClick = onClickTopAppBar),
+                        mangaTitle = mangaTitle,
+                        chapterTitle = chapterTitle,
+                        navigateUp = navigateUp,
+                        bookmarked = bookmarked,
+                        onToggleBookmarked = onToggleBookmarked,
+                        // SY -->
+                        onOpenInWebView = null, // onOpenInWebView,
+                        onOpenInBrowser = null, // onOpenInBrowser,
+                        onShare = null, // onShare,
+                        // SY <--
+                    )
                     // SY -->
-                    onOpenInWebView = null, // onOpenInWebView,
-                    onOpenInBrowser = null, // onOpenInBrowser,
-                    onShare = null, // onShare,
-                    // SY <--
-                )
-                // SY -->
-                ExhUtils(
-                    isVisible = isExhToolsVisible,
-                    onSetExhUtilsVisibility = onSetExhUtilsVisibility,
-                    backgroundColor = backgroundColor,
-                    isAutoScroll = isAutoScroll,
-                    isAutoScrollEnabled = isAutoScrollEnabled,
-                    onToggleAutoscroll = onToggleAutoscroll,
-                    autoScrollFrequency = autoScrollFrequency,
-                    onSetAutoScrollFrequency = onSetAutoScrollFrequency,
-                    onClickAutoScrollHelp = onClickAutoScrollHelp,
-                    onClickRetryAll = onClickRetryAll,
-                    onClickRetryAllHelp = onClickRetryAllHelp,
-                    onClickBoostPage = onClickBoostPage,
-                    onClickBoostPageHelp = onClickBoostPageHelp,
-                    // KMK -->
-                    windowInsets = navigatorInsets.only(WindowInsetsSides.Horizontal),
-                    // KMK <--
-                )
-            }
-            // SY <--
-        }
-
-        // KMK -->
-        when (navBarType) {
-            NavBarType.VerticalLeft -> {
-                AnimatedVisibility(
-                    visible = visible,
-                    enter = slideInHorizontally(
-                        initialOffsetX = { -it },
-                        animationSpec = readerBarsSlideAnimationSpec,
-                    ) +
-                        fadeIn(animationSpec = readerBarsFadeAnimationSpec),
-                    exit = slideOutHorizontally(
-                        targetOffsetX = { -it },
-                        animationSpec = readerBarsSlideAnimationSpec,
-                    ) +
-                        fadeOut(animationSpec = readerBarsFadeAnimationSpec),
-                    modifier = Modifier
-                        .weight(1f)
-                        .align(Alignment.Start),
-                ) {
-                    ChapterNavigator(
-                        isRtl = isRtl,
-                        onNextChapter = onNextChapter,
-                        enabledNext = enabledNext,
-                        onPreviousChapter = onPreviousChapter,
-                        enabledPrevious = enabledPrevious,
-                        currentPage = currentPage,
-                        totalPages = totalPages,
-                        onPageIndexChange = onPageIndexChange,
-                        // SY -->
-                        isVerticalSlider = true,
-                        currentPageText = currentPageText,
-                        // SY <--
-                        modifier = Modifier.windowInsetsPadding(navigatorInsets.only(WindowInsetsSides.Start)),
-                    )
-                }
-            }
-
-            NavBarType.VerticalRight -> {
-                AnimatedVisibility(
-                    visible = visible,
-                    enter = slideInHorizontally(
-                        initialOffsetX = { it },
-                        animationSpec = readerBarsSlideAnimationSpec,
-                    ) +
-                        fadeIn(animationSpec = readerBarsFadeAnimationSpec),
-                    exit = slideOutHorizontally(
-                        targetOffsetX = { it },
-                        animationSpec = readerBarsSlideAnimationSpec,
-                    ) +
-                        fadeOut(animationSpec = readerBarsFadeAnimationSpec),
-                    modifier = Modifier
-                        .weight(1f)
-                        .align(Alignment.End),
-                ) {
-                    ChapterNavigator(
-                        isRtl = isRtl,
-                        onNextChapter = onNextChapter,
-                        enabledNext = enabledNext,
-                        onPreviousChapter = onPreviousChapter,
-                        enabledPrevious = enabledPrevious,
-                        currentPage = currentPage,
-                        totalPages = totalPages,
-                        onPageIndexChange = onPageIndexChange,
-                        // SY -->
-                        isVerticalSlider = true,
-                        currentPageText = currentPageText,
-                        // SY <--
-                        modifier = Modifier.windowInsetsPadding(navigatorInsets.only(WindowInsetsSides.End)),
-                    )
-                }
-            }
-            // KMK <--
-            else -> Spacer(modifier = Modifier.weight(1f))
-        }
-
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInVertically(initialOffsetY = { it }, animationSpec = readerBarsSlideAnimationSpec) +
-                fadeIn(animationSpec = readerBarsFadeAnimationSpec),
-            exit = slideOutVertically(targetOffsetY = { it }, animationSpec = readerBarsSlideAnimationSpec) +
-                fadeOut(animationSpec = readerBarsFadeAnimationSpec),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small)) {
-                // SY -->
-                if (navBarType == NavBarType.Bottom) {
-                    // SY <--
-                    ChapterNavigator(
-                        isRtl = isRtl,
-                        onNextChapter = onNextChapter,
-                        enabledNext = enabledNext,
-                        onPreviousChapter = onPreviousChapter,
-                        enabledPrevious = enabledPrevious,
-                        currentPage = currentPage,
-                        totalPages = totalPages,
-                        onPageIndexChange = onPageIndexChange,
-                        // SY -->
-                        isVerticalSlider = false,
-                        currentPageText = currentPageText,
-                        // SY <--
+                    ExhUtils(
+                        isVisible = isExhToolsVisible,
+                        onSetExhUtilsVisibility = onSetExhUtilsVisibility,
+                        backgroundColor = backgroundColor,
+                        isAutoScroll = isAutoScroll,
+                        isAutoScrollEnabled = isAutoScrollEnabled,
+                        onToggleAutoscroll = onToggleAutoscroll,
+                        autoScrollFrequency = autoScrollFrequency,
+                        onSetAutoScrollFrequency = onSetAutoScrollFrequency,
+                        onClickAutoScrollHelp = onClickAutoScrollHelp,
+                        onClickRetryAll = onClickRetryAll,
+                        onClickRetryAllHelp = onClickRetryAllHelp,
+                        onClickBoostPage = onClickBoostPage,
+                        onClickBoostPageHelp = onClickBoostPageHelp,
                         // KMK -->
-                        modifier = Modifier.windowInsetsPadding(navigatorInsets.only(WindowInsetsSides.Horizontal)),
+                        windowInsets = navigatorInsets.only(WindowInsetsSides.Horizontal),
                         // KMK <--
                     )
                 }
-                ReaderBottomBar(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        // KMK: no solid band behind the tools, the bar draws its own glass
-                        .padding(horizontal = MaterialTheme.padding.small)
-                        .windowInsetsPadding(WindowInsets.navigationBars),
-                    readingMode = readingMode,
-                    onClickReadingMode = onClickReadingMode,
-                    orientation = orientation,
-                    onClickOrientation = onClickOrientation,
-                    cropEnabled = cropEnabled,
-                    onClickCropBorder = onClickCropBorder,
-                    onClickSettings = onClickSettings,
+                // SY <--
+            }
+
+            // KMK -->
+            when (navBarType) {
+                NavBarType.VerticalLeft -> {
+                    AnimatedVisibility(
+                        visible = visible,
+                        enter = slideInHorizontally(
+                            initialOffsetX = { -it },
+                            animationSpec = readerBarsSlideAnimationSpec,
+                        ) +
+                            fadeIn(animationSpec = readerBarsFadeAnimationSpec),
+                        exit = slideOutHorizontally(
+                            targetOffsetX = { -it },
+                            animationSpec = readerBarsSlideAnimationSpec,
+                        ) +
+                            fadeOut(animationSpec = readerBarsFadeAnimationSpec),
+                        modifier = Modifier
+                            .weight(1f)
+                            .align(Alignment.Start),
+                    ) {
+                        ChapterNavigator(
+                            isRtl = isRtl,
+                            onNextChapter = onNextChapter,
+                            enabledNext = enabledNext,
+                            onPreviousChapter = onPreviousChapter,
+                            enabledPrevious = enabledPrevious,
+                            currentPage = currentPage,
+                            totalPages = totalPages,
+                            onPageIndexChange = onPageIndexChange,
+                            // SY -->
+                            isVerticalSlider = true,
+                            currentPageText = currentPageText,
+                            // SY <--
+                            modifier = Modifier.windowInsetsPadding(navigatorInsets.only(WindowInsetsSides.Start)),
+                        )
+                    }
+                }
+
+                NavBarType.VerticalRight -> {
+                    AnimatedVisibility(
+                        visible = visible,
+                        enter = slideInHorizontally(
+                            initialOffsetX = { it },
+                            animationSpec = readerBarsSlideAnimationSpec,
+                        ) +
+                            fadeIn(animationSpec = readerBarsFadeAnimationSpec),
+                        exit = slideOutHorizontally(
+                            targetOffsetX = { it },
+                            animationSpec = readerBarsSlideAnimationSpec,
+                        ) +
+                            fadeOut(animationSpec = readerBarsFadeAnimationSpec),
+                        modifier = Modifier
+                            .weight(1f)
+                            .align(Alignment.End),
+                    ) {
+                        ChapterNavigator(
+                            isRtl = isRtl,
+                            onNextChapter = onNextChapter,
+                            enabledNext = enabledNext,
+                            onPreviousChapter = onPreviousChapter,
+                            enabledPrevious = enabledPrevious,
+                            currentPage = currentPage,
+                            totalPages = totalPages,
+                            onPageIndexChange = onPageIndexChange,
+                            // SY -->
+                            isVerticalSlider = true,
+                            currentPageText = currentPageText,
+                            // SY <--
+                            modifier = Modifier.windowInsetsPadding(navigatorInsets.only(WindowInsetsSides.End)),
+                        )
+                    }
+                }
+                // KMK <--
+                else -> Spacer(modifier = Modifier.weight(1f))
+            }
+
+            AnimatedVisibility(
+                visible = visible,
+                enter = slideInVertically(initialOffsetY = { it }, animationSpec = readerBarsSlideAnimationSpec) +
+                    fadeIn(animationSpec = readerBarsFadeAnimationSpec),
+                exit = slideOutVertically(targetOffsetY = { it }, animationSpec = readerBarsSlideAnimationSpec) +
+                    fadeOut(animationSpec = readerBarsFadeAnimationSpec),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small)) {
                     // SY -->
-                    enabledButtons = enabledButtons,
-                    currentReadingMode = currentReadingMode,
-                    dualPageSplitEnabled = dualPageSplitEnabled,
-                    doublePages = doublePages,
-                    onClickChapterList = onClickChapterList,
-                    onClickWebView = onOpenInWebView,
-                    onClickBrowser = onOpenInBrowser,
-                    onClickShare = onShare,
-                    onClickPageLayout = onClickPageLayout,
-                    onClickShiftPage = onClickShiftPage,
-                    // SY <--
-                )
+                    if (navBarType == NavBarType.Bottom) {
+                        // SY <--
+                        ChapterNavigator(
+                            isRtl = isRtl,
+                            onNextChapter = onNextChapter,
+                            enabledNext = enabledNext,
+                            onPreviousChapter = onPreviousChapter,
+                            enabledPrevious = enabledPrevious,
+                            currentPage = currentPage,
+                            totalPages = totalPages,
+                            onPageIndexChange = onPageIndexChange,
+                            // SY -->
+                            isVerticalSlider = false,
+                            currentPageText = currentPageText,
+                            // SY <--
+                            // KMK -->
+                            modifier = Modifier.windowInsetsPadding(navigatorInsets.only(WindowInsetsSides.Horizontal)),
+                            // KMK <--
+                        )
+                    }
+                    ReaderBottomBar(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            // KMK: no solid band behind the tools, the bar draws its own glass
+                            .padding(horizontal = MaterialTheme.padding.small)
+                            .windowInsetsPadding(WindowInsets.navigationBars),
+                        readingMode = readingMode,
+                        onClickReadingMode = onClickReadingMode,
+                        orientation = orientation,
+                        onClickOrientation = onClickOrientation,
+                        cropEnabled = cropEnabled,
+                        onClickCropBorder = onClickCropBorder,
+                        onClickSettings = onClickSettings,
+                        // SY -->
+                        enabledButtons = enabledButtons,
+                        currentReadingMode = currentReadingMode,
+                        dualPageSplitEnabled = dualPageSplitEnabled,
+                        doublePages = doublePages,
+                        onClickChapterList = onClickChapterList,
+                        onClickWebView = onOpenInWebView,
+                        onClickBrowser = onOpenInBrowser,
+                        onClickShare = onShare,
+                        onClickPageLayout = onClickPageLayout,
+                        onClickShiftPage = onClickShiftPage,
+                        // SY <--
+                    )
+                }
             }
         }
-      }
 
-      // KMK -->
-      // Free selection is stacked directly above Translate on the same right-hand edge.
-      val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-      val atTop = navBarType != NavBarType.Bottom
-      val rightAlignment = when {
-          atTop -> if (rtl) Alignment.TopStart else Alignment.TopEnd
-          else -> if (rtl) Alignment.BottomStart else Alignment.BottomEnd
-      }
-      val edgePadding = if (atTop) {
-          androidx.compose.foundation.layout.PaddingValues(start = 8.dp, end = 8.dp, top = 42.dp)
-      } else {
-          androidx.compose.foundation.layout.PaddingValues(start = 10.dp, end = 10.dp, bottom = 116.dp)
-      }
-      AnimatedVisibility(
-          visible = visible,
-          enter = fadeIn(animationSpec = readerBarsFadeAnimationSpec),
-          exit = fadeOut(animationSpec = readerBarsFadeAnimationSpec),
-          modifier = Modifier.align(rightAlignment).padding(edgePadding),
-      ) {
-          Column(
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(3.dp),
-          ) {
-              FreeSelectButton()
-              Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(3.dp),
-              ) {
-                  TranslationFloatingButton()
-                  TranslationRetryButton(currentPage)
-              }
-          }
-      }
-      // KMK <--
+        // KMK -->
+        // Free selection is stacked directly above Translate on the same right-hand edge.
+        val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+        val atTop = navBarType != NavBarType.Bottom
+        val rightAlignment = when {
+            atTop -> if (rtl) Alignment.TopStart else Alignment.TopEnd
+            else -> if (rtl) Alignment.BottomStart else Alignment.BottomEnd
+        }
+        val edgePadding = if (atTop) {
+            androidx.compose.foundation.layout.PaddingValues(start = 8.dp, end = 8.dp, top = 42.dp)
+        } else {
+            androidx.compose.foundation.layout.PaddingValues(start = 10.dp, end = 10.dp, bottom = 116.dp)
+        }
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(animationSpec = readerBarsFadeAnimationSpec),
+            exit = fadeOut(animationSpec = readerBarsFadeAnimationSpec),
+            modifier = Modifier.align(rightAlignment).padding(edgePadding),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                FreeSelectButton()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    TranslationFloatingButton()
+                    TranslationRetryButton(currentPage)
+                }
+            }
+        }
+        // KMK <--
     }
 }
-
 
 // KMK -->
 private val TRANSLATE_DONE_COLOUR = Color(0xFF35D07F)
@@ -549,9 +548,11 @@ private fun TranslationRetryButton(currentPage: Int) {
         Box(
             modifier = Modifier.size(42.dp).pointerInput(currentPage) {
                 detectTapGestures(
-                    onTap = { PageOrder.selectedPage()?.let { (chapterId, pageIndex) ->
+                    onTap = {
+                        PageOrder.selectedPage()?.let { (chapterId, pageIndex) ->
                             TranslationWindowState.requestRetry(chapterId, pageIndex, includeVisible = true)
-                        } },
+                        }
+                    },
                     onLongPress = { menuExpanded = true },
                 )
             },
@@ -635,37 +636,37 @@ private fun TranslationFloatingButton() {
                 },
                 contentAlignment = Alignment.Center,
             ) {
-            GlassToolHousing(
-                tint = if (working) TRANSLATE_DONE_COLOUR else tint.copy(alpha = 0.78f),
-                scanColour = if (working) TRANSLATE_DONE_COLOUR else null,
-            ) {
-                Icon(
-                    Icons.Outlined.Translate,
-                    contentDescription = when {
-                        !translationEnabled -> "Translation stopped"
-                        completed -> "Translation complete"
-                        working -> "يفحص الصفحة ويترجم"
-                        else -> "افتح الإعدادات، أو اضغط مطولاً لعرض النص الأصلي"
-                    },
-                    tint = if (working) Color.White else tint,
-                    modifier = Modifier.size(17.dp),
-                )
-            }
-            DropdownMenu(
-                expanded = ocrMenuExpanded,
-                onDismissRequest = { ocrMenuExpanded = false },
-            ) {
-                ocrEngines.forEach { (id, name) ->
-                    DropdownMenuItem(
-                        text = { Text(if (id == ocrEngine) "✓ $name" else name) },
-                        onClick = {
-                            preferences.ocrEngine().set(id)
-                            ocrMenuExpanded = false
+                GlassToolHousing(
+                    tint = if (working) TRANSLATE_DONE_COLOUR else tint.copy(alpha = 0.78f),
+                    scanColour = if (working) TRANSLATE_DONE_COLOUR else null,
+                ) {
+                    Icon(
+                        Icons.Outlined.Translate,
+                        contentDescription = when {
+                            !translationEnabled -> "Translation stopped"
+                            completed -> "Translation complete"
+                            working -> "يفحص الصفحة ويترجم"
+                            else -> "افتح الإعدادات، أو اضغط مطولاً لعرض النص الأصلي"
                         },
+                        tint = if (working) Color.White else tint,
+                        modifier = Modifier.size(17.dp),
                     )
                 }
+                DropdownMenu(
+                    expanded = ocrMenuExpanded,
+                    onDismissRequest = { ocrMenuExpanded = false },
+                ) {
+                    ocrEngines.forEach { (id, name) ->
+                        DropdownMenuItem(
+                            text = { Text(if (id == ocrEngine) "✓ $name" else name) },
+                            onClick = {
+                                preferences.ocrEngine().set(id)
+                                ocrMenuExpanded = false
+                            },
+                        )
+                    }
+                }
             }
-        }
         }
         if (failed) {
             Text(

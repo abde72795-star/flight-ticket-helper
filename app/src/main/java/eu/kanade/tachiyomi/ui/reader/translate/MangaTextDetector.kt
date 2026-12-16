@@ -11,9 +11,9 @@ import android.graphics.Paint
 import android.graphics.Rect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import logcat.LogPriority
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
 import java.nio.FloatBuffer
@@ -50,7 +50,9 @@ internal class MangaTextDetector(
     private val modelFile get() = File(application.filesDir, "manga_text_detector/comic-text-detector.onnx")
     private val environment by lazy { OrtEnvironment.getEnvironment() }
     private val mutex = Mutex()
+
     @Volatile private var session: OrtSession? = null
+
     @Volatile private var modelVerified = false
 
     suspend fun detect(bitmap: Bitmap): List<Rect>? = mutex.withLock {
@@ -67,7 +69,10 @@ internal class MangaTextDetector(
                     val bottom = min(bitmap.height, top + tileHeight)
                     val tile = Bitmap.createBitmap(bitmap, 0, top, bitmap.width, bottom - top)
                     try {
-                        detectTile(active, tile).forEach { it.offset(0, top); regions.add(it) }
+                        detectTile(active, tile).forEach {
+                            it.offset(0, top)
+                            regions.add(it)
+                        }
                     } finally {
                         tile.recycle()
                     }

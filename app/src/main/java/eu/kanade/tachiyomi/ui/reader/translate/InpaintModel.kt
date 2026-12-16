@@ -9,7 +9,8 @@ package eu.kanade.tachiyomi.ui.reader.translate
 enum class InpaintModel(val id: String, val label: String) {
     HAYAI_NANO("hayai_nano", "Hayai Nano"),
     ASCENT_UV("shinpo_uv", "Shinpo UV · Ascent"),
-    OPENCV("opencv", "OpenCV");
+    OPENCV("opencv", "OpenCV"),
+    ;
 
     /** The next available backend in the background restoration cycle. */
     fun next(step: Int): InpaintModel = entries[(ordinal + step).mod(entries.size)]

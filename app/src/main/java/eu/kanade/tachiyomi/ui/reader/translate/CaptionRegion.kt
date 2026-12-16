@@ -148,7 +148,11 @@ internal object CaptionRegion {
         // Ascent's tolerant strip probe is used when strict colour-continuity growth cannot
         // safely follow a noisy/anti-aliased balloon edge. It is not an inpainting operation.
         val ascent = expandAscent(
-            page.pixels, page.width, page.height, seed, background,
+            page.pixels,
+            page.width,
+            page.height,
+            seed,
+            background,
             min(seed.right - seed.left, seed.bottom - seed.top),
         )
         // The strict connected-colour boundary is the safer result whenever it exists.
@@ -157,8 +161,10 @@ internal object CaptionRegion {
         // balloon with a similar fill colour and erase artwork outside the source caption.
         val grown = strict ?: ascent ?: return null
         val maxArea = page.width.toLong() * page.height * MAX_PAGE_SHARE
-        if (area(grown) > maxArea) return strict?.let {
-            PageRenderer.Area(it.left * f, it.top * f, it.right * f, it.bottom * f)
+        if (area(grown) > maxArea) {
+            return strict?.let {
+                PageRenderer.Area(it.left * f, it.top * f, it.right * f, it.bottom * f)
+            }
         }
         return PageRenderer.Area(grown.left * f, grown.top * f, grown.right * f, grown.bottom * f)
     }
@@ -203,8 +209,8 @@ internal object CaptionRegion {
                     val pixel = pixels[y * width + x]
                     val distance =
                         kotlin.math.abs(((pixel shr 16) and 0xFF) - ((background shr 16) and 0xFF)) +
-                        kotlin.math.abs(((pixel shr 8) and 0xFF) - ((background shr 8) and 0xFF)) +
-                        kotlin.math.abs((pixel and 0xFF) - (background and 0xFF))
+                            kotlin.math.abs(((pixel shr 8) and 0xFF) - ((background shr 8) and 0xFF)) +
+                            kotlin.math.abs((pixel and 0xFF) - (background and 0xFF))
                     if (distance > 60) outliers++
                     samples++
                     x += 2

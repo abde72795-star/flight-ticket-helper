@@ -37,9 +37,15 @@ internal object RepeatedTitleMemory {
     }
 
     fun find(
-        entries: MutableList<RepeatedTitleEntry>, text: String,
-        centerX: Float, centerY: Float, source: String, target: String,
-        translatorSignature: String, pageHash: String, now: Long = System.currentTimeMillis(),
+        entries: MutableList<RepeatedTitleEntry>,
+        text: String,
+        centerX: Float,
+        centerY: Float,
+        source: String,
+        target: String,
+        translatorSignature: String,
+        pageHash: String,
+        now: Long = System.currentTimeMillis(),
     ): RepeatedTitleEntry? {
         if (!centerX.isFinite() || !centerY.isFinite() || centerX !in 0f..1f || centerY !in 0f..1f) return null
         val normalized = normalize(text)
@@ -58,9 +64,16 @@ internal object RepeatedTitleMemory {
     }
 
     fun remember(
-        entries: MutableList<RepeatedTitleEntry>, text: String, translated: String,
-        centerX: Float, centerY: Float, source: String, target: String,
-        translatorSignature: String, pageHash: String, now: Long = System.currentTimeMillis(),
+        entries: MutableList<RepeatedTitleEntry>,
+        text: String,
+        translated: String,
+        centerX: Float,
+        centerY: Float,
+        source: String,
+        target: String,
+        translatorSignature: String,
+        pageHash: String,
+        now: Long = System.currentTimeMillis(),
     ) {
         if (!centerX.isFinite() || !centerY.isFinite() || centerX !in 0f..1f || centerY !in 0f..1f) return
         val normalized = normalize(text)

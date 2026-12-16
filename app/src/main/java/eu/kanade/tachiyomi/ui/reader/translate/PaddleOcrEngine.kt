@@ -82,7 +82,8 @@ class PaddleOcrEngine(
                     lock.withLock {
                         latestOcrDiagnostics = null
                         withIOContext {
-                            run(bitmap, sourceLanguage, sensitivity).also { // KMK
+                            run(bitmap, sourceLanguage, sensitivity).also {
+                                // KMK
                                 latestOcrDiagnostics?.let { diagnostics ->
                                     currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
                                 }
@@ -225,7 +226,11 @@ class PaddleOcrEngine(
             // KMK -->
             // The detector's slope and the rotated outline travel with the text to every later stage.
             val outline = TextGeometry.cornersFromBounds(
-                box.left.toFloat(), box.top.toFloat(), box.right.toFloat(), box.bottom.toFloat(), box.angle,
+                box.left.toFloat(),
+                box.top.toFloat(),
+                box.right.toFloat(),
+                box.bottom.toFloat(),
+                box.angle,
             )
             lines.add(
                 TextBlock(
@@ -355,7 +360,6 @@ class PaddleOcrEngine(
                     }
                     markSessionUse()
                     ordered
-
                 }
             }
         }
@@ -807,10 +811,12 @@ class PaddleOcrEngine(
         private val dictionaries = HashMap<String, List<String>>()
         private data class ModelFailure(val retryAtMs: Long, val retryDelayMs: Long)
         private val failedModelDownloads = HashMap<String, ModelFailure>()
+
         @Volatile private var runtimeUnavailableReason: String? = null
         private val lock = Mutex()
         private val memoryCallbacksRegistered = AtomicBoolean(false)
         private val memoryReleaseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
         @Volatile private var lastSessionUseAtMs = SystemClock.elapsedRealtime()
 
         private fun markSessionUse() {
@@ -856,7 +862,6 @@ class PaddleOcrEngine(
         val REC_STD = floatArrayOf(0.5f, 0.5f, 0.5f)
     }
 }
-
 
 private object PaddleOcrMemoryCallbacks : ComponentCallbacks2 {
     override fun onConfigurationChanged(newConfig: Configuration) = Unit

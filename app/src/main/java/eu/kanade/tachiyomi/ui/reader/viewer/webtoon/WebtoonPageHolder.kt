@@ -29,12 +29,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.distinctUntilChangedBy
-import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
@@ -198,7 +198,9 @@ class WebtoonPageHolder(
                     currentChapterId != request.chapterId ||
                     current.index == request.pageIndex ||
                     !translationPreferences.enabled().get()
-                ) return@collect
+                ) {
+                    return@collect
+                }
                 val visibleBounds = android.graphics.Rect()
                 if (!frame.getGlobalVisibleRect(visibleBounds) || visibleBounds.isEmpty) return@collect
                 if (!TranslationWindowState.beginVisibleRetry(request.id, currentChapterId, current.index)) {
@@ -285,8 +287,10 @@ class WebtoonPageHolder(
             TranslationWindowState.showOriginal.dropWhile { !it }.collectLatest { showOriginal ->
                 val bytes = if (showOriginal) originalImageBytes else translatedImageBytes ?: originalImageBytes
                 val config = previewConfig
-                if (bytes != null && config != null) withUIContext {
-                    frame.setImage(Buffer().write(bytes), false, config)
+                if (bytes != null && config != null) {
+                    withUIContext {
+                        frame.setImage(Buffer().write(bytes), false, config)
+                    }
                 }
             }
         }
@@ -503,7 +507,6 @@ class WebtoonPageHolder(
                     translationSucceeded = true
                     translationComplete = true
                 }
-
             }
             translationSucceeded
         } catch (e: CancellationException) {

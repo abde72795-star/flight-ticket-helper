@@ -7,9 +7,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.tachiyomi.R
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import eu.kanade.tachiyomi.R
 
 // KMK -->
 /** One selectable app icon: the launcher image, the picture used by the start-up effect and a grid thumbnail. */

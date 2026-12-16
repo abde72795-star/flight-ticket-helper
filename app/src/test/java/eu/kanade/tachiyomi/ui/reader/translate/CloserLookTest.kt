@@ -90,6 +90,7 @@ class CloserLookTest {
         DoubtedReading.isDoubted(line("ok", 0.4f), "en") shouldBe true
         DoubtedReading.isDoubted(line("ok", 0.8f), "en") shouldBe false
     }
+
     @Test
     fun shortDigitOnlyLatinTokensAreRecheckedWithoutALatinConfidenceFloor() {
         UncertainTextDetector.reasons(line("10", 0.99f), "en").contains("short numeric lookalike") shouldBe true
@@ -103,6 +104,7 @@ class CloserLookTest {
         OcrResultResolver.decide(original, "TO", 0.88f, Script.OTHER) shouldBe CloserLookDecision.TAKEN
         OcrResultResolver.decide(original, "10", 0.99f, Script.OTHER) shouldBe CloserLookDecision.AGREED
     }
+
     @Test
     fun shortDialogueTriggersSecondLookWithoutRetestingOrdinaryTwoWordText() {
         listOf("yes", "boss", "thank").forEach { word ->
@@ -114,6 +116,7 @@ class CloserLookTest {
         UncertainTextDetector.reasons(line("ML text", null), "auto").shouldBeEmpty()
         UncertainTextDetector.reasons(line("ML text", 0.40f), "auto").shouldBeEmpty()
     }
+
     @Test
     fun shortLowConfidenceLatinWordsAndPhrasesAreSentForASecondLook() {
         listOf("yes", "boss", "thank").forEach { word ->

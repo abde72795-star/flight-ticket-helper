@@ -89,9 +89,11 @@ internal object TranslationBatchPlanner {
             }
         }
         return batches.map { batch ->
-            batch.copy(parts = batch.parts.map { part ->
-                part.copy(partCount = partCounts.getValue(part.blockIndex))
-            })
+            batch.copy(
+                parts = batch.parts.map { part ->
+                    part.copy(partCount = partCounts.getValue(part.blockIndex))
+                },
+            )
         }
     }
 
@@ -105,7 +107,9 @@ internal object TranslationBatchPlanner {
         if (end < text.length) {
             if (end > start && Character.isHighSurrogate(text[end - 1]) &&
                 Character.isLowSurrogate(text[end])
-            ) end--
+            ) {
+                end--
+            }
             val preferredFrom = start + max(1, (end - start) * 2 / 3)
             var boundary = -1
             for (index in end - 1 downTo preferredFrom) {

@@ -19,18 +19,19 @@ import eu.kanade.tachiyomi.ui.reader.translate.ui.TranslationWindowState
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
+import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.widget.ViewPagerAdapter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.distinctUntilChangedBy
-import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
@@ -44,7 +45,6 @@ import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
-import eu.kanade.tachiyomi.util.system.toast
 import tachiyomi.decoder.ImageDecoder
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.injectLazy
@@ -222,9 +222,11 @@ class PagerPageHolder(
             TranslationWindowState.showOriginal.dropWhile { !it }.collectLatest { showOriginal ->
                 val bytes = if (showOriginal) originalImageBytes else translatedImageBytes ?: originalImageBytes
                 val config = previewConfig
-                if (bytes != null && config != null) withUIContext {
-                    setImage(Buffer().write(bytes), false, config)
-                    pageBackground = if (showOriginal) originalPageBackground else translatedPageBackground ?: originalPageBackground
+                if (bytes != null && config != null) {
+                    withUIContext {
+                        setImage(Buffer().write(bytes), false, config)
+                        pageBackground = if (showOriginal) originalPageBackground else translatedPageBackground ?: originalPageBackground
+                    }
                 }
             }
         }
@@ -488,7 +490,6 @@ class PagerPageHolder(
                     translationSucceeded = true
                     translationComplete = true
                 }
-
             }
             translationSucceeded
         } catch (e: CancellationException) {

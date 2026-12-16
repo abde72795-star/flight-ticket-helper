@@ -58,10 +58,14 @@ internal data class OcrCoordinateTransform(
         require(right >= left && bottom >= top) { "Rectangle bounds must be ordered" }
         val points = mapCorners(
             listOf(
-                left.toFloat(), top.toFloat(),
-                right.toFloat(), top.toFloat(),
-                right.toFloat(), bottom.toFloat(),
-                left.toFloat(), bottom.toFloat(),
+                left.toFloat(),
+                top.toFloat(),
+                right.toFloat(),
+                top.toFloat(),
+                right.toFloat(),
+                bottom.toFloat(),
+                left.toFloat(),
+                bottom.toFloat(),
             ),
         )
         val xs = points.filterIndexed { index, _ -> index % 2 == 0 }

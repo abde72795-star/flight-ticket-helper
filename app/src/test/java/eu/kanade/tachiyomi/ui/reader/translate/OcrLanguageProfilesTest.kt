@@ -96,6 +96,7 @@ class OcrLanguageProfilesTest {
         OcrLanguageProfiles.recognitionRepository("auto", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
         OcrLanguageProfiles.recognitionRepository("ja", true) shouldBe PaddleOcrMath.V5_DEFAULT_REC_REPO
     }
+
     @Test
     fun autoRoutesStronglyLatinPageEvidenceToTheLatinRecognizerOnly() {
         val english = listOf(

@@ -326,7 +326,9 @@ object PaddleOcrMath {
                 sum / n < minScore || density < minDensity ||
                 boundsArea.toDouble() / pageArea > maxAreaRatio ||
                 aspect !in 0.025f..40f
-            ) continue
+            ) {
+                continue
+            }
             // KMK -->
             val angle = TextGeometry.principalAngle(n.toLong(), momentX, momentY, momentXX, momentYY, momentXY)
             if (bands.size > 1) {
@@ -578,7 +580,9 @@ object PaddleOcrMath {
                 val maxGap = max(24, (max(typicalHeight, fragment.box.height().toFloat()) * 1.5f).toInt())
                 if (overlapRatio >= 0.35f && gapY <= maxGap && group.all { sameSpeechRegion(it, fragment) }) {
                     abs((left + right) / 2 - fragment.box.centerX()) to group
-                } else null
+                } else {
+                    null
+                }
             }.minByOrNull { it.first }?.second
             if (target == null) fragmentGroups.add(mutableListOf(fragment)) else target.add(fragment)
         }
@@ -655,9 +659,13 @@ object PaddleOcrMath {
             }
             return units.sortedWith(compareByDescending<ReadingUnit> { it.centerX }.thenBy { it.top })
                 .flatMap { unit ->
-                    if (unit.vertical) unit.blocks.sortedBy { it.box.top }
-                    else if (isRightToLeftGroup(unit.blocks)) unit.blocks.sortedByDescending { it.box.right }
-                    else unit.blocks.sortedBy { it.box.left }
+                    if (unit.vertical) {
+                        unit.blocks.sortedBy { it.box.top }
+                    } else if (isRightToLeftGroup(unit.blocks)) {
+                        unit.blocks.sortedByDescending { it.box.right }
+                    } else {
+                        unit.blocks.sortedBy { it.box.left }
+                    }
                 }
         }
         return rows.sortedBy { row -> row.minOf { it.box.top } }.flatMap { row ->

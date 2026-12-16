@@ -138,9 +138,11 @@ fun TranslationExperienceWindow() {
                             Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
                         } else if (popupStyle == "planet" || popupStyle == "neon" || (isPlanetTheme && popupStyle != "quiet")) {
                             PopupBackground
-                        } else when (popupStyle) {
-                            "quiet" -> Brush.linearGradient(listOf(Color(popupBg).copy(alpha = popupBgAlpha.coerceIn(0.12f, 1f)), Color(popupBg).copy(alpha = popupBgAlpha.coerceIn(0.12f, 1f))))
-                            else -> Brush.linearGradient(listOf(Color(popupBg).copy(alpha = (popupBgAlpha * 0.72f).coerceIn(0.08f, 0.96f)), Color(popupBg).copy(alpha = (popupBgAlpha * 0.72f).coerceIn(0.08f, 0.96f))))
+                        } else {
+                            when (popupStyle) {
+                                "quiet" -> Brush.linearGradient(listOf(Color(popupBg).copy(alpha = popupBgAlpha.coerceIn(0.12f, 1f)), Color(popupBg).copy(alpha = popupBgAlpha.coerceIn(0.12f, 1f))))
+                                else -> Brush.linearGradient(listOf(Color(popupBg).copy(alpha = (popupBgAlpha * 0.72f).coerceIn(0.08f, 0.96f)), Color(popupBg).copy(alpha = (popupBgAlpha * 0.72f).coerceIn(0.08f, 0.96f))))
+                            }
                         },
                     )
                     .border(
@@ -155,12 +157,17 @@ fun TranslationExperienceWindow() {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (screen != null) {
-                    PopupHeader("الإعدادات", true) { screen = null; page = PopupPage.HOME }
+                    PopupHeader("الإعدادات", true) {
+                        screen = null
+                        page = PopupPage.HOME
+                    }
                     Box(Modifier.weight(1f)) {
-                        androidx.compose.runtime.CompositionLocalProvider(LocalScreenClose provides {
-                            screen = null
-                            page = PopupPage.HOME
-                        }) { Navigator(screen!!) }
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            LocalScreenClose provides {
+                                screen = null
+                                page = PopupPage.HOME
+                            },
+                        ) { Navigator(screen!!) }
                     }
                 } else {
                     val title = when (page) {
@@ -171,8 +178,11 @@ fun TranslationExperienceWindow() {
                         PopupPage.FONT -> "إعدادات الخط"
                     }
                     PopupHeader(title, page != PopupPage.HOME) {
-                        if (page == PopupPage.HOME) TranslationWindowState.expanded.value = false
-                        else page = PopupPage.HOME
+                        if (page == PopupPage.HOME) {
+                            TranslationWindowState.expanded.value = false
+                        } else {
+                            page = PopupPage.HOME
+                        }
                     }
                     when (page) {
                         PopupPage.HOME -> PopupHome(
@@ -222,8 +232,12 @@ private fun PopupHeader(title: String, back: Boolean, onAction: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = MaterialTheme.colorScheme.onSurface, fontSize = 17.sp, modifier = Modifier.weight(1f))
         if (back) {
-            Icon(Icons.Outlined.ArrowBack, "رجوع", tint = PopupAccent,
-                modifier = Modifier.clip(CircleShape).clickable(onClick = onAction).padding(8.dp))
+            Icon(
+                Icons.Outlined.ArrowBack,
+                "رجوع",
+                tint = PopupAccent,
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onAction).padding(8.dp),
+            )
         } else {
             Text("إغلاق", color = PopupAccent, modifier = Modifier.clickable(onClick = onAction).padding(8.dp))
         }
@@ -291,76 +305,78 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
         // KMK -->
         val advancedOcr by prefs.ocrAdvancedUnlocked().collectAsState()
         if (advancedOcr) {
-        // KMK <--
-        val ocrItems = listOf(
-            OcrEngineMode.PADDLE.id to "PP-OCRv6 · محلي",
-            OcrEngineMode.PADDLE_MANGA_V6.id to "PP-OCRv6 Manga · محلي",
-            OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
-            OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
-            OcrEngineMode.MLKIT.id to stringResource(KMR.strings.translate_ocr_mlkit),
-        )
-        val selectedOcrIndex = ocrItems.indexOfFirst { it.first == ocr }.coerceAtLeast(0)
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
-                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
-                .border(1.dp, PopupAccent.copy(alpha = 0.5f), RoundedCornerShape(11.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("محرك OCR", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
-                Text(ocrItems[selectedOcrIndex].second, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
-            }
-            Text(
-                "⌄", color = PopupAccent, fontSize = 20.sp,
-                modifier = Modifier.clip(CircleShape).clickable {
-                    prefs.ocrEngine().set(ocrItems[(selectedOcrIndex + 1) % ocrItems.size].first)
-                }.padding(horizontal = 8.dp, vertical = 2.dp),
+            // KMK <--
+            val ocrItems = listOf(
+                OcrEngineMode.PADDLE.id to "PP-OCRv6 · محلي",
+                OcrEngineMode.PADDLE_MANGA_V6.id to "PP-OCRv6 Manga · محلي",
+                OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
+                OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
+                OcrEngineMode.MLKIT.id to stringResource(KMR.strings.translate_ocr_mlkit),
             )
-        }
-        Text(
-            "اختيار محرك OCR يدوي؛ لا يوجد تبديل تلقائي للمحرك حسب اللغة.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 10.sp,
-        )
-        if (ocr == OcrEngineMode.PADDLE.id || ocr == OcrEngineMode.PADDLE_V5.id) {
-            PopupChooser(
-                "لغة قاموس OCR",
-                lang(ocrLanguage),
-                listOf(TranslationLanguages.AUTO to auto) + TranslationLanguages.display,
+            val selectedOcrIndex = ocrItems.indexOfFirst { it.first == ocr }.coerceAtLeast(0)
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
+                    .border(1.dp, PopupAccent.copy(alpha = 0.5f), RoundedCornerShape(11.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                prefs.ocrRecognitionLanguage().set(it)
-                prefs.requestRetranslate()
+                Column(Modifier.weight(1f)) {
+                    Text("محرك OCR", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+                    Text(ocrItems[selectedOcrIndex].second, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+                }
+                Text(
+                    "⌄",
+                    color = PopupAccent,
+                    fontSize = 20.sp,
+                    modifier = Modifier.clip(CircleShape).clickable {
+                        prefs.ocrEngine().set(ocrItems[(selectedOcrIndex + 1) % ocrItems.size].first)
+                    }.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
             }
             Text(
-                "هذا يحدد قاموس التعرف لمحركات Paddle فقط، ولا يحدد اللغات التي يسمح شريط الترجمة بإرسالها.",
+                "اختيار محرك OCR يدوي؛ لا يوجد تبديل تلقائي للمحرك حسب اللغة.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 10.sp,
             )
-        }
-        // KMK -->
-        val scheduleMode by prefs.ocrScheduleMode().collectAsState()
-        val scheduleItems = listOf(
-            OcrScheduleMode.SEQUENTIAL.id to "المتتابع: أول صفحتين قادمتين سريع، والصفحة الظاهرة دقيقة دائماً",
-            OcrScheduleMode.HYBRID_LOOKAHEAD.id to "النظام الهجين: فحص سريع مسبق وإعادة دقيقة للفائت",
-            OcrScheduleMode.FAST_CHAPTER.id to "نظام الفصل السريع: أول صفحتين سريع والباقي دقيق مسبقاً",
-        )
-        PopupChooser(
-            "نظام جدولة الترجمة",
-            scheduleItems.firstOrNull { it.first == scheduleMode }?.second ?: scheduleItems.first().second,
-            scheduleItems,
-        ) {
-            prefs.ocrScheduleMode().set(it)
-            prefs.requestRetranslate()
-        }
-        // KMK: pages ahead are translated in pairs to the end of the chapter, so there is no count to pick.
-        val scoutLevel by prefs.scoutLevel().collectAsState()
-        val scoutLevels = listOf("0" to "سريع", "1" to "متوسط")
-        PopupChooser("الفحص الأولي للصفحات التالية", scoutLevels[scoutLevel.coerceIn(0, 1)].second, scoutLevels) {
-            prefs.scoutLevel().set(it.toInt())
-        }
-        // KMK <--
-        // KMK -->
+            if (ocr == OcrEngineMode.PADDLE.id || ocr == OcrEngineMode.PADDLE_V5.id) {
+                PopupChooser(
+                    "لغة قاموس OCR",
+                    lang(ocrLanguage),
+                    listOf(TranslationLanguages.AUTO to auto) + TranslationLanguages.display,
+                ) {
+                    prefs.ocrRecognitionLanguage().set(it)
+                    prefs.requestRetranslate()
+                }
+                Text(
+                    "هذا يحدد قاموس التعرف لمحركات Paddle فقط، ولا يحدد اللغات التي يسمح شريط الترجمة بإرسالها.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp,
+                )
+            }
+            // KMK -->
+            val scheduleMode by prefs.ocrScheduleMode().collectAsState()
+            val scheduleItems = listOf(
+                OcrScheduleMode.SEQUENTIAL.id to "المتتابع: أول صفحتين قادمتين سريع، والصفحة الظاهرة دقيقة دائماً",
+                OcrScheduleMode.HYBRID_LOOKAHEAD.id to "النظام الهجين: فحص سريع مسبق وإعادة دقيقة للفائت",
+                OcrScheduleMode.FAST_CHAPTER.id to "نظام الفصل السريع: أول صفحتين سريع والباقي دقيق مسبقاً",
+            )
+            PopupChooser(
+                "نظام جدولة الترجمة",
+                scheduleItems.firstOrNull { it.first == scheduleMode }?.second ?: scheduleItems.first().second,
+                scheduleItems,
+            ) {
+                prefs.ocrScheduleMode().set(it)
+                prefs.requestRetranslate()
+            }
+            // KMK: pages ahead are translated in pairs to the end of the chapter, so there is no count to pick.
+            val scoutLevel by prefs.scoutLevel().collectAsState()
+            val scoutLevels = listOf("0" to "سريع", "1" to "متوسط")
+            PopupChooser("الفحص الأولي للصفحات التالية", scoutLevels[scoutLevel.coerceIn(0, 1)].second, scoutLevels) {
+                prefs.scoutLevel().set(it.toInt())
+            }
+            // KMK <--
+            // KMK -->
         }
         // KMK <--
         // KMK -->
@@ -495,10 +511,12 @@ private fun PopupAppearance() {
                 PopupControl("شفافية الخلفية", (bgAlpha * 100).roundToInt().toString() + "%") {
                     PlanetSlider(bgAlpha.coerceIn(0f, 1f), { prefs.popupBackgroundOpacity().set(it) }, modifier = Modifier.height((44f * controlScale.coerceIn(0.75f, 1.35f)).dp))
                 }
-                PopupControl("لون الخلفية", "RGB") { PopupColorChannels(bg) {
-                    prefs.popupBackgroundColor().set(it)
-                    if (popupStyle == "planet" || popupStyle == "neon") prefs.popupStyle().set("quiet")
-                } }
+                PopupControl("لون الخلفية", "RGB") {
+                    PopupColorChannels(bg) {
+                        prefs.popupBackgroundColor().set(it)
+                        if (popupStyle == "planet" || popupStyle == "neon") prefs.popupStyle().set("quiet")
+                    }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 PopupControl("شفافية الإطار", (borderAlpha * 100).roundToInt().toString() + "%") {
@@ -517,12 +535,14 @@ private fun PopupAppearance() {
             presets.chunked(4).forEach { rowColors ->
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     rowColors.forEach { color ->
-                        Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(9.dp))
-                            .background(Color(color)).border(1.dp, PopupAccent.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
-                            .clickable {
-                                prefs.popupBackgroundColor().set(color)
-                                if (popupStyle == "planet" || popupStyle == "neon") prefs.popupStyle().set("quiet")
-                            })
+                        Box(
+                            Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(9.dp))
+                                .background(Color(color)).border(1.dp, PopupAccent.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
+                                .clickable {
+                                    prefs.popupBackgroundColor().set(color)
+                                    if (popupStyle == "planet" || popupStyle == "neon") prefs.popupStyle().set("quiet")
+                                },
+                        )
                     }
                 }
             }
@@ -690,58 +710,64 @@ private fun PopupPower() {
         // KMK -->
         val advancedUnlocked by prefs.ocrAdvancedUnlocked().collectAsState()
         // KMK <--
-        if (advancedUnlocked) PopupSection(stringResource(KMR.strings.translate_ocr_filter_title)) { // KMK
-            PopupSwitch("تفعيل الفلاتر الذكية", filtersEnabled) {
-                prefs.ocrQualityFiltersEnabled().set(it)
-                prefs.requestRetranslate()
+        if (advancedUnlocked) {
+            PopupSection(stringResource(KMR.strings.translate_ocr_filter_title)) {
+                // KMK
+                PopupSwitch("تفعيل الفلاتر الذكية", filtersEnabled) {
+                    prefs.ocrQualityFiltersEnabled().set(it)
+                    prefs.requestRetranslate()
+                }
+                Text(
+                    if (filtersEnabled) {
+                        "تصنّف النتائج حسب النص واللغة والاتجاه أولاً، ثم تطبّق فحوص الثقة والهندسة والخلفية."
+                    } else {
+                        "وضع المقارنة: تمر نتائج محرك OCR قبل فلاتر الجودة المشتركة، مع إبقاء سلامة النص والإحداثيات. تظل حدود الكشف الداخلية الخاصة بكل محرك فعّالة."
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp,
+                )
+                val backgroundLabel = when {
+                    backgroundSensitivity <= 0 -> "متوقف"
+                    backgroundSensitivity < 25 -> "خفيف"
+                    backgroundSensitivity < 50 -> "متوسط"
+                    backgroundSensitivity < 75 -> "قوي"
+                    else -> "استبعاد قوي جداً"
+                }
+                Text(
+                    "${stringResource(KMR.strings.translate_ocr_background_sensitivity)}: $backgroundLabel · $backgroundSensitivity%",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 12.sp,
+                )
+                PlanetSlider(
+                    backgroundSensitivity.coerceIn(0, 100).toFloat(),
+                    { prefs.ocrBackgroundSensitivity().set(it.roundToInt().coerceIn(0, 100)) },
+                    enabled = filtersEnabled,
+                    valueRange = 0f..100f,
+                    steps = 99,
+                )
+                Text(
+                    "0% يعطّل فلتر الخلفية؛ 100% هو أقوى استبعاد ممكن. كل درجة صحيحة من 0 إلى 100 فعّالة.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp,
+                )
+                Text(
+                    "أقل ثقة OCR مقبولة: $confidenceThreshold%" + if (confidenceThreshold == 0) " · قبول كل النتائج النصية الصالحة" else "",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 12.sp,
+                )
+                PlanetSlider(
+                    confidenceThreshold.coerceIn(0, 100).toFloat(),
+                    { prefs.ocrConfidenceThreshold().set(it.roundToInt().coerceIn(0, 100)) },
+                    enabled = filtersEnabled,
+                    valueRange = 0f..100f,
+                    steps = 99,
+                )
+                Text(
+                    "0% يقبل كل النتائج ذات النص والهندسة الصالحين؛ 100% يشترط ثقة كاملة. المحركات التي لا تعطي درجة ثقة لا تُرفض بسببها.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp,
+                )
             }
-            Text(
-                if (filtersEnabled) "تصنّف النتائج حسب النص واللغة والاتجاه أولاً، ثم تطبّق فحوص الثقة والهندسة والخلفية."
-                else "وضع المقارنة: تمر نتائج محرك OCR قبل فلاتر الجودة المشتركة، مع إبقاء سلامة النص والإحداثيات. تظل حدود الكشف الداخلية الخاصة بكل محرك فعّالة.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-            )
-            val backgroundLabel = when {
-                backgroundSensitivity <= 0 -> "متوقف"
-                backgroundSensitivity < 25 -> "خفيف"
-                backgroundSensitivity < 50 -> "متوسط"
-                backgroundSensitivity < 75 -> "قوي"
-                else -> "استبعاد قوي جداً"
-            }
-            Text(
-                "${stringResource(KMR.strings.translate_ocr_background_sensitivity)}: $backgroundLabel · $backgroundSensitivity%",
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 12.sp,
-            )
-            PlanetSlider(
-                backgroundSensitivity.coerceIn(0, 100).toFloat(),
-                { prefs.ocrBackgroundSensitivity().set(it.roundToInt().coerceIn(0, 100)) },
-                enabled = filtersEnabled,
-                valueRange = 0f..100f,
-                steps = 99,
-            )
-            Text(
-                "0% يعطّل فلتر الخلفية؛ 100% هو أقوى استبعاد ممكن. كل درجة صحيحة من 0 إلى 100 فعّالة.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-            )
-            Text(
-                "أقل ثقة OCR مقبولة: $confidenceThreshold%" + if (confidenceThreshold == 0) " · قبول كل النتائج النصية الصالحة" else "",
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 12.sp,
-            )
-            PlanetSlider(
-                confidenceThreshold.coerceIn(0, 100).toFloat(),
-                { prefs.ocrConfidenceThreshold().set(it.roundToInt().coerceIn(0, 100)) },
-                enabled = filtersEnabled,
-                valueRange = 0f..100f,
-                steps = 99,
-            )
-            Text(
-                "0% يقبل كل النتائج ذات النص والهندسة الصالحين؛ 100% يشترط ثقة كاملة. المحركات التي لا تعطي درجة ثقة لا تُرفض بسببها.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-            )
         }
         // KMK: seven quick taps on this title show or hide the advanced OCR controls.
         PopupSection("ذاكرة التخزين المؤقت", onSecretTaps = { prefs.ocrAdvancedUnlocked().set(!prefs.ocrAdvancedUnlocked().get()) }) {
@@ -820,9 +846,11 @@ private fun PopupCircleTile(tile: TileSpec, modifier: Modifier = Modifier) {
 
 @Composable
 private fun PopupTile(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.065f))
-        .border(1.dp, PopupAccent.copy(alpha = 0.38f), RoundedCornerShape(15.dp)).clickable(onClick = onClick).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.065f))
+            .border(1.dp, PopupAccent.copy(alpha = 0.38f), RoundedCornerShape(15.dp)).clickable(onClick = onClick).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Icon(icon, null, tint = PopupAccent, modifier = Modifier.size(24.dp))
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
             Text(title, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
@@ -834,8 +862,10 @@ private fun PopupTile(icon: androidx.compose.ui.graphics.vector.ImageVector, tit
 
 @Composable
 private fun PopupControl(title: String, value: String, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth(0.49f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        Modifier.fillMaxWidth(0.49f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)).padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         Text(title, color = MaterialTheme.colorScheme.onSurface, fontSize = 10.sp)
         Text(value, color = PopupAccent, fontSize = 10.sp)
         content()
@@ -979,15 +1009,21 @@ private fun PopupButton(text: String, onClick: () -> Unit) {
 private fun PopupChooser(label: String, current: String, options: List<Pair<String, String>>, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
-            .border(1.dp, PopupAccent.copy(alpha = 0.5f), RoundedCornerShape(11.dp))
-            .clickable { open = true }.padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
+                .border(1.dp, PopupAccent.copy(alpha = 0.5f), RoundedCornerShape(11.dp))
+                .clickable { open = true }.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(label + ": " + current, color = MaterialTheme.colorScheme.onSurface, fontSize = 11.sp, modifier = Modifier.weight(1f))
             Text("⌄", color = PopupAccent, fontSize = 15.sp)
         }
         DropdownMenu(open, { open = false }) {
             options.forEach { (id, name) ->
-                DropdownMenuItem(text = { Text(name) }, onClick = { open = false; onPick(id) })
+                DropdownMenuItem(text = { Text(name) }, onClick = {
+                    open = false
+                    onPick(id)
+                })
             }
         }
     }

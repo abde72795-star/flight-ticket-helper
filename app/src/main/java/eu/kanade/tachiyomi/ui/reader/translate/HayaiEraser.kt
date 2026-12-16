@@ -156,10 +156,12 @@ internal object HayaiEraser {
         val pieceWidth = (region.width() + columns - 1) / columns
         val pieceHeight = (region.height() + rows - 1) / rows
         val out = ArrayList<Rect>()
-        for (row in 0 until rows) for (column in 0 until columns) {
-            val left = region.left + column * pieceWidth
-            val top = region.top + row * pieceHeight
-            out += Rect(left, top, min(region.right, left + pieceWidth), min(region.bottom, top + pieceHeight))
+        for (row in 0 until rows) {
+            for (column in 0 until columns) {
+                val left = region.left + column * pieceWidth
+                val top = region.top + row * pieceHeight
+                out += Rect(left, top, min(region.right, left + pieceWidth), min(region.bottom, top + pieceHeight))
+            }
         }
         return out
     }

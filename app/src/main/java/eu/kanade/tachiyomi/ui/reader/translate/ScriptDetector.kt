@@ -5,7 +5,12 @@ enum class Script { LATIN, JAPANESE, KOREAN, CHINESE, ARABIC, OTHER }
 
 object ScriptDetector {
     fun detect(text: String): Script {
-        var latin = 0; var kana = 0; var hangul = 0; var han = 0; var arabic = 0; var other = 0
+        var latin = 0
+        var kana = 0
+        var hangul = 0
+        var han = 0
+        var arabic = 0
+        var other = 0
         text.codePoints().forEach { cp ->
             when {
                 cp in 0x41..0x5A || cp in 0x61..0x7A || cp in 0xC0..0x24F -> latin++
@@ -34,7 +39,8 @@ object ScriptDetector {
         for (codePoint in text.codePoints().toArray()) {
             when (Character.getDirectionality(codePoint)) {
                 Character.DIRECTIONALITY_RIGHT_TO_LEFT,
-                Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
+                Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC,
+                -> return true
                 Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
             }
         }
@@ -67,7 +73,8 @@ object ScriptDetector {
             "id", "ind", "vi", "vie", "nl", "nld", "pl", "pol", "ro", "ron", "sv", "swe", "da", "dan",
             "no", "nor", "fi", "fin", "cs", "ces", "sk", "sl", "hr", "bos", "uz", "az", "af", "ca",
             "bs", "cy", "et", "eu", "ga", "gl", "hu", "is", "lt", "lv", "mi", "ms", "mt", "oc",
-            "pi", "rm", "sq", "sw", "tl" -> Script.LATIN
+            "pi", "rm", "sq", "sw", "tl",
+            -> Script.LATIN
             else -> Script.OTHER
         }
     }

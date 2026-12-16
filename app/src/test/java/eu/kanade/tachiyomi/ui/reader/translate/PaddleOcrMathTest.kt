@@ -6,10 +6,10 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.annotation.Config
 import org.robolectric.junit.jupiter.RobolectricExtension
 
+// KMK <--
 @ExtendWith(RobolectricExtension::class)
 // KMK -->
 @Config(sdk = [34], application = android.app.Application::class)
-// KMK <--
 class PaddleOcrMathTest {
 
     @Test
@@ -432,6 +432,7 @@ class PaddleOcrMathTest {
         val lines = listOf(line(0, "one"), line(26, "two"), line(52, "three"))
         PaddleOcrMath.mergeLines(lines, joinStacked = true, sameSpeechRegion = { _, _ -> false }).size shouldBe 1
     }
+
     @Test
     fun splitsTwoCloselyStackedLinesWhenTheDetectorComponentHasANarrowValley() {
         val hits = intArrayOf(100, 100, 100, 8, 100, 100, 100)
@@ -444,6 +445,7 @@ class PaddleOcrMathTest {
         bands[1][1] shouldBe 4
         bands[1][3] shouldBe 6
     }
+
     @Test
     fun aTinyLowConfidenceLineDoesNotDiscardTheReadableRestOfOneBubble() {
         val confidence = PaddleOcrMath.aggregateTextConfidence(

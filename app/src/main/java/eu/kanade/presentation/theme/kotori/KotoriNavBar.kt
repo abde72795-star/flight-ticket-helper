@@ -127,7 +127,11 @@ fun RowScope.KotoriNavBarItem(
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val contentColor by animateColorAsState(
-        targetValue = if (selected) { if (clearGlass) accent.light else accent.onAccent } else muted,
+        targetValue = if (selected) {
+            if (clearGlass) accent.light else accent.onAccent
+        } else {
+            muted
+        },
         animationSpec = tween(250),
         label = "navItemColor",
     )

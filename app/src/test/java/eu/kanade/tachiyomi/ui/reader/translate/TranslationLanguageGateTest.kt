@@ -25,37 +25,58 @@ class TranslationLanguageGateTest {
     @Test
     fun `stage one allows only the selected source language`() {
         TranslationLanguageGate.selectAllowedLanguages(
-            weights, "en", 1, TranslationLanguages.AUTO, TranslationLanguages.AUTO,
+            weights,
+            "en",
+            1,
+            TranslationLanguages.AUTO,
+            TranslationLanguages.AUTO,
         ) shouldBe setOf("en")
     }
 
     @Test
     fun `moderate auto mode adds the most prevalent other language`() {
         TranslationLanguageGate.selectAllowedLanguages(
-            weights, "en", 2, TranslationLanguages.AUTO, TranslationLanguages.AUTO,
+            weights,
+            "en",
+            2,
+            TranslationLanguages.AUTO,
+            TranslationLanguages.AUTO,
         ) shouldBe linkedSetOf("en", "zh")
     }
 
     @Test
     fun `moderate manual mode uses only the selected second language`() {
         TranslationLanguageGate.selectAllowedLanguages(
-            weights, "en", 2, "ko", TranslationLanguages.AUTO,
+            weights,
+            "en",
+            2,
+            "ko",
+            TranslationLanguages.AUTO,
         ) shouldBe linkedSetOf("en", "ko")
     }
 
     @Test
     fun `expanded mode allows at most three selected languages`() {
         TranslationLanguageGate.selectAllowedLanguages(
-            weights, "en", 3, TranslationLanguages.AUTO, TranslationLanguages.AUTO,
+            weights,
+            "en",
+            3,
+            TranslationLanguages.AUTO,
+            TranslationLanguages.AUTO,
         ) shouldBe linkedSetOf("en", "zh", "ko")
     }
 
     @Test
     fun `auto primary selects one dominant page language instead of every language`() {
         TranslationLanguageGate.selectAllowedLanguages(
-            weights, TranslationLanguages.AUTO, 1, TranslationLanguages.AUTO, TranslationLanguages.AUTO,
+            weights,
+            TranslationLanguages.AUTO,
+            1,
+            TranslationLanguages.AUTO,
+            TranslationLanguages.AUTO,
         ) shouldBe setOf("en")
     }
+
     @Test
     fun shortLatinFragmentsRetainPageContextAndOneLetterDialogue() {
         TranslationLanguageGate.latinContextText(listOf("i", "see", "yes", "boss", "thank")) shouldBe

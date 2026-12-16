@@ -36,7 +36,12 @@ class CaptionRegionTest {
         }
 
         val expanded = CaptionRegion.expandAscent(
-            pixels, width, height, PageRenderer.Area(40, 30, 60, 70), fill, limit = 20,
+            pixels,
+            width,
+            height,
+            PageRenderer.Area(40, 30, 60, 70),
+            fill,
+            limit = 20,
         )
 
         expanded shouldBe PageRenderer.Area(20, 20, 80, 80)
@@ -54,7 +59,12 @@ class CaptionRegionTest {
         for (y in 0 until height) pixels[y * width + 50] = 0
 
         val expanded = CaptionRegion.expandAscent(
-            pixels, width, height, PageRenderer.Area(30, 10, 40, 110), fill, limit = 8,
+            pixels,
+            width,
+            height,
+            PageRenderer.Area(30, 10, 40, 110),
+            fill,
+            limit = 8,
         )
 
         (expanded!!.right <= 50) shouldBe true

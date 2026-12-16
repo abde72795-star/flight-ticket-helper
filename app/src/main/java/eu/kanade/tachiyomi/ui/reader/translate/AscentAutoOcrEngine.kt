@@ -115,7 +115,7 @@ class AscentAutoOcrEngine(
                 val confident = if (doubted.isEmpty()) mlKitBlocks else mlKitBlocks.filter { it !in doubted }
                 // KMK <--
                 // Keep successful ML Kit regions, and ask PP-OCR only for boxes it did not cover.
-                    val missedBlocks = runRecoverableOcr(
+                val missedBlocks = runRecoverableOcr(
                     action = { ppEngine.recogniseUncovered(bitmap, ppLanguage, confident) },
                     onFailure = { error ->
                         failures += "PP-OCR missed-region pass: ${error.message ?: error.javaClass.simpleName}"
@@ -155,20 +155,23 @@ class AscentAutoOcrEngine(
                 val checked = DoubtedReading.merge(confident, doubted, ppBlocks)
                 val combined = PaddleOcrMath.orderBlocks(checked.lines)
                 // KMK <--
-                recordDecision(Decision(
-                    engineId = if (ppBlocks.isEmpty()) mlKit.id else "${mlKit.id}+${ppEngine.id}",
-                    reason = when {
-                        failures.isNotEmpty() -> "ML Kit results retained; PP-OCR attempted missing-region recovery with fallback."
-                        ppBlocks.isEmpty() -> "ML Kit completed; PP-OCR found no additional uncovered text."
-                        else -> "ML Kit completed first; ${ppEngine.id} checked ${mlKitBlocks.size} line(s), ${doubted.size} doubted; " +
-                            "${checked.replaced} read again in their place, ${checked.added} ML Kit had not read."
-                    },
-                    elapsedMs = SystemClock.elapsedRealtime() - started,
-                    mlKitBlocks = mlKitBlocks.size,
-                    ppOcrBlocks = ppBlocks.size,
-                    calls = 1,
-                    failures = failures.toList(),
-                ))
+                recordDecision(
+                    Decision(
+                        engineId = if (ppBlocks.isEmpty()) mlKit.id else "${mlKit.id}+${ppEngine.id}",
+                        reason = when {
+                            failures.isNotEmpty() -> "ML Kit results retained; PP-OCR attempted missing-region recovery with fallback."
+                            ppBlocks.isEmpty() -> "ML Kit completed; PP-OCR found no additional uncovered text."
+                            else ->
+                                "ML Kit completed first; ${ppEngine.id} checked ${mlKitBlocks.size} line(s), ${doubted.size} doubted; " +
+                                    "${checked.replaced} read again in their place, ${checked.added} ML Kit had not read."
+                        },
+                        elapsedMs = SystemClock.elapsedRealtime() - started,
+                        mlKitBlocks = mlKitBlocks.size,
+                        ppOcrBlocks = ppBlocks.size,
+                        calls = 1,
+                        failures = failures.toList(),
+                    ),
+                )
                 return combined
             }
         } else {
@@ -195,19 +198,21 @@ class AscentAutoOcrEngine(
             },
         )
 
-        recordDecision(Decision(
-            engineId = if (ppBlocks.isEmpty()) "none" else ppEngine.id,
-            reason = if (ppBlocks.isEmpty()) {
-                "ML Kit unavailable; ${ppEngine.id} completed but returned no text."
-            } else {
-                "ML Kit unavailable; ${ppEngine.id} read the complete page using the language/script-specific recogniser."
-            },
-            elapsedMs = SystemClock.elapsedRealtime() - started,
-            mlKitBlocks = 0,
-            ppOcrBlocks = ppBlocks.size,
-            calls = 1,
-            failures = failures.toList(),
-        ))
+        recordDecision(
+            Decision(
+                engineId = if (ppBlocks.isEmpty()) "none" else ppEngine.id,
+                reason = if (ppBlocks.isEmpty()) {
+                    "ML Kit unavailable; ${ppEngine.id} completed but returned no text."
+                } else {
+                    "ML Kit unavailable; ${ppEngine.id} read the complete page using the language/script-specific recogniser."
+                },
+                elapsedMs = SystemClock.elapsedRealtime() - started,
+                mlKitBlocks = 0,
+                ppOcrBlocks = ppBlocks.size,
+                calls = 1,
+                failures = failures.toList(),
+            ),
+        )
         return ppBlocks
     }
 

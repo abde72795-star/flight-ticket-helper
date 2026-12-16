@@ -28,15 +28,15 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.api.io.TempDir
 import org.robolectric.annotation.Config
 import org.robolectric.junit.jupiter.RobolectricExtension
-import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
+// KMK <--
 @ExtendWith(RobolectricExtension::class)
 // KMK -->
 @Config(sdk = [34], application = android.app.Application::class)
-// KMK <--
 class PageTranslationLogicTest {
 
     @Test

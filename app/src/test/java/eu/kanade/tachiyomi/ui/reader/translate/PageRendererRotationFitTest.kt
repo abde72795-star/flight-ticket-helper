@@ -38,7 +38,6 @@ class PageRendererRotationFitTest {
         PageRenderer.rotatedBoundsFit(200f, 24f, 180f, 24f, 0f) shouldBe true
     }
 
-
     @Test
     fun `every Arabic target code and Arabic text follows a real tilt`() {
         PageRenderer.outputRotation("ar-SA", 18f) shouldBe (18f * PageRenderer.TILT_FOLLOW)

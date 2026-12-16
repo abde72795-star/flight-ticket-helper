@@ -25,27 +25,31 @@ internal object FeatherMath {
     fun distanceTo(mask: BooleanArray, width: Int, height: Int, inside: Boolean): FloatArray {
         val far = (width + height) * 3
         val d = IntArray(width * height) { if (mask[it] == inside) 0 else far }
-        for (y in 0 until height) for (x in 0 until width) {
-            val i = y * width + x
-            var v = d[i]
-            if (x > 0) v = min(v, d[i - 1] + 3)
-            if (y > 0) {
-                v = min(v, d[i - width] + 3)
-                if (x > 0) v = min(v, d[i - width - 1] + 4)
-                if (x < width - 1) v = min(v, d[i - width + 1] + 4)
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val i = y * width + x
+                var v = d[i]
+                if (x > 0) v = min(v, d[i - 1] + 3)
+                if (y > 0) {
+                    v = min(v, d[i - width] + 3)
+                    if (x > 0) v = min(v, d[i - width - 1] + 4)
+                    if (x < width - 1) v = min(v, d[i - width + 1] + 4)
+                }
+                d[i] = v
             }
-            d[i] = v
         }
-        for (y in height - 1 downTo 0) for (x in width - 1 downTo 0) {
-            val i = y * width + x
-            var v = d[i]
-            if (x < width - 1) v = min(v, d[i + 1] + 3)
-            if (y < height - 1) {
-                v = min(v, d[i + width] + 3)
-                if (x < width - 1) v = min(v, d[i + width + 1] + 4)
-                if (x > 0) v = min(v, d[i + width - 1] + 4)
+        for (y in height - 1 downTo 0) {
+            for (x in width - 1 downTo 0) {
+                val i = y * width + x
+                var v = d[i]
+                if (x < width - 1) v = min(v, d[i + 1] + 3)
+                if (y < height - 1) {
+                    v = min(v, d[i + width] + 3)
+                    if (x < width - 1) v = min(v, d[i + width + 1] + 4)
+                    if (x > 0) v = min(v, d[i + width - 1] + 4)
+                }
+                d[i] = v
             }
-            d[i] = v
         }
         return FloatArray(d.size) { d[it] / 3f }
     }

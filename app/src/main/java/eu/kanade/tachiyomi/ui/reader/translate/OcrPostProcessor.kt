@@ -78,7 +78,9 @@ internal object OcrPostProcessor {
                 confidenceThreshold = confidenceThreshold,
                 profile = profile,
             )
-        ) return false
+        ) {
+            return false
+        }
 
         // Keep the long-sentence and high-confidence exemptions from the OCR quality gate.
         val longSentence = isLongSentence(text)
@@ -112,7 +114,9 @@ internal object OcrPostProcessor {
         // An engine without confidence output remains unknown, not fabricated as 1.0.
         if (confidence != null &&
             (!confidence.isFinite() || confidence !in 0f..1f || confidence < confidenceThreshold)
-        ) return false
+        ) {
+            return false
+        }
         val letters = value.count { it.isLetter() }
         val marks = value.count {
             val type = Character.getType(it)
@@ -124,8 +128,10 @@ internal object OcrPostProcessor {
         val minimumLetters = when {
             profile.script == CandidateScript.CJK -> 1
             profile.script == CandidateScript.LATIN && letters == 1 &&
-                (value.equals("i", ignoreCase = true) || value.equals("a", ignoreCase = true) ||
-                    (confidence != null && confidence.isFinite() && confidence >= 0.90f)) -> 1
+                (
+                    value.equals("i", ignoreCase = true) || value.equals("a", ignoreCase = true) ||
+                        (confidence != null && confidence.isFinite() && confidence >= 0.90f)
+                    ) -> 1
             else -> 2
         }
         if (letterLike < minimumLetters) return false
@@ -246,5 +252,4 @@ internal object OcrPostProcessor {
         // No median-based exception may silently weaken the 100% setting.
         return sqrt(variance) <= backgroundStdLimit(sensitivity)
     }
-
 }

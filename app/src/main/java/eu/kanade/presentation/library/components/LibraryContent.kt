@@ -134,75 +134,75 @@ fun LibraryContent(
                 }
                 // KMK -->
                 KotoriCategoryTheme(blendedStyle, animate = false) {
-                LibraryTabs(
-                    categories = categories,
-                    pagerState = pagerState,
-                    getItemCountForCategory = getItemCountForCategory,
-                    onTabItemClick = { target ->
-                        scope.launch {
-                            // KMK -->
-                            val slide = tween<Float>(durationMillis = 380, easing = FastOutSlowInEasing)
-                            val current = pagerState.currentPage
-                            if (abs(target - current) > 1) {
-                                // Far tab: jump next to it and slide only the last page so nothing blank flies
-                                // past. The colour fades from where it was to the target's over the same slide,
-                                // instead of leaping with the jump.
-                                jump = TabJump(blendedStyle.accent, target)
-                                jumpProgress.snapTo(0f)
-                                val fade = launch { jumpProgress.animateTo(1f, slide) }
-                                pagerState.scrollToPage(if (target > current) target - 1 else target + 1)
-                                pagerState.animateScrollToPage(target, animationSpec = slide)
-                                fade.join()
-                                jump = null
-                            } else {
-                                pagerState.animateScrollToPage(target, animationSpec = slide)
+                    LibraryTabs(
+                        categories = categories,
+                        pagerState = pagerState,
+                        getItemCountForCategory = getItemCountForCategory,
+                        onTabItemClick = { target ->
+                            scope.launch {
+                                // KMK -->
+                                val slide = tween<Float>(durationMillis = 380, easing = FastOutSlowInEasing)
+                                val current = pagerState.currentPage
+                                if (abs(target - current) > 1) {
+                                    // Far tab: jump next to it and slide only the last page so nothing blank flies
+                                    // past. The colour fades from where it was to the target's over the same slide,
+                                    // instead of leaping with the jump.
+                                    jump = TabJump(blendedStyle.accent, target)
+                                    jumpProgress.snapTo(0f)
+                                    val fade = launch { jumpProgress.animateTo(1f, slide) }
+                                    pagerState.scrollToPage(if (target > current) target - 1 else target + 1)
+                                    pagerState.animateScrollToPage(target, animationSpec = slide)
+                                    fade.join()
+                                    jump = null
+                                } else {
+                                    pagerState.animateScrollToPage(target, animationSpec = slide)
+                                }
+                                // KMK <--
                             }
-                            // KMK <--
-                        }
-                    },
-                )
+                        },
+                    )
                 }
                 // KMK <--
             }
 
             // KMK -->
             KotoriCategoryTheme(settledStyle, animate = false) {
-            PullRefresh(
-                refreshing = isRefreshing,
-                enabled = selection.isEmpty(),
-                onRefresh = {
-                    val started = onRefresh()
-                    if (!started) return@PullRefresh
-                    scope.launch {
-                        // Fake refresh status but hide it after a second as it's a long running task
-                        isRefreshing = true
-                        delay(1.seconds)
-                        isRefreshing = false
-                    }
-                },
-            ) {
-                LibraryPager(
-                    state = pagerState,
-                    contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
-                    hasActiveFilters = hasActiveFilters,
-                    selection = selection,
-                    searchQuery = searchQuery,
-                    onGlobalSearchClicked = onGlobalSearchClicked,
-                    getCategoryForPage = { page -> categories[page] },
-                    getDisplayMode = getDisplayMode,
-                    getColumnsForOrientation = getColumnsForOrientation,
-                    getItemsForCategory = getItemsForCategory,
-                    onClickManga = { category, manga ->
-                        if (selection.isNotEmpty()) {
-                            onToggleSelection(category, manga)
-                        } else {
-                            onClickManga(manga.manga.id)
+                PullRefresh(
+                    refreshing = isRefreshing,
+                    enabled = selection.isEmpty(),
+                    onRefresh = {
+                        val started = onRefresh()
+                        if (!started) return@PullRefresh
+                        scope.launch {
+                            // Fake refresh status but hide it after a second as it's a long running task
+                            isRefreshing = true
+                            delay(1.seconds)
+                            isRefreshing = false
                         }
                     },
-                    onLongClickManga = onToggleRangeSelection,
-                    onClickContinueReading = onContinueReadingClicked,
-                )
-            }
+                ) {
+                    LibraryPager(
+                        state = pagerState,
+                        contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
+                        hasActiveFilters = hasActiveFilters,
+                        selection = selection,
+                        searchQuery = searchQuery,
+                        onGlobalSearchClicked = onGlobalSearchClicked,
+                        getCategoryForPage = { page -> categories[page] },
+                        getDisplayMode = getDisplayMode,
+                        getColumnsForOrientation = getColumnsForOrientation,
+                        getItemsForCategory = getItemsForCategory,
+                        onClickManga = { category, manga ->
+                            if (selection.isNotEmpty()) {
+                                onToggleSelection(category, manga)
+                            } else {
+                                onClickManga(manga.manga.id)
+                            }
+                        },
+                        onLongClickManga = onToggleRangeSelection,
+                        onClickContinueReading = onContinueReadingClicked,
+                    )
+                }
             }
             // KMK <--
 

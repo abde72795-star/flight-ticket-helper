@@ -70,7 +70,12 @@ internal class CleanBackground(private val root: File, private val maxBytes: Lon
             )
             try {
                 val name = listOf(
-                    grown.left, grown.top, grown.right, grown.bottom, around.left, around.top,
+                    grown.left,
+                    grown.top,
+                    grown.right,
+                    grown.bottom,
+                    around.left,
+                    around.top,
                 ).joinToString("_") + ".png"
                 File(directory, name).outputStream().use {
                     patch.compress(Bitmap.CompressFormat.PNG, 100, it)

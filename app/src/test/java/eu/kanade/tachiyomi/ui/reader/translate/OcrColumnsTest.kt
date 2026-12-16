@@ -8,10 +8,10 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.annotation.Config
 import org.robolectric.junit.jupiter.RobolectricExtension
 
+// KMK <--
 @ExtendWith(RobolectricExtension::class)
 // KMK -->
 @Config(sdk = [34], application = android.app.Application::class)
-// KMK <--
 class OcrColumnsTest {
 
     @Test

@@ -10,7 +10,7 @@ data class FontCatalogEntry(
     val family: String,
     val style: String,
     val downloadUrl: String,
-    val licenseUrl: String = "https://raw.githubusercontent.com/google/fonts/main/ofl/${id}/OFL.txt",
+    val licenseUrl: String = "https://raw.githubusercontent.com/google/fonts/main/ofl/$id/OFL.txt",
 )
 
 data class BundledFontAsset(

@@ -3,11 +3,11 @@ package eu.kanade.tachiyomi.ui.reader.translate
 // KMK -->
 import android.graphics.Rect
 import io.kotest.matchers.shouldBe
-import kotlin.math.roundToInt
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.annotation.Config
 import org.robolectric.junit.jupiter.RobolectricExtension
+import kotlin.math.roundToInt
 
 @ExtendWith(RobolectricExtension::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -88,6 +88,5 @@ class RegionPlannerTest {
     fun smallCropEnlargementRemainsCappedAtThreeTimes() {
         RegionPlanner.scaleFactor(100, 100, 2_000_000L) shouldBe 3f
     }
-
 }
 // KMK <--

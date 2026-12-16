@@ -72,7 +72,7 @@ class CaiyunWebTranslator(baseClient: OkHttpClient) {
         repeat(2) { attempt ->
             val payload = buildJsonObject {
                 putJsonArray("source") { texts.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
-                put("trans_type", "${source}2${target}")
+                put("trans_type", "${source}2$target")
                 put("request_id", "web_fanyi")
                 put("media", "text")
                 put("os_type", "web")
@@ -219,9 +219,11 @@ class CaiyunWebTranslator(baseClient: OkHttpClient) {
 
     private fun isTokenRejected(body: String): Boolean =
         body.contains("token", ignoreCase = true) &&
-            (body.contains("invalid", ignoreCase = true) ||
-                body.contains("expired", ignoreCase = true) ||
-                body.contains("unauthorized", ignoreCase = true))
+            (
+                body.contains("invalid", ignoreCase = true) ||
+                    body.contains("expired", ignoreCase = true) ||
+                    body.contains("unauthorized", ignoreCase = true)
+                )
 
     private data class Jwt(val value: String, val expiresAt: Long)
 

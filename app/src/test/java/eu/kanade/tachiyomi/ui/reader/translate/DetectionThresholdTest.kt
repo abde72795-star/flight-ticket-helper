@@ -27,6 +27,7 @@ class DetectionThresholdTest {
         PaddleOcrMath.detectionBoxScoreFloor(1) shouldBe 0.22f
         PaddleOcrMath.detectionBoxScoreFloor(2) shouldBe 0.30f
     }
+
     @Test
     fun shortNumericQuickResultsAreSentToTheLargerRecognizer() {
         PaddleOcrMath.isCleanQuickText("10") shouldBe false

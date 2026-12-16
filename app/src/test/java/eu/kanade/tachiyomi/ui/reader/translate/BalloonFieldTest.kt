@@ -120,11 +120,13 @@ class BalloonFieldTest {
     private fun iou(balloon: BalloonField.Balloon, truth: BooleanArray): Double {
         var inter = 0
         var union = 0
-        for (y in 0 until height) for (x in 0 until width) {
-            val actual = balloon.contains(x, y)
-            val expected = truth[y * width + x]
-            if (actual && expected) inter++
-            if (actual || expected) union++
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val actual = balloon.contains(x, y)
+                val expected = truth[y * width + x]
+                if (actual && expected) inter++
+                if (actual || expected) union++
+            }
         }
         return inter.toDouble() / union
     }
@@ -260,11 +262,11 @@ class BalloonFieldTest {
         image.recycle()
         val field = BalloonField.create(pixels, width, height, 1, false, BalloonField.Profile.SHINOBU)!!
         val a = field.claim(first)
-        
+
         val b = field.claim(second)
-        
+
         val c = field.claim(other)
-        
+
         check(a != null && b != null && c != null) { "line grouping a=${a != null} b=${b != null} c=${c != null} refusal=${field.lastRefusal} summary=${field.summary()} rejects=${field.rejects.contentToString()}" }
         (a!!.id == b!!.id) shouldBe true
         (a.id != c!!.id) shouldBe true

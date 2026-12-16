@@ -43,7 +43,11 @@ internal object TranslationLanguageGate {
             primaryLanguage == TranslationLanguages.AUTO &&
             !hasLatinDetection &&
             latinContextLetters >= 8
-        ) detect(latinContext, allowArabicFallback) else null
+        ) {
+            detect(latinContext, allowArabicFallback)
+        } else {
+            null
+        }
         val weights = linkedMapOf<String, Double>()
         detections.forEachIndexed { index, detection ->
             if (detection != null) {

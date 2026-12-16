@@ -165,7 +165,10 @@ class OcrPostProcessorTest {
             pageWidth = 100, pageHeight = 1000,
             confidence = 0.05f,
             confidenceThresholdPercent = 99,
-            backgroundIsClean = { backgroundWasChecked = true; false },
+            backgroundIsClean = {
+                backgroundWasChecked = true
+                false
+            },
             qualityFiltersEnabled = false,
         ) shouldBe true
         backgroundWasChecked shouldBe false
@@ -207,6 +210,7 @@ class OcrPostProcessorTest {
         (OcrPostProcessor.backgroundStdLimit(25) > OcrPostProcessor.backgroundStdLimit(50)) shouldBe true
         (OcrPostProcessor.backgroundStdLimit(50) > OcrPostProcessor.backgroundStdLimit(75)) shouldBe true
     }
+
     @Test
     fun keepsStandaloneLatinIAndAWhileRejectingArbitraryOneLetterNoise() {
         valid("I") shouldBe true
@@ -236,6 +240,7 @@ class OcrPostProcessorTest {
             confidenceThreshold = 0f,
         ) shouldBe true
     }
+
     @Test
     fun commonStandaloneLatinWordsRemainValidButOtherLoneGlyphsNeedHighConfidence() {
         valid("I") shouldBe true
@@ -246,6 +251,7 @@ class OcrPostProcessorTest {
         valid("n", confidence = 0.95f) shouldBe true
         valid("n", confidence = 0.89f) shouldBe false
     }
+
     @Test
     fun shortDialogueWordsGetBoundedConfidenceAndOneClearLetterIsRetained() {
         fun accepted(text: String, confidence: Float) = OcrPostProcessor.isAcceptedCandidate(

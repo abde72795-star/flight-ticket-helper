@@ -463,7 +463,6 @@ buildscript {
     }
 }
 
-
 // Keep the full underlying exception from Robolectric/JVM test failures in CI logs.
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     testLogging {

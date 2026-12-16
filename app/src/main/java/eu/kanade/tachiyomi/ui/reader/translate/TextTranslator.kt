@@ -73,18 +73,22 @@ class TextTranslator(
             val selectedEngine = preferences.engine().get()
             val engine = effectiveEngine()
             val missingAiProfile = selectedEngine == TranslationEngine.AI.id && engine == TranslationEngine.GOOGLE_WEB.id
-            val name = if (missingAiProfile) "Google Web (automatic fallback: no AI profile)" else when (engine) {
-                TranslationEngine.MYMEMORY.id -> "MyMemory"
-                TranslationEngine.YANDEX.id -> "Yandex"
-                TranslationEngine.REVERSO.id -> "Reverso"
-                TranslationEngine.MICROSOFT.id -> "Microsoft Translator"
-                TranslationEngine.DEEPL_WEB.id -> "DeepL web"
-                TranslationEngine.CAIYUN.id -> "Caiyun Web"
-                TranslationEngine.GOOGLE_WEB.id -> "Google Web"
-                TranslationEngine.YANDEX_WEB.id -> "Yandex Web"
-                TranslationEngine.BING_WEB.id -> "Bing Web"
-                TranslationEngine.DEEPL_SITE_WEB.id -> "DeepL Web (site)"
-                else -> "Google"
+            val name = if (missingAiProfile) {
+                "Google Web (automatic fallback: no AI profile)"
+            } else {
+                when (engine) {
+                    TranslationEngine.MYMEMORY.id -> "MyMemory"
+                    TranslationEngine.YANDEX.id -> "Yandex"
+                    TranslationEngine.REVERSO.id -> "Reverso"
+                    TranslationEngine.MICROSOFT.id -> "Microsoft Translator"
+                    TranslationEngine.DEEPL_WEB.id -> "DeepL web"
+                    TranslationEngine.CAIYUN.id -> "Caiyun Web"
+                    TranslationEngine.GOOGLE_WEB.id -> "Google Web"
+                    TranslationEngine.YANDEX_WEB.id -> "Yandex Web"
+                    TranslationEngine.BING_WEB.id -> "Bing Web"
+                    TranslationEngine.DEEPL_SITE_WEB.id -> "DeepL Web (site)"
+                    else -> "Google"
+                }
             }
             val (translated, usedEngine) = try {
                 when (engine) {

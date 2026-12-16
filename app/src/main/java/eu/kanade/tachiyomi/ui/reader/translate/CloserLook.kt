@@ -58,10 +58,14 @@ internal object UncertainTextDetector {
                 (letters in 2..6 && words.size == 2 && hasStandaloneDialogueWord)
             if (shortWordOrPhrase &&
                 (confidence == null || !confidence.isFinite() || confidence < SHORT_LATIN_CONFIDENCE)
-            ) reasons += "short Latin low confidence"
+            ) {
+                reasons += "short Latin low confidence"
+            }
             if (letters >= 3 && compact.any(Char::isDigit) &&
                 confidence != null && confidence.isFinite() && confidence < 0.80f
-            ) reasons += "mixed Latin-digit lookalike"
+            ) {
+                reasons += "mixed Latin-digit lookalike"
+            }
             return reasons
         }
         val floor = confidenceFloor(script)
