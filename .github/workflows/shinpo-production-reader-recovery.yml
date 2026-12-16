@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: shinpo-production-reader-recovery-${{ github.ref }}
+  group: shinpo-production-reader-recovery-v2-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
