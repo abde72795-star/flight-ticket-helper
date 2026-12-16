@@ -1,67 +1,78 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
-// KMK -->
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
-import java.awt.BasicStroke
-import java.awt.Color
-import java.awt.RenderingHints
-import java.awt.geom.Area
-import java.awt.geom.Ellipse2D
-import java.awt.image.BufferedImage
 import java.util.Random
 
 /**
  * Synthetic-page regression tests for [BalloonField] and for the [BubbleRegionDetector] adapter around it.
- * Only shapes are drawn (no fonts), so the tests do not depend on the machine's installed fonts.
+ * Pages are rasterized with Android graphics APIs under Robolectric, matching the app's bitmap pipeline.
  */
 class BalloonFieldTest {
 
     private val width = 600
     private val height = 800
 
-    private class Scene(val pixels: IntArray, val truth: BooleanArray?, val text: BalloonField.Box)
+    private class Scene(val pixels: IntArray, val truth: BooleanArray, val text: BalloonField.Box)
 
-    private fun page(bg: Color = Color.WHITE): BufferedImage {
-        val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
-        val g = image.createGraphics()
-        g.color = bg
-        g.fillRect(0, 0, width, height)
-        g.dispose()
-        return image
-    }
+    private fun paint(color: Int, style: Paint.Style = Paint.Style.FILL, strokeWidth: Float = 0f) =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            this.style = style
+            this.strokeWidth = strokeWidth
+        }
+
+    private fun page(bg: Int = Color.WHITE): Bitmap =
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(bg) }
 
     private fun ellipse(cx: Double, cy: Double, rx: Double, ry: Double) =
-        Area(Ellipse2D.Double(cx - rx, cy - ry, rx * 2, ry * 2))
-
-    private fun mask(area: Area): BooleanArray {
-        val result = BooleanArray(width * height)
-        val b = area.bounds
-        for (y in maxOf(0, b.y) until minOf(height, b.y + b.height + 1)) {
-            for (x in maxOf(0, b.x) until minOf(width, b.x + b.width + 1)) {
-                if (area.contains(x + 0.5, y + 0.5)) result[y * width + x] = true
-            }
+        Path().apply {
+            addOval(
+                RectF(
+                    (cx - rx).toFloat(),
+                    (cy - ry).toFloat(),
+                    (cx + rx).toFloat(),
+                    (cy + ry).toFloat(),
+                ),
+                Path.Direction.CW,
+            )
         }
-        return result
+
+    private fun mask(path: Path): BooleanArray {
+        val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(image)
+        canvas.drawColor(Color.BLACK)
+        canvas.drawPath(path, paint(Color.WHITE))
+        val pixels = pixelsOf(image)
+        image.recycle()
+        return BooleanArray(pixels.size) { (pixels[it] ushr 16 and 255) >= 128 }
     }
 
-    private fun pixelsOf(image: BufferedImage): IntArray {
+    private fun pixelsOf(image: Bitmap): IntArray {
         val out = IntArray(width * height)
-        image.getRGB(0, 0, width, height, out, 0, width)
+        image.getPixels(out, 0, width, 0, 0, width, height)
         return out
     }
 
     /** Draws three "lines of text" as rows of thin glyph-like strokes, returns their bounding box. */
-    private fun glyphs(g: java.awt.Graphics2D, cx: Int, cy: Int, lineWidth: Int = 220): BalloonField.Box {
-        g.color = Color.BLACK
+    private fun glyphs(canvas: Canvas, cx: Int, cy: Int, lineWidth: Int = 220): BalloonField.Box {
+        val ink = paint(Color.BLACK)
         val left = cx - lineWidth / 2
         for (row in 0 until 3) {
             val y = cy - 36 + row * 26
             var x = left
             while (x < left + lineWidth) {
-                // a thin glyph: real lettering covers well under a fifth of its box with ink
-                g.fillRect(x, y, 2, 15)
-                g.fillRect(x, y + 6, 6, 2)
+                // A thin glyph: real lettering covers well under a fifth of its box with ink.
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + 2).toFloat(), (y + 15).toFloat(), ink)
+                canvas.drawRect(x.toFloat(), (y + 6).toFloat(), (x + 6).toFloat(), (y + 8).toFloat(), ink)
                 x += 9
             }
         }
@@ -69,36 +80,45 @@ class BalloonFieldTest {
     }
 
     private fun balloon(
-        shape: Area,
-        fill: (java.awt.Graphics2D, Area) -> Unit = { g, a -> g.color = Color.WHITE; g.fill(a) },
+        shape: Path,
+        fill: (Canvas, Path) -> Unit = { canvas, path -> canvas.drawPath(path, paint(Color.WHITE)) },
         gaps: Boolean = false,
     ): Scene {
         val image = page()
-        val g = image.createGraphics()
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        fill(g, shape)
-        g.color = Color.BLACK
-        g.stroke = BasicStroke(3f)
-        g.draw(shape)
+        val canvas = Canvas(image)
+        fill(canvas, shape)
+        canvas.drawPath(shape, paint(Color.BLACK, Paint.Style.STROKE, 3f))
         if (gaps) {
-            val b = shape.bounds
-            g.color = Color.WHITE
-            g.fillRect(b.x + b.width - 6, b.y + b.height / 2 - 4, 10, 8)
-            g.fillRect(b.x + b.width / 2 - 5, b.y - 3, 10, 8)
+            val bounds = RectF()
+            shape.computeBounds(bounds, true)
+            val gapPaint = paint(Color.WHITE)
+            canvas.drawRect(
+                bounds.right - 6f,
+                bounds.centerY() - 4f,
+                bounds.right + 4f,
+                bounds.centerY() + 4f,
+                gapPaint,
+            )
+            canvas.drawRect(
+                bounds.centerX() - 5f,
+                bounds.top - 3f,
+                bounds.centerX() + 5f,
+                bounds.top + 5f,
+                gapPaint,
+            )
         }
-        val box = glyphs(g, 300, 400)
-        g.dispose()
-        return Scene(pixelsOf(image), mask(shape), box)
+        val box = glyphs(canvas, 300, 400)
+        return Scene(pixelsOf(image), mask(shape), box).also { image.recycle() }
     }
 
     private fun iou(balloon: BalloonField.Balloon, truth: BooleanArray): Double {
         var inter = 0
         var union = 0
         for (y in 0 until height) for (x in 0 until width) {
-            val a = balloon.contains(x, y)
-            val t = truth[y * width + x]
-            if (a && t) inter++
-            if (a || t) union++
+            val actual = balloon.contains(x, y)
+            val expected = truth[y * width + x]
+            if (actual && expected) inter++
+            if (actual || expected) union++
         }
         return inter.toDouble() / union
     }
@@ -114,7 +134,7 @@ class BalloonFieldTest {
         for (profile in BalloonField.Profile.values()) {
             val found = field(scene, profile).claim(scene.text)
             (found != null) shouldBe true
-            (iou(found!!, scene.truth!!) >= 0.85) shouldBe true
+            (iou(found!!, scene.truth) >= 0.85) shouldBe true
         }
     }
 
@@ -124,18 +144,26 @@ class BalloonFieldTest {
         field(scene, BalloonField.Profile.ASCENT).claim(scene.text) shouldBe null
         val found = field(scene, BalloonField.Profile.SHINOBU).claim(scene.text)
         (found != null) shouldBe true
-        (iou(found!!, scene.truth!!) >= 0.85) shouldBe true
+        (iou(found!!, scene.truth) >= 0.85) shouldBe true
     }
 
     @Test
     fun shadedGradientBalloonIsFoundByShinobu() {
-        val scene = balloon(oval, { g, a ->
-            g.setPaint(java.awt.GradientPaint(110f, 290f, Color(255, 255, 255), 110f, 510f, Color(200, 200, 205)))
-            g.fill(a)
+        val scene = balloon(oval, { canvas, path ->
+            val gradient = LinearGradient(
+                110f,
+                290f,
+                110f,
+                510f,
+                Color.WHITE,
+                Color.rgb(200, 200, 205),
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = gradient })
         })
         val found = field(scene, BalloonField.Profile.SHINOBU).claim(scene.text)
         (found != null) shouldBe true
-        (iou(found!!, scene.truth!!) >= 0.85) shouldBe true
+        (iou(found!!, scene.truth) >= 0.85) shouldBe true
     }
 
     @Test
@@ -143,33 +171,35 @@ class BalloonFieldTest {
         val scene = balloon(oval)
         val random = Random(3)
         val noisy = IntArray(scene.pixels.size) { i ->
-            val c = scene.pixels[i]
-            fun ch(v: Int) = (v + random.nextGaussian() * 6).toInt().coerceIn(0, 255)
-            (ch((c shr 16) and 255) shl 16) or (ch((c shr 8) and 255) shl 8) or ch(c and 255)
+            val color = scene.pixels[i]
+            fun channel(value: Int) = (value + random.nextGaussian() * 6).toInt().coerceIn(0, 255)
+            (channel((color shr 16) and 255) shl 16) or
+                (channel((color shr 8) and 255) shl 8) or
+                channel(color and 255)
         }
         val field = BalloonField.create(noisy, width, height, 1, false, BalloonField.Profile.SHINOBU)!!
         val found = field.claim(scene.text)
         (found != null) shouldBe true
-        (iou(found!!, scene.truth!!) >= 0.85) shouldBe true
+        (iou(found!!, scene.truth) >= 0.85) shouldBe true
     }
 
     @Test
     fun twoBalloonsJoinedByThinNeckAreNotMerged() {
         val left = ellipse(230.0, 400.0, 130.0, 95.0)
         val right = ellipse(480.0, 400.0, 100.0, 85.0)
-        val neck = Area(java.awt.Rectangle(350, 397, 40, 6))
-        val both = Area(left).apply { add(right); add(neck) }
+        val neck = Path().apply { addRect(350f, 397f, 390f, 403f, Path.Direction.CW) }
+        val both = Path(left).apply {
+            check(op(right, Path.Op.UNION))
+            check(op(neck, Path.Op.UNION))
+        }
         val image = page()
-        val g = image.createGraphics()
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        g.color = Color.WHITE
-        g.fill(both)
-        g.color = Color.BLACK
-        g.stroke = BasicStroke(3f)
-        g.draw(both)
-        val box = glyphs(g, 230, 400, lineWidth = 150)
-        g.dispose()
-        val field = BalloonField.create(pixelsOf(image), width, height, 1, false, BalloonField.Profile.SHINOBU)!!
+        val canvas = Canvas(image)
+        canvas.drawPath(both, paint(Color.WHITE))
+        canvas.drawPath(both, paint(Color.BLACK, Paint.Style.STROKE, 3f))
+        val box = glyphs(canvas, 230, 400, lineWidth = 150)
+        val pixels = pixelsOf(image)
+        image.recycle()
+        val field = BalloonField.create(pixels, width, height, 1, false, BalloonField.Profile.SHINOBU)!!
         val found = field.claim(box)
         (found != null) shouldBe true
         found!!.contains(480, 400) shouldBe false
@@ -179,22 +209,26 @@ class BalloonFieldTest {
     @Test
     fun textOverNoisyArtworkAndOnBareWhitePageIsRefused() {
         val art = page()
-        val g = art.createGraphics()
+        val canvas = Canvas(art)
         val random = Random(11)
         for (i in 0 until 4000) {
-            g.color = Color(random.nextInt(256), random.nextInt(256), random.nextInt(256))
-            g.fillRect(random.nextInt(width), random.nextInt(height), 3 + random.nextInt(8), 3 + random.nextInt(8))
+            val color = Color.rgb(random.nextInt(256), random.nextInt(256), random.nextInt(256))
+            val x = random.nextInt(width)
+            val y = random.nextInt(height)
+            val size = 3 + random.nextInt(8)
+            canvas.drawRect(x.toFloat(), y.toFloat(), (x + size).toFloat(), (y + size).toFloat(), paint(color))
         }
-        val artBox = glyphs(g, 300, 400)
-        g.dispose()
-        val artField = BalloonField.create(pixelsOf(art), width, height, 1, false, BalloonField.Profile.SHINOBU)!!
+        val artBox = glyphs(canvas, 300, 400)
+        val artPixels = pixelsOf(art)
+        art.recycle()
+        val artField = BalloonField.create(artPixels, width, height, 1, false, BalloonField.Profile.SHINOBU)!!
         artField.claim(artBox) shouldBe null
 
         val bare = page()
-        val g2 = bare.createGraphics()
-        val bareBox = glyphs(g2, 300, 400)
-        g2.dispose()
-        val bareField = BalloonField.create(pixelsOf(bare), width, height, 1, false, BalloonField.Profile.SHINOBU)!!
+        val bareBox = glyphs(Canvas(bare), 300, 400)
+        val barePixels = pixelsOf(bare)
+        bare.recycle()
+        val bareField = BalloonField.create(barePixels, width, height, 1, false, BalloonField.Profile.SHINOBU)!!
         bareField.claim(bareBox) shouldBe null
     }
 
@@ -203,22 +237,19 @@ class BalloonFieldTest {
         val left = ellipse(170.0, 300.0, 130.0, 90.0)
         val right = ellipse(430.0, 560.0, 130.0, 90.0)
         val image = page()
-        val g = image.createGraphics()
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        val canvas = Canvas(image)
         for (shape in listOf(left, right)) {
-            g.color = Color.WHITE
-            g.fill(shape)
-            g.color = Color.BLACK
-            g.stroke = BasicStroke(3f)
-            g.draw(shape)
+            canvas.drawPath(shape, paint(Color.WHITE))
+            canvas.drawPath(shape, paint(Color.BLACK, Paint.Style.STROKE, 3f))
         }
-        val upperRows = glyphs(g, 170, 270, lineWidth = 150)
-        val lowerRows = glyphs(g, 170, 330, lineWidth = 150)
+        val upperRows = glyphs(canvas, 170, 270, lineWidth = 150)
+        val lowerRows = glyphs(canvas, 170, 330, lineWidth = 150)
         val first = BalloonField.Box(upperRows.left, upperRows.top, upperRows.right, upperRows.top + 20)
         val second = BalloonField.Box(lowerRows.left, lowerRows.top + 52, lowerRows.right, lowerRows.top + 70)
-        val other = glyphs(g, 430, 560, lineWidth = 150)
-        g.dispose()
-        val field = BalloonField.create(pixelsOf(image), width, height, 1, false, BalloonField.Profile.SHINOBU)!!
+        val other = glyphs(canvas, 430, 560, lineWidth = 150)
+        val pixels = pixelsOf(image)
+        image.recycle()
+        val field = BalloonField.create(pixels, width, height, 1, false, BalloonField.Profile.SHINOBU)!!
         val a = field.claim(first)
         val b = field.claim(second)
         val c = field.claim(other)
@@ -244,10 +275,9 @@ class BalloonFieldTest {
         (engine.balloonId > 0) shouldBe true
         engine.bounds.contains(upper.left, upper.top, upper.right, upper.bottom) shouldBe true
         (engine.textCoverage >= 0.75f) shouldBe true
-        // a second, independent session finds the same balloon for the second line
+        // A second, independent session finds the same balloon for the second line.
         val again = BubbleRegionDetector.detectPixels(scene.pixels, width, height, lower)
         again.rejection shouldBe null
         again.bounds shouldBe engine.bounds
     }
 }
-// KMK <--
