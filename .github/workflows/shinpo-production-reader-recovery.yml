@@ -47,6 +47,27 @@ jobs:
           python3 "$scripts/patch_shinpo_ocr_tolerance_and_retry.py" .
           python3 "$scripts/patch_shinpo_reader_wake_and_visible_retry.py" .
           python3 "$scripts/patch_shinpo_reliable_chapter_pipeline.py" .
+
+          # The source already documents the old heuristic detector at this location.
+          # The replacement th3 detector has its own KDoc; remove the obsolete adjacent KDoc.
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PageRenderer.kt")
+          source = path.read_text(encoding="utf-8")
+          anchor = " * Finds the flat interior of a comic speech balloon around an OCR seed rectangle."
+          position = source.find(anchor)
+          if position >= 0:
+              start = source.rfind("/**", 0, position)
+              end = source.find("*/", position)
+              declaration = source.find("internal object BubbleRegionDetector {", end + 2 if end >= 0 else position)
+              if start < 0 or end < 0 or declaration < 0 or declaration - end > 250:
+                  raise SystemExit("Could not safely locate the obsolete BubbleRegionDetector KDoc.")
+              source = source[:start] + source[end + 2:].lstrip("\\n")
+              path.write_text(source, encoding="utf-8")
+          elif "Ascent th3-compatible speech-balloon detector." not in source:
+              raise SystemExit("Expected the new th3 detector documentation was not found.")
+          PY
+
           rm -rf tools/tajarib-patches
           rmdir tools 2>/dev/null || true
           git diff --check
