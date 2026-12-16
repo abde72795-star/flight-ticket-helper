@@ -73,7 +73,7 @@ class CloserLookTest {
         val pp = listOf(
             line("hello", 0.8f, Rect(0, 98, 102, 121)),
             line("new", 0.7f, Rect(0, 300, 100, 320)),
-            line("weak", 0.4f, Rect(0, 500, 100, 520)),
+            line("weak", 0.39f, Rect(0, 500, 100, 520)),
         )
         val merged = DoubtedReading.merge(confident, doubted, pp)
         merged.replaced shouldBe 1
@@ -87,7 +87,53 @@ class CloserLookTest {
         DoubtedReading.isDoubted(line("a#b%", 0.9f), "en") shouldBe true
         DoubtedReading.isDoubted(line("\$&@#", 0.9f), "en") shouldBe true
         DoubtedReading.isDoubted(line("Hello there", 0.9f), "en") shouldBe false
-        DoubtedReading.isDoubted(line("ok", 0.4f), "en") shouldBe false
+        DoubtedReading.isDoubted(line("ok", 0.4f), "en") shouldBe true
+        DoubtedReading.isDoubted(line("ok", 0.8f), "en") shouldBe false
+    }
+    @Test
+    fun shortDigitOnlyLatinTokensAreRecheckedWithoutALatinConfidenceFloor() {
+        UncertainTextDetector.reasons(line("10", 0.99f), "en").contains("short numeric lookalike") shouldBe true
+        UncertainTextDetector.reasons(line("2026", 0.99f), "en").shouldBeEmpty()
+        UncertainTextDetector.reasons(line("TO", 0.99f), "en").shouldBeEmpty()
+    }
+
+    @Test
+    fun validSecondReadingCanCorrectAShortNumericLookalike() {
+        val original = line("10", 0.99f)
+        OcrResultResolver.decide(original, "TO", 0.88f, Script.OTHER) shouldBe CloserLookDecision.TAKEN
+        OcrResultResolver.decide(original, "10", 0.99f, Script.OTHER) shouldBe CloserLookDecision.AGREED
+    }
+    @Test
+    fun shortDialogueTriggersSecondLookWithoutRetestingOrdinaryTwoWordText() {
+        listOf("yes", "boss", "thank").forEach { word ->
+            UncertainTextDetector.reasons(line(word, 0.50f), "auto").isNotEmpty() shouldBe true
+            UncertainTextDetector.reasons(line(word, 0.80f), "auto").shouldBeEmpty()
+        }
+        UncertainTextDetector.reasons(line("i see", 0.50f), "auto").isNotEmpty() shouldBe true
+        UncertainTextDetector.reasons(line("n no", 0.50f), "auto").isNotEmpty() shouldBe true
+        UncertainTextDetector.reasons(line("ML text", null), "auto").shouldBeEmpty()
+        UncertainTextDetector.reasons(line("ML text", 0.40f), "auto").shouldBeEmpty()
+    }
+    @Test
+    fun shortLowConfidenceLatinWordsAndPhrasesAreSentForASecondLook() {
+        listOf("yes", "boss", "thank").forEach { word ->
+            UncertainTextDetector.reasons(line(word, 0.50f), "auto").isNotEmpty() shouldBe true
+            UncertainTextDetector.reasons(line(word, 0.80f), "auto").shouldBeEmpty()
+        }
+        UncertainTextDetector.reasons(line("i see", 0.50f), "auto").isNotEmpty() shouldBe true
+        UncertainTextDetector.reasons(line("i see", 0.80f), "auto").shouldBeEmpty()
+        UncertainTextDetector.reasons(line("n no", 0.50f), "auto").isNotEmpty() shouldBe true
+        UncertainTextDetector.reasons(line("ML text", null), "auto").shouldBeEmpty()
+        UncertainTextDetector.reasons(line("ML text", 0.40f), "auto").shouldBeEmpty()
+        DoubtedReading.isDoubted(line("boss", 0.50f), "auto") shouldBe true
+        DoubtedReading.isDoubted(line("boss", 0.90f), "auto") shouldBe false
+    }
+
+    @Test
+    fun shortNumericTokensAreReconsideredWithoutRewritingGenuineLongerNumbers() {
+        UncertainTextDetector.reasons(line("10", 0.99f), "auto").isNotEmpty() shouldBe true
+        DoubtedReading.isDoubted(line("10", 0.99f), "auto") shouldBe true
+        DoubtedReading.isDoubted(line("2026", 0.99f), "auto") shouldBe false
     }
 }
 // KMK <--

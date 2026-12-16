@@ -33,11 +33,39 @@ internal object UncertainTextDetector {
     }
 
     /** Why [line] is read again; empty means it stands. */
+    private const val SHORT_LATIN_CONFIDENCE = 0.55f
+
     fun reasons(line: TextBlock, language: String): List<String> {
         val text = line.text
-        val floor = confidenceFloor(scriptOf(line, language))
-        if (floor <= 0f || text.isBlank()) return emptyList()
+        if (text.isBlank()) return emptyList()
         val reasons = ArrayList<String>()
+        val compact = text.filterNot(Char::isWhitespace)
+        if (compact.length in 1..2 && compact.all(Char::isDigit)) {
+            reasons += "short numeric lookalike"
+        }
+        val script = scriptOf(line, language)
+        if (script == Script.LATIN) {
+            val letters = text.count(Char::isLetter)
+            val confidence = line.confidence
+            val words = text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+            val hasStandaloneDialogueWord = words.any { word ->
+                val token = word.trim { !it.isLetter() }
+                token.equals("i", ignoreCase = true) ||
+                    token.equals("a", ignoreCase = true) ||
+                    token.equals("n", ignoreCase = true)
+            }
+            val shortWordOrPhrase = (letters in 2..12 && words.size == 1) ||
+                (letters in 2..6 && words.size == 2 && hasStandaloneDialogueWord)
+            if (shortWordOrPhrase &&
+                (confidence == null || !confidence.isFinite() || confidence < SHORT_LATIN_CONFIDENCE)
+            ) reasons += "short Latin low confidence"
+            if (letters >= 3 && compact.any(Char::isDigit) &&
+                confidence != null && confidence.isFinite() && confidence < 0.80f
+            ) reasons += "mixed Latin-digit lookalike"
+            return reasons
+        }
+        val floor = confidenceFloor(script)
+        if (floor <= 0f) return reasons
         if (looksMisread(text)) reasons += "suspect marks"
         if (suspectBrackets(text)) reasons += "suspect brackets"
         val confidence = line.confidence
@@ -318,7 +346,7 @@ internal class CloserLook(
                         level?.recycle()
                     }
                     val text = read.joinToString(" ") { it.text.trim() }
-                    val confidence = read.mapNotNull { it.confidence?.takeIf(Float::isFinite) }.minOrNull() ?: 0f
+                    val confidence = PaddleOcrMath.aggregateConfidence(read) ?: 0f
                     val script = UncertainTextDetector.scriptOf(line, language)
                     val decision = OcrResultResolver.decide(line, text, confidence, script)
                     val at = result.indexOf(line)

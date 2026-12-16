@@ -9,7 +9,7 @@ class DetectionThresholdTest {
 
     @Test
     fun `fast level reads faint lettering as the medium level does`() {
-        PaddleOcrMath.detectionThreshold(0, manga = false) shouldBe 0.25f
+        PaddleOcrMath.detectionThreshold(0, manga = false) shouldBe 0.22f
         PaddleOcrMath.detectionThreshold(0, manga = true) shouldBe 0.12f
     }
 
@@ -24,8 +24,15 @@ class DetectionThresholdTest {
     @Test
     fun `box score floor rises with the level and starts at zero`() {
         PaddleOcrMath.detectionBoxScoreFloor(0) shouldBe 0f
-        PaddleOcrMath.detectionBoxScoreFloor(1) shouldBe 0.3f
-        PaddleOcrMath.detectionBoxScoreFloor(2) shouldBe 0.4f
+        PaddleOcrMath.detectionBoxScoreFloor(1) shouldBe 0.22f
+        PaddleOcrMath.detectionBoxScoreFloor(2) shouldBe 0.30f
+    }
+    @Test
+    fun shortNumericQuickResultsAreSentToTheLargerRecognizer() {
+        PaddleOcrMath.isCleanQuickText("10") shouldBe false
+        PaddleOcrMath.isCleanQuickText("15") shouldBe false
+        PaddleOcrMath.isCleanQuickText("2026") shouldBe true
+        PaddleOcrMath.isCleanQuickText("IS") shouldBe true
     }
 }
 // KMK <--

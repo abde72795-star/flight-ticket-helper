@@ -9,10 +9,17 @@ internal class PageMetrics(private val now: () -> Long) {
     private var requests = 0
     private var redraws = 0
     private var readDone = -1L
+    private var firstSlice = -1L
+    private var slices = 0
 
     /** OCR of the whole page has finished. */
     fun read() {
         readDone = now() - started
+    }
+
+    fun sliceCompleted() {
+        slices++
+        if (firstSlice < 0) firstSlice = now() - started
     }
 
     fun request() {
@@ -30,7 +37,7 @@ internal class PageMetrics(private val now: () -> Long) {
     }
 
     fun report(translated: Int, total: Int, usedMemoryMb: Long, nativeMemoryMb: Long): String =
-        "== TIMING ==\nocr_done_ms=$readDone first_translation_ms=$firstTranslation " +
+        "== TIMING ==\nocr_first_slice_ms=$firstSlice ocr_slices=$slices ocr_done_ms=$readDone first_translation_ms=$firstTranslation " +
             "first_batch_drawn_ms=$firstDraw " +
             "page_done_ms=${now() - started} requests=$requests partial_redraws=$redraws " +
             "translated=$translated/$total heap_mb=$usedMemoryMb native_mb=$nativeMemoryMb"

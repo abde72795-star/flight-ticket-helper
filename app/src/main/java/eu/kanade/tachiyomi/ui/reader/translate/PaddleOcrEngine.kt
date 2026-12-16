@@ -514,7 +514,7 @@ class PaddleOcrEngine(
                     threshold = threshold,
                     minScore = minimumBoxScore,
                     unclip = if (manga) 1.5f else 1.3f,
-                    minDensity = if (manga) 0.006f else 0.008f,
+                    minDensity = if (manga) 0.006f else 0.0065f,
                 ).map {
                     PaddleOcrMath.Box(
                         (it.left * sx).roundToInt().coerceIn(0, bitmap.width),

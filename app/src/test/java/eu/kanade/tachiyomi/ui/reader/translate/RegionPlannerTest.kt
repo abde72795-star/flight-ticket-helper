@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.translate
 // KMK -->
 import android.graphics.Rect
 import io.kotest.matchers.shouldBe
+import kotlin.math.roundToInt
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.annotation.Config
@@ -33,9 +34,60 @@ class RegionPlannerTest {
     }
 
     @Test
-    fun `padded regions stay inside the page`() {
+    fun overlappingDetectorBoxesFromAdjacentStripsAreDeduplicated() {
+        val boxes = RegionPlanner.deduplicateBoxes(
+            listOf(
+                Rect(100, 100, 200, 140),
+                Rect(102, 101, 201, 141),
+                Rect(300, 100, 400, 140),
+            ),
+        )
+        boxes.size shouldBe 2
+        boxes.first().contains(Rect(100, 100, 201, 141)) shouldBe true
+    }
+
+    @Test
+    fun paddedRegionsStayInsideThePage() {
         val region = RegionPlanner.regions(listOf(Rect(0, 0, 50, 20)), 60, 30).single()
         (region.left >= 0 && region.top >= 0 && region.right <= 60 && region.bottom <= 30) shouldBe true
     }
+
+    @Test
+    fun reference691By1536MangaPageCanUseAvailableHighResolutionBudget() {
+        val factor = RegionPlanner.scaleFactor(691, 1536, 2_000_000L)
+        (factor > 1f) shouldBe true
+        (691.0 * factor * 1536.0 * factor <= 2_000_000.0) shouldBe true
+        ((691f * factor).roundToInt().toLong() * (1536f * factor).roundToInt() <= 2_000_000L) shouldBe true
+    }
+
+    @Test
+    fun tall800By1700RegionIsEnlargedWithoutExceedingTwoMillionPixels() {
+        val factor = RegionPlanner.scaleFactor(800, 1700, 2_000_000L)
+        (factor > 1f) shouldBe true
+        (800.0 * factor * 1700.0 * factor <= 2_000_000.0) shouldBe true
+        ((800f * factor).roundToInt().toLong() * (1700f * factor).roundToInt() <= 2_000_000L) shouldBe true
+    }
+
+    @Test
+    fun region800By5000IsReducedOnlyAsMuchAsTheTwoMillionPixelBudgetRequires() {
+        val factor = RegionPlanner.scaleFactor(800, 5000, 2_000_000L)
+        (factor < 1f) shouldBe true
+        (800.0 * factor * 5000.0 * factor <= 2_000_000.0) shouldBe true
+        ((800f * factor).roundToInt().toLong() * (5000f * factor).roundToInt() <= 2_000_000L) shouldBe true
+    }
+
+    @Test
+    fun lowMemoryRegionRemainsWithinSevenHundredThousandPixels() {
+        val factor = RegionPlanner.scaleFactor(800, 1700, 700_000L)
+        (factor < 1f) shouldBe true
+        (800.0 * factor * 1700.0 * factor <= 700_000.0) shouldBe true
+        ((800f * factor).roundToInt().toLong() * (1700f * factor).roundToInt() <= 700_000L) shouldBe true
+    }
+
+    @Test
+    fun smallCropEnlargementRemainsCappedAtThreeTimes() {
+        RegionPlanner.scaleFactor(100, 100, 2_000_000L) shouldBe 3f
+    }
+
 }
 // KMK <--

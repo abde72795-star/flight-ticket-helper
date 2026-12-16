@@ -108,6 +108,7 @@ class AscentAutoOcrEngine(
                 // Use the manga-specialised FP32 model for Japanese/Chinese pages, including
                 // Auto language detection when ML Kit's returned text reveals the CJK script.
                 val ppEngine = selectPaddleEngine(sourceLanguage, mlKitBlocks)
+                val ppLanguage = OcrLanguageProfiles.recognitionLanguage(sourceLanguage, mlKitBlocks)
                 // KMK -->
                 // Lines ML Kit is unsure of are not counted as read, so PP-OCR reads those places too.
                 val doubted = mlKitBlocks.filter { DoubtedReading.isDoubted(it, sourceLanguage) }
@@ -115,7 +116,7 @@ class AscentAutoOcrEngine(
                 // KMK <--
                 // Keep successful ML Kit regions, and ask PP-OCR only for boxes it did not cover.
                     val missedBlocks = runRecoverableOcr(
-                    action = { ppEngine.recogniseUncovered(bitmap, sourceLanguage, confident) },
+                    action = { ppEngine.recogniseUncovered(bitmap, ppLanguage, confident) },
                     onFailure = { error ->
                         failures += "PP-OCR missed-region pass: ${error.message ?: error.javaClass.simpleName}"
                         null
@@ -127,7 +128,7 @@ class AscentAutoOcrEngine(
                     // rather than silently shipping an incomplete ML Kit result.
                     failures += "PP-OCR could not isolate uncovered regions; using full-page fallback."
                     runRecoverableOcr(
-                        action = { ppEngine.recognise(bitmap, sourceLanguage) },
+                        action = { ppEngine.recognise(bitmap, ppLanguage) },
                         onFailure = { error ->
                             failures += "PP-OCR full-page fallback: ${error.message ?: error.javaClass.simpleName}"
                             if (mlKitBlocks.isEmpty()) {
@@ -247,10 +248,10 @@ class AscentAutoOcrEngine(
 /** ML Kit lines that PP-OCR reads again, and how its readings are put back among them. */
 internal object DoubtedReading {
     /** PP-OCR's reading takes a doubted line's place only at this confidence. */
-    private const val REPLACE_CONFIDENCE = 0.6f
+    private const val REPLACE_CONFIDENCE = 0.50f
 
     /** PP-OCR's reading of a place ML Kit left empty is added at this confidence. */
-    private const val ADD_CONFIDENCE = 0.5f
+    private const val ADD_CONFIDENCE = 0.40f
 
     private const val STRAY_SYMBOLS = "$&@#%^*=+<>|~`_{}[]\\/"
 
@@ -259,10 +260,13 @@ internal object DoubtedReading {
     fun isDoubted(line: TextBlock, language: String): Boolean {
         // Ascent's confidence floors are script-specific: Latin confidence alone never triggers a second read.
         if (UncertainTextDetector.reasons(line, language).isNotEmpty()) return true
-        val script = UncertainTextDetector.scriptOf(line, language)
-        if (script != Script.LATIN && script != Script.OTHER) return false
         val text = line.text
         if (text.isBlank() || text.any { it.code >= 0x250 }) return false
+        val compact = text.filterNot(Char::isWhitespace)
+        // Re-read short numeric-only strings, even at high ML Kit confidence. Never rewrite them.
+        if (compact.length in 1..2 && compact.all(Char::isDigit)) return true
+        val script = UncertainTextDetector.scriptOf(line, language)
+        if (script != Script.LATIN && script != Script.OTHER) return false
         val visibleCharacters = text.count { !it.isWhitespace() }
         val symbols = text.count { it in STRAY_SYMBOLS }
         return visibleCharacters > 0 && symbols > 0 && symbols * 4 >= visibleCharacters

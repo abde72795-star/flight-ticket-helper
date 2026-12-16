@@ -56,4 +56,14 @@ class TranslationLanguageGateTest {
             weights, TranslationLanguages.AUTO, 1, TranslationLanguages.AUTO, TranslationLanguages.AUTO,
         ) shouldBe setOf("en")
     }
+    @Test
+    fun shortLatinFragmentsRetainPageContextAndOneLetterDialogue() {
+        TranslationLanguageGate.latinContextText(listOf("i", "see", "yes", "boss", "thank")) shouldBe
+            "i see yes boss thank"
+        TranslationLanguageGate.assignAllowed(
+            listOf("n", "i see", "yes", "boss", "thank"),
+            listOf(null, null, null, null, null),
+            setOf("en"),
+        ) shouldBe mapOf(0 to "en", 1 to "en", 2 to "en", 3 to "en", 4 to "en")
+    }
 }

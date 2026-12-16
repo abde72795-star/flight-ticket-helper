@@ -58,7 +58,14 @@ internal object OcrPostProcessor {
         if (!qualityFiltersEnabled) {
             return isSafeRawCandidate(text, left, top, right, bottom, pageWidth, pageHeight)
         }
-        val confidenceThreshold = confidenceThresholdPercent.coerceIn(0, 100) / 100f
+        val configuredThreshold = confidenceThresholdPercent.coerceIn(0, 100) / 100f
+        val letterCount = text.count(Char::isLetter)
+        val wordCount = text.trim().split(Regex("\\s+")).count { it.any(Char::isLetter) }
+        val textHeightFloor = maxOf(3f, minOf(pageWidth, pageHeight) * 0.0045f)
+        // Short dialogue (including two-word fragments) keeps a bounded, non-zero confidence floor.
+        val shortOrSmall = letterCount in 1..6 || (letterCount <= 18 && wordCount in 2..4) ||
+            (bottom - top) < textHeightFloor * 1.6f
+        val confidenceThreshold = if (shortOrSmall) minOf(configuredThreshold, 0.35f) else configuredThreshold
         if (!isValidCandidate(
                 text = text,
                 left = left,
@@ -116,12 +123,15 @@ internal object OcrPostProcessor {
         val letterLike = letters + if (profile.script == CandidateScript.ARABIC) marks else 0
         val minimumLetters = when {
             profile.script == CandidateScript.CJK -> 1
+            profile.script == CandidateScript.LATIN && letters == 1 &&
+                (value.equals("i", ignoreCase = true) || value.equals("a", ignoreCase = true) ||
+                    (confidence != null && confidence.isFinite() && confidence >= 0.90f)) -> 1
             else -> 2
         }
         if (letterLike < minimumLetters) return false
         if (profile.script != CandidateScript.ARABIC && letters.toFloat() / value.length < 0.5f) return false
         // Use the shorter page dimension so long webtoon canvases do not reject valid text.
-        val minTextHeight = maxOf(3f, minOf(pageWidth, pageHeight) * 0.006f)
+        val minTextHeight = maxOf(3f, minOf(pageWidth, pageHeight) * 0.0045f)
         if (height < minTextHeight) return false
         // Do not reject a recognised line by a universal width/height ratio.
         // Script and direction are already classified; confidence, text composition and background

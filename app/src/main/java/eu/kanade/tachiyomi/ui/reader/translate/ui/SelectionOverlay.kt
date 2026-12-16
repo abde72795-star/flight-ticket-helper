@@ -93,7 +93,7 @@ fun SelectionOverlay() {
     if (!selecting) return
     val points = remember { mutableStateListOf<Offset>() }
     val origin = remember { floatArrayOf(0f, 0f) }
-    BackHandler { TranslationWindowState.selecting.value = false }
+    BackHandler { TranslationWindowState.stopSelectionAndWakeOcr() }
     Box(
         Modifier.fillMaxSize()
             .onGloballyPositioned {
@@ -107,7 +107,7 @@ fun SelectionOverlay() {
                 detectTapGestures { tap ->
                     val button = TranslationWindowState.selectButtonBounds
                     if (button != null && button.contains(tap.x + origin[0], tap.y + origin[1])) {
-                        TranslationWindowState.selecting.value = false
+                        TranslationWindowState.stopSelectionAndWakeOcr()
                     }
                 }
             }
@@ -159,7 +159,7 @@ fun SelectionOverlay() {
                 .padding(top = 72.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(Color(0xCC000000))
-                .clickable { TranslationWindowState.selecting.value = false }
+                .clickable { TranslationWindowState.stopSelectionAndWakeOcr() }
                 .padding(horizontal = 16.dp, vertical = 10.dp),
         )
     }

@@ -49,7 +49,13 @@ internal class CleanBackground(private val root: File, private val maxBytes: Lon
             inset(-REACH, -REACH)
             intersect(0, 0, bitmap.width, bitmap.height)
         }
-        val before = IntArray(around.width() * around.height())
+        val snapshotPixels = around.width().toLong() * around.height().toLong()
+        if (snapshotPixels > MAX_PATCH_PIXELS) return run(grown)
+        val before = try {
+            IntArray(snapshotPixels.toInt())
+        } catch (_: OutOfMemoryError) {
+            return run(grown)
+        }
         bitmap.getPixels(before, 0, around.width(), around.left, around.top, around.width(), around.height())
         if (!run(grown)) return false
         runCatching {
@@ -62,11 +68,16 @@ internal class CleanBackground(private val root: File, private val maxBytes: Lon
                 around.height(),
                 Bitmap.Config.ARGB_8888,
             )
-            val name = "${grown.left}_${grown.top}_${grown.right}_${grown.bottom}_${around.left}_${around.top}.png"
-            File(directory, name).outputStream().use {
-                patch.compress(Bitmap.CompressFormat.PNG, 100, it)
+            try {
+                val name = listOf(
+                    grown.left, grown.top, grown.right, grown.bottom, around.left, around.top,
+                ).joinToString("_") + ".png"
+                File(directory, name).outputStream().use {
+                    patch.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            } finally {
+                patch.recycle()
             }
-            patch.recycle()
             trim()
         }
         return true
@@ -93,7 +104,8 @@ internal class CleanBackground(private val root: File, private val maxBytes: Lon
     }
 
     companion object {
-        private const val MARGIN = 8
+        private const val MARGIN = 4
+        private const val MAX_PATCH_PIXELS = 512_000L
 
         /** How far outside the asked rectangle a repair is kept and pasted back. */
         private const val REACH = 64

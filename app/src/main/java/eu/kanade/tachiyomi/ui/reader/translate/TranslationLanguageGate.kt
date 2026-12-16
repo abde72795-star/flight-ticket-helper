@@ -33,12 +33,27 @@ internal object TranslationLanguageGate {
         if (blocks.isEmpty()) return emptyMap()
         val allowArabicFallback = primaryLanguage == "ar" || secondaryLanguage == "ar" || tertiaryLanguage == "ar"
         val detections = blocks.map { detect(it.text, allowArabicFallback) }
+        // Individually short English fragments often fall below ML Kit language-ID confidence.
+        // Identify their combined Latin context once, then use it only for otherwise-unidentified
+        // Latin blocks; this does not override a confidently detected language on any block.
+        val latinContext = latinContextText(blocks.map { it.text })
+        val latinContextLetters = latinContext.count(Char::isLetter)
+        val hasLatinDetection = detections.any { it?.language in LATIN_LANGUAGES }
+        val contextDetection = if (
+            primaryLanguage == TranslationLanguages.AUTO &&
+            !hasLatinDetection &&
+            latinContextLetters >= 8
+        ) detect(latinContext, allowArabicFallback) else null
         val weights = linkedMapOf<String, Double>()
         detections.forEachIndexed { index, detection ->
             if (detection != null) {
                 val letters = blocks[index].text.count(Char::isLetter).coerceAtLeast(1)
                 weights[detection.language] = (weights[detection.language] ?: 0.0) + letters * detection.confidence
             }
+        }
+        if (contextDetection != null) {
+            weights[contextDetection.language] =
+                (weights[contextDetection.language] ?: 0.0) + latinContextLetters * contextDetection.confidence
         }
         val allowed = selectAllowedLanguages(
             weights = weights,
@@ -51,15 +66,41 @@ internal object TranslationLanguageGate {
         return assignAllowed(blocks.map { it.text }, detections.map { it?.language }, allowed)
     }
 
+    private fun isLatinDialogueFragment(text: String): Boolean {
+        val letters = text.filter(Char::isLetter)
+        if (letters.isEmpty()) return false
+        if (letters.any { Character.UnicodeScript.of(it.code) != Character.UnicodeScript.LATIN }) return false
+        return text.all { it.isLetter() || it.isWhitespace() || it in "'’.,!?-:" }
+    }
+
+    internal fun latinContextText(texts: List<String>): String =
+        texts.asSequence()
+            .filter(::isLatinDialogueFragment)
+            .map { it.trim() }
+            .filter { token ->
+                token.count(Char::isLetter) >= 2 ||
+                    token.equals("i", ignoreCase = true) ||
+                    token.equals("a", ignoreCase = true) ||
+                    token.equals("n", ignoreCase = true)
+            }
+            .joinToString(" ")
+
     // KMK -->
     internal fun assignAllowed(texts: List<String>, detected: List<String?>, allowed: Set<String>): Map<Int, String> {
         val latinFallback = allowed.firstOrNull { it in LATIN_LANGUAGES }
         return texts.indices.mapNotNull { index ->
             val language = detected[index]
+            val token = texts[index].trim()
+            val letters = token.count(Char::isLetter)
+            val latinFragment = isLatinDialogueFragment(token)
+            val commonSingleLetter = token.equals("i", ignoreCase = true) ||
+                token.equals("a", ignoreCase = true) ||
+                token.equals("n", ignoreCase = true)
+            // Ignore arbitrary isolated Latin glyphs, but preserve common dialogue tokens.
+            if (latinFragment && letters == 1 && !commonSingleLetter) return@mapNotNull null
             if (language != null && language in allowed) return@mapNotNull index to language
-            val letters = texts[index].count(Char::isLetter)
             val doubtful = language == null || (language in LATIN_LANGUAGES && letters <= SHORT_TEXT_LETTERS)
-            if (latinFallback != null && doubtful && letters >= 2 && ScriptDetector.detect(texts[index]) == Script.LATIN) {
+            if (latinFallback != null && doubtful && latinFragment && (letters >= 2 || commonSingleLetter)) {
                 index to latinFallback
             } else {
                 null

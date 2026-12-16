@@ -66,4 +66,10 @@ class PageOrderTest {
         jobs.forEach { it.join() }
         served shouldBe listOf(2, 3)
     }
+    @Test
+    fun selectedPageIdentityIncludesTheChapter() {
+        PageOrder.moveTo(chapterId = 55L, index = 7, nextChapterId = 56L)
+        PageOrder.selectedPage() shouldBe (55L to 7)
+        PageOrder.selectedIndex() shouldBe 7
+    }
 }

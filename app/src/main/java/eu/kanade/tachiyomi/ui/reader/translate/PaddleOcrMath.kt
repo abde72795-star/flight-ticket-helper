@@ -175,6 +175,9 @@ object PaddleOcrMath {
      */
     fun isCleanQuickText(text: String): Boolean {
         if (text.isBlank()) return false
+        // Short numeric-only decodes can be letter confusions (TO -> 10, IS -> 15).
+        // Force the larger recogniser to inspect the original crop; never rewrite digits to letters.
+        if (text.length in 1..2 && text.all(Char::isDigit)) return false
         var previous = ' '
         for (c in text) {
             val plain = c.code < 0x250 || c.code in 0x2000 until 0x2058
@@ -203,9 +206,9 @@ object PaddleOcrMath {
             else -> 0.10f
         }
         else -> when (level) {
-            0 -> 0.25f
-            1 -> 0.25f
-            else -> 0.20f
+            0 -> 0.22f
+            1 -> 0.22f
+            else -> 0.18f
         }
     }
 
@@ -216,8 +219,8 @@ object PaddleOcrMath {
      */
     fun detectionBoxScoreFloor(level: Int): Float = when (level) {
         0 -> 0f
-        1 -> 0.3f
-        else -> 0.4f
+        1 -> 0.22f
+        else -> 0.30f
     }
     // KMK <--
 
@@ -389,7 +392,7 @@ object PaddleOcrMath {
         return lines
     }
 
-    private const val SPLIT_VALLEY_SHARE = 0.06f
+    private const val SPLIT_VALLEY_SHARE = 0.10f
     // KMK <--
 
     /**
@@ -426,7 +429,7 @@ object PaddleOcrMath {
             // KMK -->
             val (box, angle, outline) = mergedGeometry(ordered)
             val text = ordered.joinToString(separator = "\n") { it.text.trim() }
-            TextBlock(box, text, confidence = ordered.mapNotNull { it.confidence }.minOrNull(), angle = angle, corners = outline)
+            TextBlock(box, text, confidence = aggregateConfidence(ordered), angle = angle, corners = outline)
             // KMK <--
         }
         return orderBlocks(merged + columns) // KMK
@@ -474,7 +477,7 @@ object PaddleOcrMath {
             }
             // KMK -->
             val (_, angle, outline) = mergedGeometry(ordered)
-            TextBlock(bounds, text.toString(), confidence = ordered.mapNotNull { it.confidence }.minOrNull(), angle = angle, corners = outline)
+            TextBlock(bounds, text.toString(), confidence = aggregateConfidence(ordered), angle = angle, corners = outline)
             // KMK <--
         }
     }
@@ -541,7 +544,7 @@ object PaddleOcrMath {
                 right = ordered.maxOf { it.right },
                 bottom = ordered.maxOf { it.bottom },
                 text = ordered.joinToString(separator = "") { it.text.replace("\n", "").trim() },
-                confidence = ordered.mapNotNull { it.confidence }.minOrNull(),
+                confidence = aggregateTextConfidence(ordered.map { it.text to it.confidence }),
             )
         }.sortedByDescending { it.centerX }
     }
@@ -588,7 +591,7 @@ object PaddleOcrMath {
                 bounds,
                 ordered.joinToString(separator = "") { it.text.replace("\n", "").trim() },
                 verticalSource = true,
-                confidence = ordered.mapNotNull { it.confidence }.minOrNull(),
+                confidence = aggregateConfidence(ordered),
             )
         }
         val merged = mergeVerticalColumnSegments(
@@ -721,4 +724,21 @@ object PaddleOcrMath {
     private fun isCjkCharacter(char: Char): Boolean =
         char.code in 0x2E80..0x9FFF || char.code in 0xF900..0xFAFF ||
             char.code in 0x3040..0x30FF || char.code in 0x31F0..0x31FF
+    /** A speech block uses all recognised lines; a tiny weak line cannot veto the whole bubble. */
+    internal fun aggregateConfidence(blocks: List<TextBlock>): Float? =
+        aggregateTextConfidence(blocks.map { it.text to it.confidence })
+
+    /** Confidence is weighted by alphanumeric content, not by the number of OCR boxes. */
+    internal fun aggregateTextConfidence(lines: List<Pair<String, Float?>>): Float? {
+        val known = lines.mapNotNull { (text, confidence) ->
+            confidence?.takeIf { it.isFinite() && it in 0f..1f }?.let { score ->
+                text.count(Char::isLetterOrDigit).coerceAtLeast(1).toLong() to score
+            }
+        }
+        if (known.isEmpty()) return null
+        val totalWeight = known.sumOf { it.first }
+        if (totalWeight <= 0L) return null
+        val weightedScore = known.sumOf { (weight, score) -> weight * score.toDouble() }
+        return (weightedScore / totalWeight).toFloat().coerceIn(0f, 1f)
+    }
 }

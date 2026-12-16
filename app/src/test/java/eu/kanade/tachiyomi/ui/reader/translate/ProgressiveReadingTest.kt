@@ -9,9 +9,10 @@ class ProgressiveReadingTest {
     private fun text(length: Int) = "a".repeat(length)
 
     @Test
-    fun `nothing is sent until the first batch is full`() {
+    fun firstPartialBatchIsDispatchedAfterItsQuietWindow() {
         ProgressiveReading.readyCount(listOf(text(150), text(200)), 0) shouldBe 0
-        ProgressiveReading.readyCount(listOf(text(150), text(260)), 0) shouldBe 2
+        ProgressiveReading.readyCount(listOf(text(150), text(200)), 0, flushPartial = true) shouldBe 2
+        ProgressiveReading.readyCount(listOf(text(150), text(260)), 0) shouldBe 1
     }
 
     @Test
@@ -22,7 +23,7 @@ class ProgressiveReadingTest {
     @Test
     fun `the second batch waits for seven hundred characters`() {
         ProgressiveReading.readyCount(listOf(text(500)), 1) shouldBe 0
-        ProgressiveReading.readyCount(listOf(text(500), text(210)), 1) shouldBe 2
+        ProgressiveReading.readyCount(listOf(text(500), text(200)), 1) shouldBe 2
     }
 
     @Test

@@ -60,11 +60,14 @@ internal object ProgressiveReading {
     }
 
     /** Leading texts that already fill batch [batchNumber]; 0 while there is not yet enough text. */
-    fun readyCount(texts: List<String>, batchNumber: Int): Int {
+    fun readyCount(texts: List<String>, batchNumber: Int, flushPartial: Boolean = false): Int {
         if (texts.isEmpty()) return 0
         val batches = TranslationBatchPlanner.plan(texts, batchNumber)
-        if (batches.size > 1) return batches.first().parts.maxOf { it.blockIndex } + 1
-        return if (texts.sumOf { it.length } >= TranslationBatchPlanner.limitFor(batchNumber)) texts.size else 0
+        val first = batches.firstOrNull() ?: return 0
+        val firstChars = first.parts.sumOf { it.text.length }
+        val dispatch = firstChars >= TranslationBatchPlanner.limitFor(batchNumber) ||
+            batches.size > 1 || flushPartial
+        return if (dispatch) first.parts.maxOf { it.blockIndex } + 1 else 0
     }
 }
 // KMK <--

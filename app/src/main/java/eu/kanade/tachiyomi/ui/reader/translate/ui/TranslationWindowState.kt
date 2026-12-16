@@ -4,6 +4,7 @@ import android.graphics.RectF
 import androidx.compose.runtime.compositionLocalOf
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 // KMK -->
 /** Lets full-screen translation screens shown inside the reader close themselves. */
@@ -14,16 +15,32 @@ object TranslationWindowState {
     val expanded = MutableStateFlow(false)
     /** True while the reader temporarily previews the untouched source page. */
     val showOriginal = MutableStateFlow(false)
-    /** A one-shot retry request scoped to the visible page index (zero-based). */
-    val retryPageIndex = MutableStateFlow<Int?>(null)
-    val retryRequest = MutableStateFlow(0)
-    /** True only while a user-requested retranslation is being processed. */
+    /** Retry requests remain queued until the matching page holder can process them. */
+    data class RetryRequest(val id: Long, val chapterId: Long, val pageIndex: Int)
+    data class VisibleRetryRequest(val id: Long, val chapterId: Long, val pageIndex: Int)
+    val visibleRetryRequests = MutableSharedFlow<VisibleRetryRequest>(extraBufferCapacity = 16)
+    private data class VisibleRetryKey(val id: Long, val chapterId: Long, val pageIndex: Int)
+    private val activeVisibleRetryTasks = mutableSetOf<VisibleRetryKey>()
+    private val primaryRetrySuccess = mutableMapOf<Long, Boolean>()
+    private val visibleRetrySuccess = mutableMapOf<Long, Boolean>()
+    val retryRequests = MutableStateFlow<List<RetryRequest>>(emptyList())
+    private var nextRetryId = 0L
+    /** True while at least one user-requested retranslation is pending or running. */
     val retrying = MutableStateFlow(false)
-    /** Visual confirmation that the requested retranslation produced a translated page. */
+    /** Visual confirmation that the latest requested retranslation produced a translated page. */
     val retryCompleted = MutableStateFlow(false)
 
     /** True while the reader waits for a circle drawn around a bubble. */
     val selecting = MutableStateFlow(false)
+    /** Cancelling the drawing tool wakes incomplete OCR on pages currently visible in the reader. */
+    val selectionStopRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
+
+    fun stopSelectionAndWakeOcr() {
+        if (selecting.value) {
+            selecting.value = false
+            selectionStopRequests.tryEmit(Unit)
+        }
+    }
 
     /** A drawn selection: the bounds of the shape and its outline, both in window pixels. */
     class Selection(val bounds: RectF, val outline: List<Float> = emptyList())
@@ -65,16 +82,50 @@ object TranslationWindowState {
         pending.value = pending.value.filterNot { it.id == id }
     }
 
-    fun requestRetry(pageIndex: Int) {
-        retryPageIndex.value = pageIndex
+    @Synchronized
+    fun requestRetry(chapterId: Long, pageIndex: Int, includeVisible: Boolean = false) {
+        val request = RetryRequest(++nextRetryId, chapterId, pageIndex)
+        retryRequests.update { it + request }
+        primaryRetrySuccess[request.id] = true
+        visibleRetrySuccess[request.id] = true
         retrying.value = true
         retryCompleted.value = false
-        retryRequest.value += 1
+        if (includeVisible) visibleRetryRequests.tryEmit(VisibleRetryRequest(request.id, chapterId, pageIndex))
     }
 
-    fun finishRetry(success: Boolean) {
-        retrying.value = false
-        retryCompleted.value = success
+    @Synchronized
+    fun beginVisibleRetry(requestId: Long, chapterId: Long, pageIndex: Int): Boolean {
+        val added = activeVisibleRetryTasks.add(VisibleRetryKey(requestId, chapterId, pageIndex))
+        if (added) {
+            visibleRetrySuccess.putIfAbsent(requestId, true)
+            retrying.value = true
+            retryCompleted.value = false
+        }
+        return added
+    }
+
+    @Synchronized
+    fun finishVisibleRetry(requestId: Long, chapterId: Long, pageIndex: Int, success: Boolean) {
+        if (!activeVisibleRetryTasks.remove(VisibleRetryKey(requestId, chapterId, pageIndex))) return
+        visibleRetrySuccess[requestId] = (visibleRetrySuccess[requestId] ?: true) && success
+        updateRetryStatus()
+    }
+
+    @Synchronized
+    fun finishRetry(requestId: Long, success: Boolean) {
+        retryRequests.update { requests -> requests.filterNot { it.id == requestId } }
+        primaryRetrySuccess[requestId] = success
+        updateRetryStatus()
+    }
+
+    private fun updateRetryStatus() {
+        val pending = retryRequests.value.isNotEmpty() || activeVisibleRetryTasks.isNotEmpty()
+        retrying.value = pending
+        if (!pending) {
+            retryCompleted.value = primaryRetrySuccess.values.all { it } && visibleRetrySuccess.values.all { it }
+            primaryRetrySuccess.clear()
+            visibleRetrySuccess.clear()
+        }
     }
 
     /** Clears the one-second success acknowledgement on the retry button. */

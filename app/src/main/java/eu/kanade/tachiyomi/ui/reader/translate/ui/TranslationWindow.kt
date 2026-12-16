@@ -315,7 +315,9 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                 if (enabled) {
                     GradientButton(stringResource(KMR.strings.pref_page_translation_retranslate)) {
                         // KMK: only the page the reader is on, with the most accurate OCR; never the chapter.
-                        PageOrder.selectedIndex()?.let { TranslationWindowState.requestRetry(it) }
+                        PageOrder.selectedPage()?.let { (chapterId, pageIndex) ->
+                            TranslationWindowState.requestRetry(chapterId, pageIndex, includeVisible = true)
+                        }
                     }
                     GradientButton(stringResource(KMR.strings.translate_window_show_original)) {
                         prefs.enabled().set(false)

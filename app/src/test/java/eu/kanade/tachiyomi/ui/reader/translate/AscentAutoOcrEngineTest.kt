@@ -40,9 +40,11 @@ class AscentAutoOcrEngineTest {
         var fullPageCalls = 0
         var uncoveredCalls = 0
         var lastExisting: List<TextBlock> = emptyList()
+        var lastLanguage: String? = null
 
         override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
             fullPageCalls++
+            lastLanguage = sourceLanguage
             return fullPage(bitmap, sourceLanguage)
         }
 
@@ -52,6 +54,7 @@ class AscentAutoOcrEngineTest {
             alreadyRead: List<TextBlock>,
         ): List<TextBlock>? {
             uncoveredCalls++
+            lastLanguage = sourceLanguage
             lastExisting = alreadyRead
             return uncovered(bitmap, sourceLanguage, alreadyRead)
         }
@@ -272,4 +275,52 @@ class AscentAutoOcrEngineTest {
     }
 
     private var mlKitCalls = 0
+    @Test
+    fun shortDigitOnlyMlKitReadingsAreRereadButLongNumbersAreNot() {
+        val mistaken = block(1, 1, "10", confidence = 0.99f)
+        val realYear = block(1, 1, "2026", confidence = 0.99f)
+        assertTrue(DoubtedReading.isDoubted(mistaken, "en"))
+        assertFalse(DoubtedReading.isDoubted(realYear, "en"))
+    }
+
+    @Test
+    fun highConfidencePpReadingCanReplaceAnAmbiguousShortMlKitNumber() {
+        val mistaken = block(1, 1, "10", confidence = 0.99f)
+        val corrected = block(1, 1, "TO", confidence = 0.91f)
+        val merged = DoubtedReading.merge(
+            confident = emptyList(),
+            doubted = listOf(mistaken),
+            pp = listOf(corrected),
+        )
+        assertEquals(listOf("TO"), merged.lines.map { it.text })
+        assertEquals(1, merged.replaced)
+    }
+    @Test
+    fun twoAndThreeLetterEnglishTokensUseTheLatinPpRecognizerInAutoMode() = runBlocking {
+        val shortWord = block(1, 1, "yes", confidence = 0.35f)
+        val mlKit = FakeMlKit { _, _ -> listOf(shortWord) }
+        val paddle = FakePaddle(
+            fullPage = { _, _ -> error("Successful missed-region pass must not run a full-page fallback") },
+            uncovered = { _, _, _ -> emptyList() },
+        )
+        val result = AscentAutoOcrEngine(mlKit, paddle).recognise(page(), TranslationLanguages.AUTO)
+
+        assertEquals("und-Latn", paddle.lastLanguage)
+        assertEquals(listOf("yes"), result.map { it.text })
+        assertEquals(1, paddle.uncoveredCalls)
+    }
+    @Test
+    fun autoRoutesAnEnglishOnlyPagesMissedRegionsThroughTheLatinPpRecognizer() = runBlocking {
+        val mlKit = FakeMlKit { _, _ ->
+            listOf(block(1, 1, "The hero stays close to his boss", confidence = 0.92f))
+        }
+        val paddle = FakePaddle(
+            fullPage = { _, _ -> emptyList() },
+            uncovered = { _, _, _ -> listOf(block(25, 25, "missed English word")) },
+        )
+        val result = AscentAutoOcrEngine(mlKit, paddle).recognise(page(), TranslationLanguages.AUTO)
+
+        assertTrue(result.any { it.text == "missed English word" })
+        assertEquals("und-Latn", paddle.lastLanguage)
+    }
 }

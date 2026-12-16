@@ -29,6 +29,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -103,6 +107,8 @@ class WebtoonPageHolder(
     /** Re-renders the page when page translation is switched on or off. */
     private var translationToggleJob: Job? = null
     private var translationRetryJob: Job? = null
+    private var visibleRetryJob: Job? = null
+    private var selectionWakeJob: Job? = null
     private var imageGeneration = 0
     private var originalImageBytes: ByteArray? = null
     private var translatedImageBytes: ByteArray? = null
@@ -141,15 +147,78 @@ class WebtoonPageHolder(
         }
         translationRetryJob?.cancel()
         translationRetryJob = scope.launch {
-            TranslationWindowState.retryRequest.drop(1).collectLatest {
-                val current = this@WebtoonPageHolder.page
-                if (current != null && TranslationWindowState.retryPageIndex.value == current.index && current.status == Page.State.Ready) {
-                    var success = false
-                    try {
-                        success = setImage(forceRetranslate = true)
-                    } finally {
-                        TranslationWindowState.finishRetry(success)
+            TranslationWindowState.retryRequests
+                .map { requests ->
+                    val current = this@WebtoonPageHolder.page
+                    current?.let { selected ->
+                        requests.firstOrNull {
+                            it.chapterId == selected.chapter?.chapter?.id && it.pageIndex == selected.index
+                        }
                     }
+                }
+                .filterNotNull()
+                .distinctUntilChangedBy { it.id }
+                .collectLatest { request ->
+                    val current = this@WebtoonPageHolder.page ?: return@collectLatest
+                    var success = false
+                    var completed = false
+                    try {
+                        val ready = current.statusFlow.first {
+                            it == Page.State.Ready || it is Page.State.Error
+                        }
+                        if (ready == Page.State.Ready) success = setImage(forceRetranslate = true)
+                        completed = true
+                    } finally {
+                        // Cancellation during rebind keeps the request queued for the replacement holder.
+                        if (completed) TranslationWindowState.finishRetry(request.id, success)
+                    }
+                }
+        }
+        selectionWakeJob?.cancel()
+        selectionWakeJob = scope.launch {
+            TranslationWindowState.selectionStopRequests.collect {
+                val current = this@WebtoonPageHolder.page ?: return@collect
+                if (
+                    current.status == Page.State.Ready &&
+                    frame.visibleImageFractions() != null &&
+                    translationPreferences.enabled().get() &&
+                    !translationComplete &&
+                    !translationInFlight
+                ) {
+                    setImage()
+                }
+            }
+        }
+        visibleRetryJob?.cancel()
+        visibleRetryJob = scope.launch {
+            TranslationWindowState.visibleRetryRequests.collect { request ->
+                val current = this@WebtoonPageHolder.page ?: return@collect
+                val currentChapterId = current.chapter.chapter.id ?: return@collect
+                if (
+                    currentChapterId != request.chapterId ||
+                    current.index == request.pageIndex ||
+                    !translationPreferences.enabled().get()
+                ) return@collect
+                val visibleBounds = android.graphics.Rect()
+                if (!frame.getGlobalVisibleRect(visibleBounds) || visibleBounds.isEmpty) return@collect
+                if (!TranslationWindowState.beginVisibleRetry(request.id, currentChapterId, current.index)) {
+                    return@collect
+                }
+                var success = false
+                try {
+                    val ready = current.statusFlow.first {
+                        it == Page.State.Ready || it is Page.State.Error
+                    }
+                    if (ready == Page.State.Ready && frame.visibleImageFractions() != null) {
+                        success = setImage(forceRetranslate = true)
+                    }
+                } finally {
+                    TranslationWindowState.finishVisibleRetry(
+                        request.id,
+                        currentChapterId,
+                        current.index,
+                        success,
+                    )
                 }
             }
         }
@@ -252,6 +321,10 @@ class WebtoonPageHolder(
         originalPreviewJob = null
         selectionJob?.cancel()
         selectionJob = null
+        selectionWakeJob?.cancel()
+        selectionWakeJob = null
+        visibleRetryJob?.cancel()
+        visibleRetryJob = null
         originalImageBytes = null
         translatedImageBytes = null
         translationComplete = false

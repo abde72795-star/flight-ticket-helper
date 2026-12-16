@@ -432,4 +432,40 @@ class PaddleOcrMathTest {
         val lines = listOf(line(0, "one"), line(26, "two"), line(52, "three"))
         PaddleOcrMath.mergeLines(lines, joinStacked = true, sameSpeechRegion = { _, _ -> false }).size shouldBe 1
     }
+    @Test
+    fun splitsTwoCloselyStackedLinesWhenTheDetectorComponentHasANarrowValley() {
+        val hits = intArrayOf(100, 100, 100, 8, 100, 100, 100)
+        val left = IntArray(hits.size) { 10 }
+        val right = IntArray(hits.size) { 49 }
+        val bands = PaddleOcrMath.splitRows(hits, left, right, 0, hits.lastIndex, minSize = 2)
+        bands.size shouldBe 2
+        bands[0][1] shouldBe 0
+        bands[0][3] shouldBe 2
+        bands[1][1] shouldBe 4
+        bands[1][3] shouldBe 6
+    }
+    @Test
+    fun aTinyLowConfidenceLineDoesNotDiscardTheReadableRestOfOneBubble() {
+        val confidence = PaddleOcrMath.aggregateTextConfidence(
+            listOf(
+                "This is a readable sentence" to 0.92f,
+                "I" to 0.20f,
+            ),
+        )
+        (confidence!! > 0.88f) shouldBe true
+    }
+
+    @Test
+    fun confidenceOfSeveralEquallyShortLinesRemainsTheirAverage() {
+        PaddleOcrMath.aggregateTextConfidence(
+            listOf("NO" to 0.60f, "YES" to 0.80f),
+        ) shouldBe 0.72f
+    }
+
+    @Test
+    fun unknownLineConfidenceDoesNotReplaceKnownScores() {
+        PaddleOcrMath.aggregateTextConfidence(
+            listOf("Readable" to 0.90f, "Unknown" to null),
+        ) shouldBe 0.90f
+    }
 }

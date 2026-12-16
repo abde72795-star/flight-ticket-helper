@@ -25,8 +25,12 @@ internal object PageOrder {
         position = Position(chapterId, index, nextChapterId)
     }
 
+    /** Stable target for a user action: chapter ID plus zero-based page index. */
+    fun selectedPage(): Pair<Long, Int>? =
+        position.chapterId?.let { chapterId -> chapterId to position.index }
+
     /** Zero-based index of the page the reader is on, or null before a page is selected. */
-    fun selectedIndex(): Int? = position.takeIf { it.chapterId != null }?.index
+    fun selectedIndex(): Int? = selectedPage()?.second
 
     /** The first two pages of a chapter use the lightweight OCR pass. */
     fun isQuickPage(): Boolean {

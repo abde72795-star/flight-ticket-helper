@@ -80,6 +80,7 @@ import eu.kanade.presentation.reader.components.ChapterNavigator
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
+import eu.kanade.tachiyomi.ui.reader.translate.PageOrder
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationPreferences
 import eu.kanade.tachiyomi.ui.reader.translate.ui.TranslationWindowState
@@ -494,7 +495,7 @@ private fun FreeSelectButton() {
                     if (enabled) {
                         if (busy) {
                             // A second tap stops free selection (and drops its pending marks) until it is tapped again.
-                            TranslationWindowState.selecting.value = false
+                            TranslationWindowState.stopSelectionAndWakeOcr()
                             TranslationWindowState.pending.value = emptyList()
                         } else {
                             TranslationWindowState.selecting.value = true
@@ -548,7 +549,9 @@ private fun TranslationRetryButton(currentPage: Int) {
         Box(
             modifier = Modifier.size(42.dp).pointerInput(currentPage) {
                 detectTapGestures(
-                    onTap = { TranslationWindowState.requestRetry((currentPage - 1).coerceAtLeast(0)) },
+                    onTap = { PageOrder.selectedPage()?.let { (chapterId, pageIndex) ->
+                            TranslationWindowState.requestRetry(chapterId, pageIndex, includeVisible = true)
+                        } },
                     onLongPress = { menuExpanded = true },
                 )
             },
@@ -577,7 +580,9 @@ private fun TranslationRetryButton(currentPage: Int) {
                     onClick = {
                         preferences.engine().set(id)
                         menuExpanded = false
-                        TranslationWindowState.requestRetry((currentPage - 1).coerceAtLeast(0))
+                        PageOrder.selectedPage()?.let { (chapterId, pageIndex) ->
+                            TranslationWindowState.requestRetry(chapterId, pageIndex, includeVisible = true)
+                        }
                     },
                 )
             }

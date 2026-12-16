@@ -758,7 +758,7 @@ object PageTranslationService {
             // from their stored (incomplete) text.
             "ocr-reading=ascent-levels-v12",
             "translation-quality=arabic-script-gate-v1",
-            "translation-scheduling=progressive-bounded-v1",
+            "translation-scheduling=progressive-400-700-1500-slice-stream-v2",
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK
@@ -791,7 +791,7 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v17-progressive-batches-arabic-quality-v1-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1"
+        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v18-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1"
         val blocksKey = TranslatedPageCache.sha256("$imageHash|$cacheOcrId$blockCacheSuffix")
         // A page can reach the reader from Ascent's quick lookahead pass. Its OCR and translated blocks
         // are still valid for the same image/settings, even when the visible-page OCR level differs.
@@ -955,11 +955,11 @@ object PageTranslationService {
                         bitmap.width.toLong() * bitmap.height <= MAX_EARLY_PIXELS
                     val readings = Channel<Reading>(Channel.CONFLATED)
                     var cuts = emptyList<Int>() // rows between the bands of a page read in pieces
-                    val onRead: (List<TextBlock>, Int) -> Unit = { read, readDownTo ->
-                        // Copied: grouping may change the blocks it is given.
+                    val onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { read, readDownTo, cleanCut, finalPage ->
+                        metrics.sliceCompleted()
                         if (progressive) {
                             val lines = read.map { it.copy(box = Rect(it.box)) }
-                            readings.trySend(Reading(lines, readDownTo, readDownTo in cuts))
+                            readings.trySend(Reading(lines, readDownTo, cleanCut, finalPage))
                         }
                     }
                     val recognisedLines = coroutineScope {
@@ -994,7 +994,10 @@ object PageTranslationService {
                             val byRegions = if (skipRegions) {
                                 null
                             } else {
-                                recogniseByRegions(bitmap, ocrLanguage, readLevel, readEngine, sureThreshold, yieldGate, onRead)
+                                recogniseByRegions(
+                                    bitmap, ocrLanguage, readLevel, readEngine, sureThreshold,
+                                    betweenRegions = yieldGate, onSliceCompleted = onSliceCompleted,
+                                )
                                     ?.also { regionCount = it.second }
                                     ?.first
                             }
@@ -1012,7 +1015,7 @@ object PageTranslationService {
                                 sureThreshold = sureThreshold,
                                 cuts = cuts,
                                 betweenStrips = yieldGate,
-                                onRead = onRead,
+                                onSliceCompleted = onSliceCompleted,
                             )
                             // Windows: at the careful level and for the retranslate button, bands of the page are also read
                             // enlarged, each alone; lines the first reading missed are added.
@@ -1026,14 +1029,18 @@ object PageTranslationService {
                             val closerEngine = accurateRetranslate || readEngine === mlKitOcr || readEngine === ascentAutoOcr ||
                                 (readLevel >= OCR_LEVEL_ACCURATE && (readEngine === paddleOcr || readEngine === paddleMangaOcr))
                             if (readLevel >= 1 && preferences.ocrCloserLook().get() && closerEngine) {
+                                val closerManga = OcrLanguageProfiles.prefersManga(ocrLanguage, lines)
+                                val closerLatin = !closerManga && OcrLanguageProfiles.prefersLatin(ocrLanguage, lines) &&
+                                    (readEngine === mlKitOcr || readEngine === ascentAutoOcr)
+                                val closerLanguage = OcrLanguageProfiles.recognitionLanguage(ocrLanguage, lines)
                                 val closer = CloserLook(
                                     primaryId = readEngine.id,
-                                    secondary = if (OcrLanguageProfiles.prefersManga(ocrLanguage, lines) && readEngine !== paddleMangaOcr) {
-                                        paddleMangaOcr
-                                    } else {
-                                        paddleSmallOcr
+                                    secondary = when {
+                                        closerManga && readEngine !== paddleMangaOcr -> paddleMangaOcr
+                                        closerLatin -> paddleOcrV5
+                                        else -> paddleSmallOcr
                                     },
-                                    language = ocrLanguage,
+                                    language = closerLanguage,
                                     maxPixels = maxOcrRegionPixels,
                                 )
                                 lines = closer.refine(bitmap, lines, yieldGate)
@@ -1065,6 +1072,8 @@ object PageTranslationService {
                             }
                             lines
                         }
+                        // Final cumulative snapshot after window and closer-look recovery too.
+                        onSliceCompleted(read, bitmap.height, false, true)
                         // The page is read: finish the batch in flight, start no other early one.
                         early.readingDone = true
                         readings.close()
@@ -1657,7 +1666,7 @@ object PageTranslationService {
 
     /** Applies the shared quality heuristics to grouped texts. */
     private fun selectBlocks(bitmap: Bitmap, grouped: List<TextBlock>): List<TextBlock> =
-        joinCaptionColumns(bitmap, joinTightColumns(filterOcr(bitmap, grouped)))
+        OcrTextSanitizer.filter(joinCaptionColumns(bitmap, joinTightColumns(filterOcr(bitmap, grouped))))
 
     /**
      * Translates and draws full batches from the part of the page already read, while OCR reads the rest.
@@ -1679,15 +1688,26 @@ object PageTranslationService {
         onPartialImage: suspend (ByteArray) -> Unit,
     ) {
         try {
-            for (reading in readings) {
-                if (early.readingDone) continue
+            for (incoming in readings) {
+                var reading = incoming
+                val firstDispatch = early.texts.isEmpty()
+                if (!reading.cleanCut && !reading.finalPage) {
+                    delay(if (firstDispatch) EARLY_FIRST_SETTLE_MS else EARLY_NEXT_SETTLE_MS)
+                    while (true) {
+                        val newer = readings.tryReceive().getOrNull() ?: break
+                        reading = newer
+                    }
+                }
+
                 val lineSizes = reading.lines.map { min(it.box.width(), it.box.height()) }
-                val cut = ProgressiveReading.settledAbove(reading.readDownTo, lineSizes, reading.cleanCut)
+                val safeCut = if (reading.finalPage) bitmap.height
+                    else ProgressiveReading.settledAbove(reading.readDownTo, lineSizes, reading.cleanCut)
                 val settled = selectBlocks(bitmap, groupLines(bitmap, reading.lines)).filter { block ->
-                    block.box.bottom <= cut &&
+                    block.box.bottom <= safeCut &&
                         manual.none { Rect.intersects(Rect(it.left, it.top, it.right, it.bottom), block.box) }
                 }
-                while (!early.readingDone) {
+
+                while (true) {
                     val waiting = settled.filter { block ->
                         RetranslateScope.match(listOf(block.box.toScopeBox()), early.boxes()).single() < 0
                     }
@@ -1700,16 +1720,25 @@ object PageTranslationService {
                     )
                     val allowed = assignments.keys.sorted()
                     if (allowed.isEmpty()) break
+
                     val blockSource = assignments.getValue(allowed.first())
-                    val run = allowed.takeWhile { assignments.getValue(it) == blockSource }.map { waiting[it] }
+                    val run = allowed.takeWhile { assignments.getValue(it) == blockSource }
+                        .map { waiting[it] }
                     val texts = run.map {
                         LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(it.text), blockSource)
                     }
-                    val count = ProgressiveReading.readyCount(texts, early.batches)
+                    val count = ProgressiveReading.readyCount(
+                        texts, early.batches, flushPartial = true,
+                    )
                     if (count == 0) break
+
                     val blocks = run.take(count).mapIndexed { index, block ->
-                        block.copy(id = "early:${early.texts.size + index}", readingOrder = early.texts.size + index)
+                        block.copy(
+                            id = "early:" + (early.texts.size + index),
+                            readingOrder = early.texts.size + index,
+                        )
                     }
+                    var newlyRendered = 0
                     val outcome = translateAll(
                         bitmap = bitmap,
                         blocks = blocks,
@@ -1720,37 +1749,48 @@ object PageTranslationService {
                         checkCurrentPage = { ensureVisiblePage(true, priority) },
                         startBatch = early.batches,
                         metrics = metrics,
-                    )
+                    ) { completed ->
+                        val translatedBlocks = ArrayList<TextBlock>()
+                        val translatedTexts = ArrayList<String>()
+                        completed.toSortedMap().forEach { (localIndex, translated) ->
+                            val block = blocks.getOrNull(localIndex) ?: return@forEach
+                            if (translated.isBlank()) return@forEach
+                            translatedBlocks += block
+                            translatedTexts += translated
+                        }
+                        if (translatedBlocks.isNotEmpty()) {
+                            val surface = early.surface
+                                ?: bitmap.copy(Bitmap.Config.ARGB_8888, true)?.also { early.surface = it }
+                                ?: return@translateAll
+                            val analysed = pageAnalysis?.let { runCatching { it.await() }.getOrNull() }
+                            ensureVisiblePage(true, priority)
+                            val drawable = PageTranslationMapping.associate(translatedBlocks, translatedTexts)
+                            val restored = renderBlocksInto(
+                                bitmap = surface,
+                                blocks = drawable,
+                                style = style,
+                                targetLanguage = target,
+                                imageHash = imageHash,
+                                priority = priority,
+                                analysedPage = analysed,
+                                publishStatus = true,
+                            )
+                            if (!restored) early.renderFailed = true
+                            translatedBlocks.forEachIndexed { index, block ->
+                                early.texts += EarlyText(
+                                    block.box.toScopeBox(), block.text, translatedTexts[index],
+                                )
+                            }
+                            newlyRendered += translatedBlocks.size
+                            ensureVisiblePage(true, priority)
+                            metrics.drawn()
+                            onPartialImage(encode(surface))
+                        }
+                    }
                     early.batches += outcome.batches
                     early.usedVision = early.usedVision || outcome.usedVision
                     if (outcome.profileName.isNotBlank()) early.profileName = outcome.profileName
-                    val done = blocks.indices.filter { outcome.texts.getOrNull(it).orEmpty().isNotBlank() }
-                    // A batch with nothing usable ends the early pass rather than being sent again and again.
-                    if (done.isEmpty()) return
-                    val translated = PageTranslationMapping.associate(
-                        done.map { blocks[it] },
-                        done.map { outcome.texts[it] },
-                    )
-                    val surface = early.surface
-                        ?: bitmap.copy(Bitmap.Config.ARGB_8888, true)?.also { early.surface = it }
-                        ?: return
-                    val analysed = pageAnalysis?.let { runCatching { it.await() }.getOrNull() }
-                    ensureVisiblePage(true, priority)
-                    val restored = renderBlocksInto(
-                        bitmap = surface,
-                        blocks = translated,
-                        style = style,
-                        targetLanguage = target,
-                        imageHash = imageHash,
-                        priority = priority,
-                        analysedPage = analysed,
-                        publishStatus = true,
-                    )
-                    if (!restored) early.renderFailed = true
-                    done.forEach { early.texts.add(EarlyText(blocks[it].box.toScopeBox(), blocks[it].text, outcome.texts[it])) }
-                    ensureVisiblePage(true, priority)
-                    metrics.drawn()
-                    onPartialImage(encode(surface))
+                    if (newlyRendered == 0) break
                 }
             }
         } catch (error: CancellationException) {
@@ -1758,9 +1798,10 @@ object PageTranslationService {
         } catch (error: Exception) {
             logcat(LogPriority.WARN, error) { "Early translation stopped; the page is finished after reading" }
         } catch (error: OutOfMemoryError) {
-            logcat(LogPriority.WARN, error) { "No memory for early drawing; the page is finished after reading" }
+            logcat(LogPriority.WARN, error) { "Early translation stopped; the page is finished after reading" }
         }
     }
+
     // KMK <--
 
     // KMK -->
@@ -1780,7 +1821,7 @@ object PageTranslationService {
             bounds,
             members.joinToString("") { it.text.replace("\n", "") },
             verticalSource = true,
-            confidence = members.mapNotNull { it.confidence }.minOrNull(),
+            confidence = PaddleOcrMath.aggregateConfidence(members),
             angle = angle,
             corners = outline,
         )
@@ -1823,7 +1864,7 @@ object PageTranslationService {
 
     // KMK -->
     /** A snapshot of the lines read so far; nothing below [readDownTo] is in it. */
-    private class Reading(val lines: List<TextBlock>, val readDownTo: Int, val cleanCut: Boolean)
+    private class Reading(val lines: List<TextBlock>, val readDownTo: Int, val cleanCut: Boolean, val finalPage: Boolean)
 
     private class EarlyText(val box: RetranslateScope.Box, val original: String, val translated: String)
 
@@ -2099,14 +2140,14 @@ object PageTranslationService {
         exhaustive: Boolean = false,
         // KMK <--
         sureThreshold: Float = if (level >= OCR_LEVEL_ACCURATE) 0.97f else 0.85f,
-        onRead: (List<TextBlock>, Int) -> Unit = { _, _ -> }, // KMK
+        onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> }, // KMK
         cuts: List<Int> = emptyList(), // KMK
         betweenStrips: suspend () -> Unit,
     ): List<TextBlock> {
         // KMK -->
         if (exhaustive) return recogniseExhaustive(bitmap, source, engine)
         // KMK <--
-        val firstRaw = recogniseTall(bitmap, source, engine, betweenStrips, onRead, cuts)
+        val firstRaw = recogniseTall(bitmap, source, engine, betweenStrips, onSliceCompleted, cuts)
         val first = filterOcr(bitmap, firstRaw)
         // KMK -->
         // FASTEST is one pass. Balanced and careful reread uncertain local OCR; Tiny Quick escalates
@@ -2269,6 +2310,11 @@ object PageTranslationService {
 
     private fun needsConfidenceRetry(blocks: List<TextBlock>, sureThreshold: Float): Boolean {
         if (blocks.isEmpty()) return true
+        if (blocks.any { block ->
+                val text = block.text.trim()
+                text.length <= 2 && text.isNotEmpty() && text.all(Char::isDigit)
+            }
+        ) return true
         val confidences = blocks.mapNotNull { it.confidence?.takeIf(Float::isFinite) }
         if (confidences.isEmpty()) return false
         val average = confidences.average()
@@ -2301,61 +2347,93 @@ object PageTranslationService {
         engine: OcrEngine,
         sureThreshold: Float = 0.97f,
         betweenRegions: suspend () -> Unit,
-        onRead: (List<TextBlock>, Int) -> Unit = { _, _ -> },
+        onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
     ): Pair<List<TextBlock>, Int>? {
-        val located = ArrayList<Rect>()
+        val pending = ArrayList<Rect>()
+        val lines = ArrayList<TextBlock>()
+        var regionCount = 0
+        var detectedAnyBox = false
         var y = 0
+
         while (y < bitmap.height) {
             val last = y + STRIP_HEIGHT + STRIP_OVERLAP >= bitmap.height
-            val h = if (last) bitmap.height - y else STRIP_HEIGHT + STRIP_OVERLAP
-            val strip = if (y == 0 && last) bitmap else Bitmap.createBitmap(bitmap, 0, y, bitmap.width, h)
-            try {
-                val boxes = paddleOcr.locate(strip, source) ?: return null
-                val keepFrom = if (y > 0) STRIP_OVERLAP / 2 else 0
-                val keepTo = if (last) h else h - STRIP_OVERLAP / 2
-                boxes.filter { it.centerY() in keepFrom until keepTo }.forEach { located.add(Rect(it).apply { offset(0, y) }) }
+            val stripHeight = if (last) bitmap.height - y else STRIP_HEIGHT + STRIP_OVERLAP
+            val strip = if (y == 0 && last) bitmap else Bitmap.createBitmap(bitmap, 0, y, bitmap.width, stripHeight)
+            val detected = try {
+                paddleOcr.locate(strip, source)
             } finally {
                 if (strip !== bitmap) strip.recycle()
+            } ?: return null
+
+            val keepFrom = if (y > 0) STRIP_OVERLAP / 2 else 0
+            val keepTo = if (last) stripHeight else stripHeight - STRIP_OVERLAP / 2
+            detected.filter { it.centerY() in keepFrom until keepTo }.forEach { box ->
+                if (box.width() > 0 && box.height() > 0) {
+                    pending += Rect(box).apply { offset(0, y) }
+                    detectedAnyBox = true
+                }
             }
-            if (last) break
-            y += STRIP_HEIGHT
-        }
-        val regions = RegionPlanner.regions(located, bitmap.width, bitmap.height)
-        if (regions.isEmpty() || regions.size > MAX_READ_REGIONS) return null
-        val lines = ArrayList<TextBlock>()
-        for ((index, region) in regions.withIndex()) {
-            if (index > 0) {
-                onRead(lines, region.top) // regions are ordered top to bottom
+            if (pending.isNotEmpty()) {
+                val unique = RegionPlanner.deduplicateBoxes(pending)
+                pending.clear()
+                pending.addAll(unique)
+            }
+
+            val safeDownTo = if (last) bitmap.height
+                else (y + STRIP_HEIGHT + STRIP_OVERLAP / 2).coerceAtMost(bitmap.height)
+            val stableBefore = if (last) bitmap.height else safeDownTo - REGION_SETTLE_GUARD
+
+            while (pending.isNotEmpty()) {
+                val candidate = RegionPlanner.regions(pending, bitmap.width, bitmap.height)
+                    .firstOrNull { last || it.bottom <= stableBefore } ?: break
+                if (regionCount >= MAX_READ_REGIONS) return null
+
+                val base = Bitmap.createBitmap(
+                    bitmap, candidate.left, candidate.top, candidate.width(), candidate.height(),
+                )
+                var input: Bitmap? = null
+                try {
+                    val factor = RegionPlanner.scaleFactor(
+                        candidate.width(), candidate.height(), maxOcrRegionPixels,
+                        REGION_TARGET_SIDE, REGION_MAX_ENLARGE,
+                    )
+                    input = if (kotlin.math.abs(factor - 1f) > 0.01f) {
+                        Bitmap.createScaledBitmap(
+                            base,
+                            max(16, (candidate.width() * factor).roundToInt()),
+                            max(16, (candidate.height() * factor).roundToInt()),
+                            true,
+                        )
+                    } else {
+                        base
+                    }
+                    val recognised = recogniseWithRetry(
+                        input, source, level, engine, sureThreshold = sureThreshold,
+                        betweenStrips = betweenRegions,
+                    )
+                    for (line in recognised) {
+                        if (line.text.isBlank()) continue
+                        val mapped = line.fromCrop(factor, candidate.left, candidate.top)
+                        if (candidate.contains(mapped.box.centerX(), mapped.box.centerY())) lines += mapped
+                    }
+                } finally {
+                    input?.takeIf { it !== base }?.recycle()
+                    base.recycle()
+                }
+
+                regionCount++
+                pending.removeAll { candidate.contains(it.centerX(), it.centerY()) }
                 betweenRegions()
             }
-            val base = Bitmap.createBitmap(bitmap, region.left, region.top, region.width(), region.height())
-            val longest = max(region.width(), region.height()).toFloat()
-            // Small lettering is enlarged up to 3x, never past the pixel budget of one region.
-            val budget = kotlin.math.sqrt(maxOcrRegionPixels.toDouble() / (region.width().toLong() * region.height())).toFloat()
-            val factor = min(min(REGION_TARGET_SIDE / longest, REGION_MAX_ENLARGE), budget).coerceAtLeast(0.05f)
-            val input = if (kotlin.math.abs(factor - 1f) > 0.01f) {
-                Bitmap.createScaledBitmap(
-                    base,
-                    max(16, (region.width() * factor).roundToInt()),
-                    max(16, (region.height() * factor).roundToInt()),
-                    true,
-                )
-            } else {
-                base
-            }
-            try {
-                val read = recogniseWithRetry(input, source, level, engine, sureThreshold = sureThreshold) {}
-                for (line in read) {
-                    if (line.text.isBlank()) continue
-                    val back = line.fromCrop(factor, region.left, region.top)
-                    if (region.contains(back.box.centerX(), back.box.centerY())) lines.add(back)
-                }
-            } finally {
-                if (input !== base) input.recycle()
-                base.recycle()
-            }
+
+            onSliceCompleted(PaddleOcrMath.orderBlocks(lines), safeDownTo, false, false)
+            if (last) break
+            betweenRegions()
+            y += STRIP_HEIGHT
         }
-        return PaddleOcrMath.orderBlocks(lines) to regions.size
+
+        if (!detectedAnyBox || regionCount == 0) return null
+        return PaddleOcrMath.orderBlocks(lines) to regionCount
     }
 
     /**
@@ -2428,50 +2506,52 @@ object PageTranslationService {
         source: String,
         engine: OcrEngine = ocr,
         betweenStrips: suspend () -> Unit = {},
-        onRead: (List<TextBlock>, Int) -> Unit = { _, _ -> }, // KMK
+        onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> }, // KMK
         cuts: List<Int> = emptyList(), // KMK
     ): List<TextBlock> {
-        // KMK -->
         if (cuts.isNotEmpty()) {
             val lines = ArrayList<TextBlock>()
             var top = 0
             for (bottom in cuts + bitmap.height) {
                 val band = Bitmap.createBitmap(bitmap, 0, top, bitmap.width, bottom - top)
                 try {
-                    engine.recognise(band, source).forEach { lines.add(it.offsetBy(0, top)) }
+                    engine.recognise(band, source).forEach { lines += it.offsetBy(0, top) }
                 } finally {
                     band.recycle()
                 }
-                if (bottom < bitmap.height) {
-                    onRead(lines, bottom)
-                    betweenStrips()
-                }
+                onSliceCompleted(lines.toList(), bottom, bottom in cuts, false)
+                if (bottom < bitmap.height) betweenStrips()
                 top = bottom
             }
             return lines
         }
-        // KMK <--
-        if (bitmap.height <= STRIP_HEIGHT + STRIP_OVERLAP) return engine.recognise(bitmap, source)
+
+        if (bitmap.height <= STRIP_HEIGHT + STRIP_OVERLAP) {
+            val lines = engine.recognise(bitmap, source)
+            onSliceCompleted(lines, bitmap.height, false, false)
+            return lines
+        }
+
         val all = ArrayList<TextBlock>()
         var y = 0
         while (y < bitmap.height) {
             val last = y + STRIP_HEIGHT + STRIP_OVERLAP >= bitmap.height
-            val h = if (last) bitmap.height - y else STRIP_HEIGHT + STRIP_OVERLAP
-            val strip = Bitmap.createBitmap(bitmap, 0, y, bitmap.width, h)
+            val stripHeight = if (last) bitmap.height - y else STRIP_HEIGHT + STRIP_OVERLAP
+            val strip = Bitmap.createBitmap(bitmap, 0, y, bitmap.width, stripHeight)
             try {
                 for (block in engine.recognise(strip, source)) {
-                    val centre = block.box.centerY()
+                    val center = block.box.centerY()
                     val keepFrom = if (y > 0) STRIP_OVERLAP / 2 else 0
-                    val keepTo = if (last) h else h - STRIP_OVERLAP / 2
-                    if (centre in keepFrom until keepTo) {
-                        all.add(block.offsetBy(0, y)) // KMK: the outline moves with the box
-                    }
+                    val keepTo = if (last) stripHeight else stripHeight - STRIP_OVERLAP / 2
+                    if (center in keepFrom until keepTo) all += block.offsetBy(0, y)
                 }
             } finally {
                 strip.recycle()
             }
+            val readDownTo = if (last) bitmap.height
+                else (y + STRIP_HEIGHT + STRIP_OVERLAP / 2).coerceAtMost(bitmap.height)
+            onSliceCompleted(all.toList(), readDownTo, false, false)
             if (last) break
-            onRead(all, y + STRIP_HEIGHT + STRIP_OVERLAP / 2) // KMK
             betweenStrips()
             y += STRIP_HEIGHT
         }
@@ -2537,15 +2617,18 @@ object PageTranslationService {
     private const val MIN_BAND_PX = 1200
     private const val VISION_MAX_SIDE = 1568
     private const val STRIP_HEIGHT = 1500
-    private const val STRIP_OVERLAP = 200
+    private const val STRIP_OVERLAP = 100
     private const val DETECTOR_CROP_MARGIN = 0.28f
     private const val OCR_DESKEW_MIN_DEGREES = 1.5f
     private const val EXHAUSTIVE_SCALE = 1.6f // KMK
     private const val MAX_AHEAD_REPORTS = 12 // KMK
     // KMK -->
     private const val MAX_READ_REGIONS = 90
-    private const val REGION_TARGET_SIDE = 900f
+    private const val REGION_SETTLE_GUARD = 300
+    private const val EARLY_FIRST_SETTLE_MS = 200L
+    private const val EARLY_NEXT_SETTLE_MS = 150L
+    private const val REGION_TARGET_SIDE = 5000f
     private const val REGION_MAX_ENLARGE = 3f
     // KMK <--
-    private const val CLEAN_PATCH_VERSION = "hayai-v3" // KMK: Shinpo UV rewritten, older patches are stale
+    private const val CLEAN_PATCH_VERSION = "hayai-v4-progressive" // KMK: Shinpo UV rewritten, older patches are stale
 }

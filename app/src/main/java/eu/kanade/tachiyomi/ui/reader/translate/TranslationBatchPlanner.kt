@@ -26,7 +26,7 @@ internal object TranslationBatchPlanner {
     const val MAX_CHARS = 1_500
 
     /** A batch may pass its limit by this much to finish a text. */
-    const val SLACK_CHARS = 20
+    const val SLACK_CHARS = 0
 
     /** Safety bound for a page of very many tiny texts. */
     const val MAX_ITEMS = 40
@@ -39,65 +39,96 @@ internal object TranslationBatchPlanner {
         val batches = ArrayList<TranslationBatch>()
         var current = ArrayList<TranslationPart>()
         var currentChars = 0
-        texts.forEachIndexed { index, text ->
-            val pieces = split(text, MAX_CHARS)
-            pieces.forEachIndexed { partIndex, piece ->
-                val limit = limitFor(startBatch + batches.size) + SLACK_CHARS
-                if (current.isNotEmpty() && (current.size >= MAX_ITEMS || currentChars + piece.length > limit)) {
-                    batches += TranslationBatch(current)
-                    current = ArrayList()
-                    currentChars = 0
+        val nextPartIndex = HashMap<Int, Int>()
+
+        fun flush() {
+            if (current.isEmpty()) return
+            batches += TranslationBatch(current.toList())
+            current = ArrayList()
+            currentChars = 0
+        }
+
+        texts.forEachIndexed { blockIndex, text ->
+            var offset = 0
+            while (offset < text.length) {
+                if (current.size >= MAX_ITEMS) flush()
+                val limit = limitFor(startBatch + batches.size)
+                val remainingCapacity = limit - currentChars
+                val remainingLength = text.length - offset
+                when {
+                    remainingLength <= remainingCapacity -> {
+                        val partIndex = nextPartIndex[blockIndex] ?: 0
+                        current += TranslationPart(blockIndex, partIndex, 0, text.substring(offset))
+                        nextPartIndex[blockIndex] = partIndex + 1
+                        currentChars += remainingLength
+                        offset = text.length
+                    }
+                    remainingLength <= limit -> flush()
+                    current.isNotEmpty() -> flush()
+                    else -> {
+                        val (piece, nextOffset) = takePrefix(text, offset, limit)
+                        if (piece.isNotEmpty()) {
+                            val partIndex = nextPartIndex[blockIndex] ?: 0
+                            current += TranslationPart(blockIndex, partIndex, 0, piece)
+                            nextPartIndex[blockIndex] = partIndex + 1
+                            currentChars += piece.length
+                        }
+                        offset = nextOffset
+                        while (offset < text.length && text[offset].isWhitespace()) offset++
+                        flush()
+                    }
                 }
-                current += TranslationPart(index, partIndex, pieces.size, piece)
-                currentChars += piece.length
             }
         }
-        if (current.isNotEmpty()) batches += TranslationBatch(current)
-        return batches
+        flush()
+
+        val partCounts = HashMap<Int, Int>()
+        batches.forEach { batch ->
+            batch.parts.forEach { part ->
+                partCounts[part.blockIndex] = (partCounts[part.blockIndex] ?: 0) + 1
+            }
+        }
+        return batches.map { batch ->
+            batch.copy(parts = batch.parts.map { part ->
+                part.copy(partCount = partCounts.getValue(part.blockIndex))
+            })
+        }
     }
-    // KMK <--
 
     fun join(parts: List<String>, target: String): String {
         val separator = if (target.substringBefore('-') in setOf("ja", "zh", "ko")) "" else " "
         return parts.filter(String::isNotBlank).joinToString(separator).trim()
     }
 
-    private fun split(text: String, limit: Int): List<String> {
-        if (text.length <= limit + SLACK_CHARS) return listOf(text)
-        val result = ArrayList<String>()
-        var start = 0
-        while (start < text.length) {
-            var end = if (text.length - start <= limit + SLACK_CHARS) text.length else start + limit
-            if (end < text.length) {
-                if (end > start && Character.isHighSurrogate(text[end - 1]) && Character.isLowSurrogate(text[end])) end--
-                val preferredFrom = start + max(1, (end - start) * 2 / 3)
-                var boundary = -1
-                for (i in end - 1 downTo preferredFrom) {
-                    if (text[i] in SENTENCE_ENDINGS) {
-                        boundary = i + 1
+    private fun takePrefix(text: String, start: Int, limit: Int): Pair<String, Int> {
+        var end = min(text.length, start + limit)
+        if (end < text.length) {
+            if (end > start && Character.isHighSurrogate(text[end - 1]) &&
+                Character.isLowSurrogate(text[end])
+            ) end--
+            val preferredFrom = start + max(1, (end - start) * 2 / 3)
+            var boundary = -1
+            for (index in end - 1 downTo preferredFrom) {
+                if (text[index] in SENTENCE_ENDINGS) {
+                    boundary = index + 1
+                    break
+                }
+            }
+            if (boundary < 0) {
+                for (index in end - 1 downTo preferredFrom) {
+                    if (text[index].isWhitespace()) {
+                        boundary = index
                         break
                     }
                 }
-                if (boundary < 0) {
-                    for (i in end - 1 downTo preferredFrom) {
-                        if (text[i].isWhitespace()) {
-                            boundary = i
-                            break
-                        }
-                    }
-                }
-                if (boundary > start) end = boundary
             }
-            if (end <= start) {
-                end = min(text.length, start + limit)
-                if (end < text.length && Character.isHighSurrogate(text[end - 1])) end--
-            }
-            val part = text.substring(start, end).trim()
-            if (part.isNotEmpty()) result += part
-            start = end
-            while (start < text.length && text[start].isWhitespace()) start++
+            if (boundary > start) end = boundary
         }
-        return result.ifEmpty { listOf(text.take(limit)) }
+        if (end <= start) {
+            end = min(text.length, start + limit)
+            if (end < text.length && Character.isHighSurrogate(text[end - 1])) end--
+        }
+        return text.substring(start, end).trimEnd() to end
     }
 
     private const val SENTENCE_ENDINGS = ".!?؟。！？…؛:"

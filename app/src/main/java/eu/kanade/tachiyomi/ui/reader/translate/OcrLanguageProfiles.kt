@@ -94,6 +94,34 @@ internal object OcrLanguageProfiles {
         }
     }
 
+    /**
+     * Resolve AUTO to a Latin-script recogniser when at least two observed letters are overwhelmingly Latin.
+     * This affects missed-region/second-look recognition, never the user's translation language.
+     */
+    fun recognitionLanguage(language: String, blocks: List<TextBlock>): String {
+        if (language != TranslationLanguages.AUTO || prefersManga(language, blocks)) return language
+        var letters = 0
+        var latin = 0
+        for (block in blocks) {
+            for (char in block.text) {
+                if (!char.isLetter()) continue
+                letters++
+                if (Character.UnicodeScript.of(char.code) == Character.UnicodeScript.LATIN) latin++
+            }
+        }
+        return if (latin >= 2 && letters > 0 && latin * 100 >= letters * 85) "und-Latn" else language
+    }
+
+    /** Whether an automatic or explicit page is sufficiently Latin to use the V5 Latin reader. */
+    fun prefersLatin(language: String, blocks: List<TextBlock>): Boolean {
+        if (language != TranslationLanguages.AUTO) {
+            val tag = parse(language)
+            return tag.script == "latn" || tag.legacyCode == "rs_latin" ||
+                tag.language == "en" || tag.language in latinLanguages
+        }
+        return recognitionLanguage(language, blocks) == "und-Latn"
+    }
+
     /** Prefer the manga-trained FP32 recogniser for explicit or observed Japanese/Chinese pages. */
     fun prefersManga(language: String, blocks: List<TextBlock> = emptyList()): Boolean {
         val code = parse(language).language

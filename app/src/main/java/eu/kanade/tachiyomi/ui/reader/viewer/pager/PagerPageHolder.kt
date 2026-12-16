@@ -25,6 +25,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -93,6 +97,7 @@ class PagerPageHolder(
     private var translatedPageBackground: android.graphics.drawable.Drawable? = null
     private var originalPreviewJob: Job? = null
     private var selectionJob: Job? = null
+    private var selectionWakeJob: Job? = null
     private val translationMutex = Mutex()
     private var translationComplete = false
     private var translationInFlight = false
@@ -122,14 +127,37 @@ class PagerPageHolder(
             }
         }
         translationRetryJob = scope.launch {
-            TranslationWindowState.retryRequest.drop(1).collectLatest {
-                if (TranslationWindowState.retryPageIndex.value == page.index && page.status == Page.State.Ready) {
+            TranslationWindowState.retryRequests
+                .map { requests ->
+                    requests.firstOrNull { it.chapterId == page.chapter.chapter.id && it.pageIndex == page.index }
+                }
+                .filterNotNull()
+                .distinctUntilChangedBy { it.id }
+                .collectLatest { request ->
                     var success = false
+                    var completed = false
                     try {
-                        success = setImage(forceRetranslate = true)
+                        val ready = page.statusFlow.first {
+                            it == Page.State.Ready || it is Page.State.Error
+                        }
+                        if (ready == Page.State.Ready) success = setImage(forceRetranslate = true)
+                        completed = true
                     } finally {
-                        TranslationWindowState.finishRetry(success)
+                        // A recycled holder must not consume the request; a newly bound holder will resume it.
+                        if (completed) TranslationWindowState.finishRetry(request.id, success)
                     }
+                }
+        }
+        selectionWakeJob = scope.launch {
+            TranslationWindowState.selectionStopRequests.collect {
+                if (
+                    PageOrder.selectedPage() == (page.chapter.chapter.id to page.index) &&
+                    page.status == Page.State.Ready &&
+                    translationPreferences.enabled().get() &&
+                    !translationComplete &&
+                    !translationInFlight
+                ) {
+                    setImage()
                 }
             }
         }
@@ -221,6 +249,8 @@ class PagerPageHolder(
         originalPreviewJob = null
         selectionJob?.cancel()
         selectionJob = null
+        selectionWakeJob?.cancel()
+        selectionWakeJob = null
         originalImageBytes = null
         translatedImageBytes = null
         translationComplete = false

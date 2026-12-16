@@ -96,4 +96,25 @@ class OcrLanguageProfilesTest {
         OcrLanguageProfiles.recognitionRepository("auto", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
         OcrLanguageProfiles.recognitionRepository("ja", true) shouldBe PaddleOcrMath.V5_DEFAULT_REC_REPO
     }
+    @Test
+    fun autoRoutesStronglyLatinPageEvidenceToTheLatinRecognizerOnly() {
+        val english = listOf(
+            TextBlock(android.graphics.Rect(0, 0, 100, 20), "AND STICK CLOSE TO"),
+            TextBlock(android.graphics.Rect(0, 30, 80, 50), "boss"),
+        )
+        OcrLanguageProfiles.recognitionLanguage("auto", english) shouldBe "und-Latn"
+        OcrLanguageProfiles.prefersLatin("auto", english) shouldBe true
+
+        val shortYes = listOf(TextBlock(android.graphics.Rect(0, 60, 80, 80), "yes"))
+        OcrLanguageProfiles.recognitionLanguage("auto", shortYes) shouldBe "und-Latn"
+        OcrLanguageProfiles.prefersLatin("auto", shortYes) shouldBe true
+        val shortNo = listOf(TextBlock(android.graphics.Rect(0, 60, 80, 80), "no"))
+        OcrLanguageProfiles.recognitionLanguage("auto", shortNo) shouldBe "und-Latn"
+        OcrLanguageProfiles.prefersLatin("auto", shortNo) shouldBe true
+
+        val mixed = english + TextBlock(android.graphics.Rect(0, 90, 100, 120), "こんにちは")
+        OcrLanguageProfiles.recognitionLanguage("auto", mixed) shouldBe "auto"
+        OcrLanguageProfiles.prefersLatin("auto", mixed) shouldBe false
+        OcrLanguageProfiles.recognitionLanguage("en", english) shouldBe "en"
+    }
 }

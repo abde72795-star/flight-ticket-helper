@@ -23,9 +23,9 @@ class TranslationBatchPlannerTest {
     }
 
     @Test
-    fun `a batch may pass its limit by twenty characters to finish a text`() {
+    fun noBatchExceedsItsTierWhenTheNextWholeBubbleDoesNotFit() {
         TranslationBatchPlanner.plan(listOf("a".repeat(200), "b".repeat(220), "c")).map { it.chars() } shouldBe
-            listOf(420, 1)
+            listOf(200, 221)
         TranslationBatchPlanner.plan(listOf("a".repeat(200), "b".repeat(221))).map { it.chars() } shouldBe
             listOf(200, 221)
     }
@@ -49,10 +49,13 @@ class TranslationBatchPlannerTest {
     }
 
     @Test
-    fun `a text longer than the first batch is not cut`() {
-        val batches = TranslationBatchPlanner.plan(listOf("x".repeat(900), "short."))
-        batches.first().parts.single().partCount shouldBe 1
-        batches.first().chars() shouldBe 900
+    fun anOverSizedBubbleIsSplitAcrossExactTierLimits() {
+        val batches = TranslationBatchPlanner.plan(listOf("x".repeat(900)))
+        batches.map { it.chars() } shouldBe listOf(400, 500)
+        batches.flatMap { it.parts }.map { it.partCount }.distinct() shouldBe listOf(2)
+        batches.forEachIndexed { index, batch ->
+            (batch.chars() <= TranslationBatchPlanner.limitFor(index)) shouldBe true
+        }
     }
 
     @Test

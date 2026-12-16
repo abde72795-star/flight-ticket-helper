@@ -207,4 +207,58 @@ class OcrPostProcessorTest {
         (OcrPostProcessor.backgroundStdLimit(25) > OcrPostProcessor.backgroundStdLimit(50)) shouldBe true
         (OcrPostProcessor.backgroundStdLimit(50) > OcrPostProcessor.backgroundStdLimit(75)) shouldBe true
     }
+    @Test
+    fun keepsStandaloneLatinIAndAWhileRejectingArbitraryOneLetterNoise() {
+        valid("I") shouldBe true
+        valid("A") shouldBe true
+        valid("X") shouldBe false
+    }
+
+    @Test
+    fun shortLetteringIsNotHeldToTheFullPageConfidenceThreshold() {
+        OcrPostProcessor.isAcceptedCandidate(
+            text = "I", left = 10, top = 10, right = 14, bottom = 16,
+            pageWidth = 100, pageHeight = 1000, confidence = 0.40f,
+            confidenceThresholdPercent = 90, backgroundIsClean = { true },
+        ) shouldBe true
+        OcrPostProcessor.isAcceptedCandidate(
+            text = "HELLO", left = 10, top = 10, right = 60, bottom = 30,
+            pageWidth = 100, pageHeight = 1000, confidence = 0.30f,
+            confidenceThresholdPercent = 90, backgroundIsClean = { true },
+        ) shouldBe false
+    }
+
+    @Test
+    fun shorterGlyphHeightFloorPreservesSmallDialogue() {
+        OcrPostProcessor.isValidCandidate(
+            text = "HELLO", left = 10, top = 10, right = 40, bottom = 15,
+            pageWidth = 1000, pageHeight = 1000, confidence = null,
+            confidenceThreshold = 0f,
+        ) shouldBe true
+    }
+    @Test
+    fun commonStandaloneLatinWordsRemainValidButOtherLoneGlyphsNeedHighConfidence() {
+        valid("I") shouldBe true
+        valid("A") shouldBe true
+        valid("i") shouldBe true
+        valid("a") shouldBe true
+        valid("X") shouldBe false
+        valid("n", confidence = 0.95f) shouldBe true
+        valid("n", confidence = 0.89f) shouldBe false
+    }
+    @Test
+    fun shortDialogueWordsGetBoundedConfidenceAndOneClearLetterIsRetained() {
+        fun accepted(text: String, confidence: Float) = OcrPostProcessor.isAcceptedCandidate(
+            text = text, left = 10, top = 10, right = 40, bottom = 30,
+            pageWidth = 100, pageHeight = 1000, confidence = confidence,
+            confidenceThresholdPercent = 80, backgroundIsClean = { true },
+        )
+        accepted("yes", 0.40f) shouldBe true
+        accepted("boss", 0.40f) shouldBe true
+        accepted("thank", 0.40f) shouldBe true
+        accepted("i see", 0.40f) shouldBe true
+        accepted("boss", 0.30f) shouldBe false
+        accepted("n", 0.95f) shouldBe true
+        accepted("n", 0.89f) shouldBe false
+    }
 }

@@ -51,7 +51,7 @@ object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
     // KMK -->
-    const val VERSION = 35 // Ascent multiscale inpainting and OCR-geometry repair.
+    const val VERSION = 36 // Ascent multiscale inpainting and OCR-geometry repair.
     // KMK <--
 
     private const val PADDING_PX = 4

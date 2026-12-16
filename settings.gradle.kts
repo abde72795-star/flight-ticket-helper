@@ -8,10 +8,10 @@ pluginManagement {
         }
     }
     repositories {
+        google()
         // Prefer Google's Maven Central mirror to avoid rate limits on repo.maven.apache.org.
         maven(url = "https://maven-central.storage-download.googleapis.com/maven2")
         gradlePluginPortal()
-        google()
         mavenCentral()
         maven(url = "https://www.jitpack.io")
     }

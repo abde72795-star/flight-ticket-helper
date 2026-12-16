@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.translate
 import android.graphics.Rect
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 // KMK -->
 /**
@@ -11,6 +12,31 @@ import kotlin.math.min
  * the way a hand-drawn selection is read.
  */
 internal object RegionPlanner {
+    /**
+     * Chooses the largest useful crop scale without exceeding the device's per-region pixel budget.
+     *
+     * targetMaxSide is a soft detail ceiling; maxEnlarge prevents extreme upscaling of tiny crops.
+     * The memory budget remains the hard limit on the output OCR bitmap.
+     */
+    fun scaleFactor(
+        width: Int,
+        height: Int,
+        pixelBudget: Long,
+        targetMaxSide: Float = 5000f,
+        maxEnlarge: Float = 3f,
+    ): Float {
+        require(width > 0 && height > 0 && pixelBudget > 0L)
+        require(targetMaxSide > 0f && maxEnlarge > 0f)
+
+        val area = width.toLong() * height.toLong()
+        // Leave a small rounding margin because the caller rounds scaled bitmap dimensions to integers.
+        val desiredScale = min(targetMaxSide / max(width, height).toFloat(), maxEnlarge)
+        val budgetScale = sqrt(pixelBudget.toDouble() / area).toFloat()
+        // Apply a rounding margin only when the memory budget is the active constraint.
+        val safeBudgetScale = if (budgetScale <= desiredScale) budgetScale * 0.999f else budgetScale
+        return min(desiredScale, safeBudgetScale).coerceAtLeast(0.05f)
+    }
+
     /** Lines whose gap is within this many line heights belong to the same region. */
     private const val LINE_GAP = 0.9f
 
@@ -22,7 +48,31 @@ internal object RegionPlanner {
     private const val MIN_PAD = 6
 
     /** Fragments smaller than this (both sides) are noise, not letters. */
-    private const val MIN_SIDE = 5
+    private const val MIN_SIDE = 3
+
+    /** Removes near-identical detector boxes returned by adjacent overlapping strips. */
+    fun deduplicateBoxes(lines: List<Rect>): List<Rect> {
+        val unique = ArrayList<Rect>()
+        val ordered = lines.filter { it.width() > 0 && it.height() > 0 }
+            .sortedWith(compareBy({ it.top }, { it.left }, { it.bottom }, { it.right }))
+        for (candidate in ordered) {
+            val duplicate = unique.firstOrNull { existing ->
+                val left = max(existing.left, candidate.left)
+                val top = max(existing.top, candidate.top)
+                val right = min(existing.right, candidate.right)
+                val bottom = min(existing.bottom, candidate.bottom)
+                val intersection = (right - left).coerceAtLeast(0).toLong() *
+                    (bottom - top).coerceAtLeast(0).toLong()
+                val smaller = min(
+                    existing.width().toLong() * existing.height(),
+                    candidate.width().toLong() * candidate.height(),
+                )
+                smaller > 0L && intersection.toDouble() / smaller.toDouble() >= 0.85
+            }
+            if (duplicate == null) unique += Rect(candidate) else duplicate.union(candidate)
+        }
+        return unique.sortedWith(compareBy({ it.top }, { it.left }))
+    }
 
     /**
      * Joins [lines] into padded regions inside a [width] x [height] page; padded regions that touch are

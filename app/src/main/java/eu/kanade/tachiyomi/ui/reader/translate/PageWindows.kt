@@ -29,7 +29,7 @@ internal object PageWindows {
     const val MAX_WINDOWS = 10
 
     /** A line read this surely is added when no line of the first reading covers it. */
-    const val ADD_CONFIDENCE = 0.5f
+    const val ADD_CONFIDENCE = 0.40f
 
     class Window(val area: Rect, val core: Rect)
 
