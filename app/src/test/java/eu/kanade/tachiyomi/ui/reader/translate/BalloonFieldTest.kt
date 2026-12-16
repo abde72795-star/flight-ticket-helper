@@ -140,8 +140,7 @@ class BalloonFieldTest {
         for (profile in BalloonField.Profile.values()) {
             val engine = field(scene, profile)
             val found = engine.claim(scene.text)
-            println("DEBUG plain profile=$profile refusal=${engine.lastRefusal} summary=${engine.summary()}")
-            (found != null) shouldBe true
+            check(found != null) { "plain profile=$profile refusal=${engine.lastRefusal} summary=${engine.summary()} rejects=${engine.rejects.contentToString()}" }
             (iou(found!!, scene.truth) >= 0.85) shouldBe true
         }
     }
@@ -152,8 +151,7 @@ class BalloonFieldTest {
         field(scene, BalloonField.Profile.ASCENT).claim(scene.text) shouldBe null
         val shinobu = field(scene, BalloonField.Profile.SHINOBU)
         val found = shinobu.claim(scene.text)
-        println("DEBUG gradient refusal=${shinobu.lastRefusal} summary=${shinobu.summary()}")
-        (found != null) shouldBe true
+        check(found != null) { "gapped SHINOBU refusal=${shinobu.lastRefusal} summary=${shinobu.summary()} rejects=${shinobu.rejects.contentToString()}" }
         (iou(found!!, scene.truth) >= 0.85) shouldBe true
     }
 
@@ -173,8 +171,7 @@ class BalloonFieldTest {
         })
         val engine = field(scene, BalloonField.Profile.SHINOBU)
         val found = engine.claim(scene.text)
-        println("DEBUG gaps refusal=${engine.lastRefusal} summary=${engine.summary()}")
-        (found != null) shouldBe true
+        check(found != null) { "gradient SHINOBU refusal=${engine.lastRefusal} summary=${engine.summary()} rejects=${engine.rejects.contentToString()}" }
         (iou(found!!, scene.truth) >= 0.85) shouldBe true
     }
 
@@ -191,8 +188,7 @@ class BalloonFieldTest {
         }
         val field = BalloonField.create(noisy, width, height, 1, false, BalloonField.Profile.SHINOBU)!!
         val found = field.claim(scene.text)
-        println("DEBUG jpeg refusal=${field.lastRefusal} summary=${field.summary()}")
-        (found != null) shouldBe true
+        check(found != null) { "JPEG SHINOBU refusal=${field.lastRefusal} summary=${field.summary()} rejects=${field.rejects.contentToString()}" }
         (iou(found!!, scene.truth) >= 0.85) shouldBe true
     }
 
@@ -214,8 +210,7 @@ class BalloonFieldTest {
         image.recycle()
         val field = BalloonField.create(pixels, width, height, 1, false, BalloonField.Profile.SHINOBU)!!
         val found = field.claim(box)
-        println("DEBUG neck refusal=${field.lastRefusal} summary=${field.summary()}")
-        (found != null) shouldBe true
+        check(found != null) { "thin-neck SHINOBU refusal=${field.lastRefusal} summary=${field.summary()} rejects=${field.rejects.contentToString()}" }
         found!!.contains(480, 400) shouldBe false
         found.contains(230, 330) shouldBe true
     }
@@ -265,12 +260,12 @@ class BalloonFieldTest {
         image.recycle()
         val field = BalloonField.create(pixels, width, height, 1, false, BalloonField.Profile.SHINOBU)!!
         val a = field.claim(first)
-        println("DEBUG lines first=${field.lastRefusal} summary=${field.summary()}")
+        
         val b = field.claim(second)
-        println("DEBUG lines second=${field.lastRefusal} summary=${field.summary()}")
+        
         val c = field.claim(other)
-        println("DEBUG lines third=${field.lastRefusal} summary=${field.summary()}")
-        (a != null && b != null && c != null) shouldBe true
+        
+        check(a != null && b != null && c != null) { "line grouping a=${a != null} b=${b != null} c=${c != null} refusal=${field.lastRefusal} summary=${field.summary()} rejects=${field.rejects.contentToString()}" }
         (a!!.id == b!!.id) shouldBe true
         (a.id != c!!.id) shouldBe true
     }
@@ -288,7 +283,7 @@ class BalloonFieldTest {
         val text = scene.text
         val lower = BubbleRegionDetector.Bounds(text.left, text.bottom - 20, text.right, text.bottom)
         val engine = BubbleRegionDetector.detectPixels(scene.pixels, width, height, upper)
-        engine.rejection shouldBe null
+        check(engine.rejection == null) { "adapter refusal=${engine.rejection} bounds=${engine.bounds}" }
         (engine.balloonId > 0) shouldBe true
         engine.bounds.contains(upper.left, upper.top, upper.right, upper.bottom) shouldBe true
         (engine.textCoverage >= 0.75f) shouldBe true
