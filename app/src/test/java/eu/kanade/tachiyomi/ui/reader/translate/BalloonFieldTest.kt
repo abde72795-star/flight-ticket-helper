@@ -138,8 +138,9 @@ class BalloonFieldTest {
     fun plainWhiteBalloonIsFoundWithBothProfiles() {
         val scene = balloon(oval)
         for (profile in BalloonField.Profile.values()) {
-            val found = field(scene, profile).claim(scene.text)
-            println("DEBUG plain profile=$profile refusal=${field(scene, profile).lastRefusal}")
+            val engine = field(scene, profile)
+            val found = engine.claim(scene.text)
+            println("DEBUG plain profile=$profile refusal=${engine.lastRefusal} summary=${engine.summary()}")
             (found != null) shouldBe true
             (iou(found!!, scene.truth) >= 0.85) shouldBe true
         }
@@ -151,7 +152,7 @@ class BalloonFieldTest {
         field(scene, BalloonField.Profile.ASCENT).claim(scene.text) shouldBe null
         val shinobu = field(scene, BalloonField.Profile.SHINOBU)
         val found = shinobu.claim(scene.text)
-        println("DEBUG shinobu refusal=${shinobu.lastRefusal} summary=${shinobu.summary()}")
+        println("DEBUG gradient refusal=${shinobu.lastRefusal} summary=${shinobu.summary()}")
         (found != null) shouldBe true
         (iou(found!!, scene.truth) >= 0.85) shouldBe true
     }
@@ -170,7 +171,9 @@ class BalloonFieldTest {
             )
             canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = gradient })
         })
-        val found = field(scene, BalloonField.Profile.SHINOBU).claim(scene.text)
+        val engine = field(scene, BalloonField.Profile.SHINOBU)
+        val found = engine.claim(scene.text)
+        println("DEBUG gaps refusal=${engine.lastRefusal} summary=${engine.summary()}")
         (found != null) shouldBe true
         (iou(found!!, scene.truth) >= 0.85) shouldBe true
     }
