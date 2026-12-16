@@ -843,121 +843,153 @@ object PageRenderer {
  * The scan is bounded, so full-page backgrounds cannot swallow the entire page.
  */
 internal object BubbleRegionDetector {
-    fun detect(bitmap: Bitmap, textBox: Rect): Rect {
-        val seed = Rect(textBox).apply {
-            left = left.coerceIn(0, bitmap.width)
-            right = right.coerceIn(0, bitmap.width)
-            top = top.coerceIn(0, bitmap.height)
-            bottom = bottom.coerceIn(0, bitmap.height)
+    internal data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        fun width(): Int = right - left
+        fun height(): Int = bottom - top
+        val isEmpty: Boolean get() = right <= left || bottom <= top
+        fun contains(l: Int, t: Int, r: Int, b: Int): Boolean =
+            left <= l && top <= t && right >= r && bottom >= b
+    }
+    internal enum class Rejection {
+        TINY, NO_MAJORITY, NO_SEED, ESCAPED, MISSES_TEXT, TOO_SMALL, TOO_BIG, SPARSE,
+    }
+
+    internal data class Detection(
+        val bounds: Bounds,
+        val inscribed: Bounds,
+        val rejection: Rejection?,
+        val fillRatio: Float,
+        val textCoverage: Float,
+        val reusedOwner: Boolean = false,
+        /** 0 when no balloon; the same non-zero id for every OCR line that lies in one balloon. */
+        val balloonId: Int = 0,
+        /** 0..1: outline coverage, convexity and size of the balloon (see BalloonField). */
+        val confidence: Float = 0f,
+        /** The balloon's paper colour (opaque ARGB), 0 when no balloon. */
+        val ground: Int = 0,
+    )
+
+    private const val DEFAULT_MAX_PIXELS = 2_000_000L
+    private val sessions = java.util.WeakHashMap<Bitmap, Session>()
+
+    /** One session per page bitmap, so pixel ownership persists across all OCR lines of that page. */
+    fun session(bitmap: Bitmap, maxPixels: Long = DEFAULT_MAX_PIXELS): Session = synchronized(sessions) {
+        sessions.getOrPut(bitmap) { Session(bitmap, maxPixels) }
+    }
+
+    /** The inscribed rectangle of the balloon around [textBox]; the text box itself when there is none. */
+    fun detect(bitmap: Bitmap, textBox: Rect): Rect = session(bitmap).detect(textBox)
+
+    class Session(bitmap: Bitmap, maxPixels: Long) {
+        private val factor: Int
+        private val engine: Engine
+
+        init {
+            val pixelCount = bitmap.width.toLong() * bitmap.height.toLong()
+            factor = max(1, ceil(sqrt(pixelCount.toDouble() / maxPixels.coerceAtLeast(1L).toDouble())).toInt())
+            val width = max(1, bitmap.width / factor)
+            val height = max(1, bitmap.height / factor)
+            val thumbnail = if (width == bitmap.width && height == bitmap.height) {
+                bitmap
+            } else {
+                Bitmap.createScaledBitmap(bitmap, width, height, true)
+            }
+            val pixels = IntArray(width * height)
+            thumbnail.getPixels(pixels, 0, width, 0, 0, width, height)
+            if (thumbnail !== bitmap) thumbnail.recycle()
+            engine = Engine(pixels, width, height, factor, bitmap.width, bitmap.height)
         }
-        if (seed.width() < 2 || seed.height() < 2) return seed
 
-        val background = PageRenderer.sampleBackground(bitmap, seed)
-        // OCR boxes can be very narrow for vertical CJK text. Give the detector enough
-        // room to reach the actual balloon edge, while still stopping at a detected
-        // contrast boundary and keeping the search bounded on unframed artwork.
-        val horizontalLimit = min(bitmap.width, max(seed.width() * 4, seed.width() + 56))
-        val verticalLimit = min(bitmap.height, max(seed.height() * 4, seed.height() + 56))
-        val xStep = max(1, seed.width() / 90)
-        val yStep = max(1, seed.height() / 90)
-
-        fun similar(x: Int, y: Int): Boolean {
-            val pixel = bitmap.getPixel(x.coerceIn(0, bitmap.width - 1), y.coerceIn(0, bitmap.height - 1))
-            val dr = Color.red(pixel) - Color.red(background)
-            val dg = Color.green(pixel) - Color.green(background)
-            val db = Color.blue(pixel) - Color.blue(background)
-            return dr * dr + dg * dg + db * db <= 72 * 72
+        fun detect(textBox: Rect): Rect {
+            val inner = detectDetailed(textBox).inscribed
+            return Rect(inner.left, inner.top, inner.right, inner.bottom)
         }
 
-        fun horizontalPass(x: Int): Boolean {
-            var good = 0
+        fun detectDetailed(textBox: Rect): Detection =
+            engine.detect(Bounds(textBox.left, textBox.top, textBox.right, textBox.bottom))
+    }
+
+    /** Pure pixel entry point used by regression tests; coordinates are already thumbnail pixels. */
+    internal fun detectPixels(pixels: IntArray, width: Int, height: Int, textBox: Bounds): Detection =
+        Engine(pixels, width, height, 1, width, height).detect(textBox)
+
+    /** One BalloonField per page; every call is serialised because OCR slices arrive from several coroutines. */
+    private class Engine(
+        pixels: IntArray,
+        private val width: Int,
+        private val height: Int,
+        private val factor: Int,
+        private val originalWidth: Int,
+        private val originalHeight: Int,
+    ) {
+        private val field: BalloonField? =
+            BalloonField.create(pixels, width, height, factor, false, BalloonField.Profile.SHINOBU)
+
+        @Synchronized
+        fun detect(input: Bounds): Detection {
+            val box = Bounds(
+                input.left.coerceIn(0, originalWidth),
+                input.top.coerceIn(0, originalHeight),
+                input.right.coerceIn(0, originalWidth),
+                input.bottom.coerceIn(0, originalHeight),
+            )
+            val field = field ?: return rejected(box, Rejection.TINY)
+            val text = BalloonField.Box(box.left, box.top, box.right, box.bottom)
+            // A text box that lands on pixels a balloon already owns gets that balloon without a new fill
+            // (th3.a / th3.f).
+            var balloon = field.lookup(text)
+            var reused = balloon != null
+            if (balloon == null) balloon = field.claim(text)
+            if (balloon == null) {
+                val reason = field.lastRefusal
+                // A loose line joins the balloon that surrounds it (woh.O: a third of the line inside the balloon's
+                // box, and the colour around it is the balloon's own paper colour).
+                balloon = field.attach(text)
+                reused = balloon != null
+                if (balloon == null) {
+                    return rejected(box, reason?.let { Rejection.valueOf(it.name) } ?: Rejection.NO_SEED)
+                }
+            }
+            val frameArea = balloon.frame.width.toLong() * balloon.frame.height
+            val fillRatio = if (frameArea > 0L) balloon.pixels.toFloat() / frameArea.toFloat() else 0f
+            return Detection(
+                bounds = clamp(balloon.bounds),
+                inscribed = clamp(balloon.room),
+                rejection = null,
+                fillRatio = fillRatio,
+                textCoverage = coverage(balloon, text),
+                reusedOwner = reused,
+                balloonId = balloon.id + 1,
+                confidence = balloon.confidence,
+                ground = balloon.ground,
+            )
+        }
+
+        /** The share of the text box that lies inside the balloon, from a 25 x 13 grid. */
+        private fun coverage(balloon: BalloonField.Balloon, text: BalloonField.Box): Float {
+            var inside = 0
             var total = 0
-            for (i in 0..6) {
-                val y = seed.top + seed.height() * (25 + i * 8) / 100
-                if (similar(x, y)) good++
-                total++
+            for (row in 0..12) {
+                val y = (text.top + (text.height - 1).coerceAtLeast(0) * row / 12)
+                for (column in 0..24) {
+                    val x = (text.left + (text.width - 1).coerceAtLeast(0) * column / 24)
+                    total++
+                    if (balloon.contains(x, y)) inside++
+                }
             }
-            return good >= total - 2
+            return if (total == 0) 0f else inside.toFloat() / total
         }
 
-        fun verticalPass(y: Int): Boolean {
-            var good = 0
-            var total = 0
-            for (i in 0..6) {
-                val x = seed.left + seed.width() * (25 + i * 8) / 100
-                if (similar(x, y)) good++
-                total++
-            }
-            return good >= total - 2
-        }
-
-        var left = seed.left
-        var right = seed.right - 1
-        var top = seed.top
-        var bottom = seed.bottom - 1
-        var leftBoundaryFound = false
-        var rightBoundaryFound = false
-        var topBoundaryFound = false
-        var bottomBoundaryFound = false
-        var distance = 0
-        while (left > 0 && distance < horizontalLimit) {
-            val next = max(0, left - xStep)
-            if (!horizontalPass(next)) {
-                leftBoundaryFound = true
-                break
-            }
-            left = next
-            distance += xStep
-        }
-        distance = 0
-        while (right < bitmap.width - 1 && distance < horizontalLimit) {
-            val next = min(bitmap.width - 1, right + xStep)
-            if (!horizontalPass(next)) {
-                rightBoundaryFound = true
-                break
-            }
-            right = next
-            distance += xStep
-        }
-        distance = 0
-        while (top > 0 && distance < verticalLimit) {
-            val next = max(0, top - yStep)
-            if (!verticalPass(next)) {
-                topBoundaryFound = true
-                break
-            }
-            top = next
-            distance += yStep
-        }
-        distance = 0
-        while (bottom < bitmap.height - 1 && distance < verticalLimit) {
-            val next = min(bitmap.height - 1, bottom + yStep)
-            if (!verticalPass(next)) {
-                bottomBoundaryFound = true
-                break
-            }
-            bottom = next
-            distance += yStep
-        }
-
-        // Only expand along edges where an actual contrast boundary was encountered.
-        // If the scan reaches its safety limit without finding an outline, keep the OCR edge:
-        // expanding an unframed page background is what creates oversized replacement bubbles.
-        val insetX = max(1, (right - left + 1) / 90)
-        val insetY = max(1, (bottom - top + 1) / 90)
-        val detectedLeft = if (leftBoundaryFound) (left + insetX).coerceAtLeast(0) else seed.left
-        val detectedRight = if (rightBoundaryFound) (right + 1 - insetX).coerceAtMost(bitmap.width) else seed.right
-        val detectedTop = if (topBoundaryFound) (top + insetY).coerceAtLeast(0) else seed.top
-        val detectedBottom = if (bottomBoundaryFound) (bottom + 1 - insetY).coerceAtMost(bitmap.height) else seed.bottom
-        return Rect(
-            min(seed.left, detectedLeft),
-            min(seed.top, detectedTop),
-            max(seed.right, detectedRight),
-            max(seed.bottom, detectedBottom),
+        private fun clamp(box: BalloonField.Box) = Bounds(
+            box.left.coerceIn(0, originalWidth),
+            box.top.coerceIn(0, originalHeight),
+            box.right.coerceIn(0, originalWidth),
+            box.bottom.coerceIn(0, originalHeight),
         )
+
+        private fun rejected(box: Bounds, reason: Rejection) = Detection(box, box, reason, 0f, 0f)
     }
 }
-
 
 /** Scanline contour extraction: follows the actual fill boundary instead of imposing a
  * rounded rectangle. It supports curved, angular and jagged silhouettes within the

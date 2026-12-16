@@ -1622,12 +1622,26 @@ object PageTranslationService {
     /** Joins OCR lines into texts, in reading order. */
     private fun groupLines(bitmap: Bitmap, lines: List<TextBlock>): List<TextBlock> {
         // Reading order follows the OCR content, never the selected translation language.
-        val regionCache = HashMap<String, Rect>()
-        fun speechRegion(block: TextBlock): Rect {
+        val pageBubbleSession = BubbleRegionDetector.session(bitmap, maxOcrRegionPixels)
+        val detectionCache = HashMap<String, BubbleRegionDetector.Detection>()
+        fun speechDetection(block: TextBlock): BubbleRegionDetector.Detection {
             val key = "${block.box.left}:${block.box.top}:${block.box.right}:${block.box.bottom}"
-            return regionCache.getOrPut(key) { BubbleRegionDetector.detect(bitmap, block.box) }
+            return detectionCache.getOrPut(key) { pageBubbleSession.detectDetailed(block.box) }
         }
-        val mergedLines = PaddleOcrMath.mergeLines(lines, joinStacked = true, sameSpeechRegion = { first, second ->
+        fun speechRegion(block: TextBlock): Rect {
+            val inner = speechDetection(block).inscribed
+            return Rect(inner.left, inner.top, inner.right, inner.bottom)
+        }
+        // Ascent groups lines by ownership: lines that resolve to one balloon belong together, lines in
+        // different balloons never do. Null (no balloon found) falls back to the region-overlap rule below.
+        fun sameBalloon(first: TextBlock, second: TextBlock): Boolean? {
+            val a = speechDetection(first)
+            val b = speechDetection(second)
+            if (a.rejection != null || b.rejection != null || a.balloonId == 0 || b.balloonId == 0) return null
+            return a.balloonId == b.balloonId
+        }
+        val mergedLines = PaddleOcrMath.mergeLines(lines, joinStacked = true, sameSpeechRegion = g@{ first, second ->
+            sameBalloon(first, second)?.let { return@g it }
             val a = speechRegion(first)
             val b = speechRegion(second)
             val overlapWidth = (min(a.right, b.right) - max(a.left, b.left)).coerceAtLeast(0)
@@ -1642,9 +1656,10 @@ object PageTranslationService {
         // Keep vertical Japanese/Chinese text together so Arabic is laid out
         // as a natural sentence instead of one narrow translated box per column.
         val groupedLines = if (mergedLines.any { isCjk(it.text) }) {
-            PaddleOcrMath.mergeVerticalColumns(mergedLines) { first, second ->
+            PaddleOcrMath.mergeVerticalColumns(mergedLines) columns@{ first, second ->
                 // Merge columns only when image analysis finds a shared balloon/caption
                 // interior. If no reliable boundary is found, keep the blocks separate.
+                sameBalloon(first, second)?.let { return@columns it }
                 val firstRegion = speechRegion(first)
                 val secondRegion = speechRegion(second)
                 val overlapWidth = (min(firstRegion.right, secondRegion.right) -

@@ -15,7 +15,17 @@ internal object CaptionRegion {
     private const val MAX_PAGE_SHARE = 0.45
     private const val MIN_FILL = 0.4
 
-    class Page(val pixels: IntArray, val width: Int, val height: Int, val factor: Int) {
+    // Ascent works at up to ~3 MP; this page map stays under 2 MP so two maps per page remain affordable.
+    private const val BALLOON_MAX_PIXELS = 2_000_000.0
+    private const val MIN_BALLOON_CONFIDENCE = 0.4f
+
+    class Page(
+        val pixels: IntArray,
+        val width: Int,
+        val height: Int,
+        val factor: Int,
+        internal val balloons: BalloonField? = null,
+    ) {
         // KMK: true when this map was made from a page of the size of [bitmap].
         fun matches(bitmap: Bitmap): Boolean {
             val f = max(1, bitmap.width / WORK_WIDTH)
@@ -31,7 +41,46 @@ internal object CaptionRegion {
         val pixels = IntArray(width * height)
         small.getPixels(pixels, 0, width, 0, 0, width, height)
         if (small !== bitmap) small.recycle()
-        return Page(pixels, width, height, factor)
+        return Page(pixels, width, height, factor, balloonField(bitmap))
+    }
+
+    /** The page's Ascent balloon map, or null when the page is too small or memory runs out. */
+    private fun balloonField(bitmap: Bitmap): BalloonField? = try {
+        val scale = BalloonField.workScale(bitmap.width, bitmap.height, BALLOON_MAX_PIXELS)
+        val width = max(1, bitmap.width / scale)
+        val height = max(1, bitmap.height / scale)
+        val small = if (width == bitmap.width && height == bitmap.height) {
+            bitmap
+        } else {
+            Bitmap.createScaledBitmap(bitmap, width, height, true)
+        }
+        val pixels = IntArray(width * height)
+        small.getPixels(pixels, 0, width, 0, 0, width, height)
+        if (small !== bitmap) small.recycle()
+        BalloonField.create(pixels, width, height, scale, false, BalloonField.Profile.SHINOBU)
+    } catch (_: Throwable) {
+        null
+    }
+
+    /**
+     * Ascent's text room (woh.m38263G2): the text box grown a few steps at a time while sample points on
+     * each edge stay inside the balloon the text was found in. Null when no confident balloon owns the text.
+     */
+    private fun balloonRoom(field: BalloonField, box: PageRenderer.Area): PageRenderer.Area? {
+        val text = BalloonField.Box(box.left, box.top, box.right, box.bottom)
+        return synchronized(field) {
+            val balloon = field.lookup(text) ?: field.claim(text) ?: field.attach(text)
+            if (balloon == null || balloon.confidence < MIN_BALLOON_CONFIDENCE) {
+                null
+            } else {
+                val grown = field.growRoom(balloon, text)
+                if (grown.width < text.width || grown.height < text.height) {
+                    null
+                } else {
+                    PageRenderer.Area(grown.left, grown.top, grown.right, grown.bottom)
+                }
+            }
+        }
     }
 
     /** [box] and the result are in full-size page pixels; null when there is no enclosed flat area. */
@@ -92,6 +141,7 @@ internal object CaptionRegion {
      * stays on the bubble's own colour, so it cannot cross the outline whatever the bubble's shape.
      */
     fun room(page: Page, box: PageRenderer.Area, background: Int): PageRenderer.Area? {
+        page.balloons?.let { field -> balloonRoom(field, box)?.let { return it } }
         val f = page.factor
         val seed = PageRenderer.Area(box.left / f, box.top / f, box.right / f, box.bottom / f)
         val strict = grow(page.pixels, page.width, page.height, seed, background)
