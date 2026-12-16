@@ -886,7 +886,8 @@ internal object BubbleRegionDetector {
 
         init {
             val pixelCount = bitmap.width.toLong() * bitmap.height.toLong()
-            factor = max(1, ceil(sqrt(pixelCount.toDouble() / maxPixels.coerceAtLeast(1L).toDouble())).toInt())
+            val ratio = pixelCount.toDouble() / maxPixels.coerceAtLeast(1L).toDouble()
+            factor = max(1, kotlin.math.ceil(kotlin.math.sqrt(ratio)).toInt())
             val width = max(1, bitmap.width / factor)
             val height = max(1, bitmap.height / factor)
             val thumbnail = if (width == bitmap.width && height == bitmap.height) {
