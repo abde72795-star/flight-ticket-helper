@@ -27,7 +27,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: abde72795-star/Tajarib
-          ref: 3dcdeb9e4e9be3a4b36900139a1ba196293108ac
+          ref: e0669633adff58e279a03ff88f481f0a08b84c4c
           path: tools/tajarib-patches
           persist-credentials: false
 
