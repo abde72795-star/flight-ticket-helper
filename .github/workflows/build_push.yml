@@ -4,6 +4,7 @@ on:
     branches:
       - exp/ai-tools
       - feature/tachiyomi-r10778
+      - claude/balloon-field-ascent
     paths:
       - '**'
       - '!**.md'
