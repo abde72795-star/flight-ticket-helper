@@ -1,0 +1,212 @@
+name: Shinpo Production Reader Recovery
+
+on:
+  push:
+    branches:
+      - shinpo/production-reader-recovery
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shinpo-production-reader-recovery-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-integrate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout Shinpo source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout verified reader-recovery patch set
+        uses: actions/checkout@v4
+        with:
+          repository: abde72795-star/Tajarib
+          ref: ac0339733633ee877c20d16efd49b68e6b1bf4b0
+          path: tools/tajarib-patches
+          persist-credentials: false
+
+      - name: Validate and apply all five source transformations
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts=tools/tajarib-patches/.github/scripts
+          python3 -m py_compile \
+            "$scripts/patch_shinpo_ocr_regions.py" \
+            "$scripts/patch_shinpo_progressive_pipeline.py" \
+            "$scripts/patch_shinpo_ocr_tolerance_and_retry.py" \
+            "$scripts/patch_shinpo_reader_wake_and_visible_retry.py" \
+            "$scripts/patch_shinpo_reliable_chapter_pipeline.py"
+          python3 "$scripts/patch_shinpo_ocr_regions.py" .
+          python3 "$scripts/patch_shinpo_progressive_pipeline.py" .
+          python3 "$scripts/patch_shinpo_ocr_tolerance_and_retry.py" .
+          python3 "$scripts/patch_shinpo_reader_wake_and_visible_retry.py" .
+          python3 "$scripts/patch_shinpo_reliable_chapter_pipeline.py" .
+          rm -rf tools/tajarib-patches
+          rmdir tools 2>/dev/null || true
+          git diff --check
+          git diff --stat
+
+      - name: Verify exact source scope and critical reader invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$RUNNER_TEMP/expected-source-files.txt"
+          actual="$RUNNER_TEMP/actual-source-files.txt"
+          cat > "$expected" <<'FILES'
+          buildSrc/build.gradle.kts
+          buildSrc/settings.gradle.kts
+          settings.gradle.kts
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/AscentAutoOcrEngine.kt
+          app/src/main/java/eu/kanade/presentation/reader/appbars/ReaderAppBars.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/CleanBackground.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/CloserLook.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/OcrPostProcessor.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/OcrTextSanitizer.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PaddleOcrEngine.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PaddleOcrMath.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PageMetrics.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PageOrder.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PageRenderer.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PageTranslationService.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/BubbleContextPlanner.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PageWindows.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ProgressiveReading.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/OcrLanguageProfiles.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/TranslationLanguageGate.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/RegionPlanner.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ui/SelectionOverlay.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/TranslationBatchPlanner.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/TranslationLookahead.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ui/TranslationExperienceWindow.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ui/TranslationWindow.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ui/TranslationWindowState.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/PagerPageHolder.kt
+          app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webtoon/WebtoonPageHolder.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/DetectionThresholdTest.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/AscentAutoOcrEngineTest.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/CloserLookTest.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/OcrPostProcessorTest.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/OcrLanguageProfilesTest.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/TranslationLanguageGateTest.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/PaddleOcrMathTest.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/OcrTextSanitizerTest.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/PageOrderTest.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/ProgressiveReadingTest.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/BubbleContextPlannerTest.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/RegionPlannerTest.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/TranslationBatchPlannerTest.kt
+          app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/CaptionRegionTest.kt
+          FILES
+          sort -o "$expected" "$expected"
+          git status --short -- buildSrc settings.gradle.kts app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate app/src/main/java/eu/kanade/presentation/reader/appbars/ReaderAppBars.kt app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/pager/PagerPageHolder.kt app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webtoon/WebtoonPageHolder.kt app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate | cut -c4- | sort > "$actual"
+          diff -u "$expected" "$actual"
+
+          batch=app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/TranslationBatchPlanner.kt
+          context=app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/BubbleContextPlanner.kt
+          service=app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PageTranslationService.kt
+          lookahead=app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/TranslationLookahead.kt
+          renderer=app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/PageRenderer.kt
+          state=app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ui/TranslationWindowState.kt
+
+          grep -Fq 'private val TIER_CHARS = listOf(400, 700)' "$batch"
+          grep -Fq 'const val MAX_CHARS = 700' "$batch"
+          grep -Fq 'const val SLACK_CHARS = 0' "$batch"
+          grep -Fq 'const val MIN_CONTEXT_CHARS = 100' "$context"
+          grep -Fq 'BubbleContextPlanner.nextContext(' "$service"
+          grep -Fq 'PageCompletion.isComplete' "$service"
+          grep -Fq 'activeJob?.join()' "$lookahead"
+          grep -Fq 'BubbleRegionDetector.Session(bitmap, maxOcrRegionPixels)' "$service"
+          grep -Fq 'TINY, NO_MAJORITY, NO_SEED, ESCAPED, MISSES_TEXT, TOO_SMALL, TOO_BIG, SPARSE' "$renderer"
+          grep -Fq 'retryRequests' "$state"
+          grep -Fq 'visibleRetryRequests' "$state"
+          grep -Fq 'selectionStopRequests' "$state"
+          grep -Fq 'includeVisible = true' app/src/main/java/eu/kanade/presentation/reader/appbars/ReaderAppBars.kt
+          grep -Fq 'visibleImageFractions()' app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webtoon/WebtoonPageHolder.kt
+          ! grep -Fq 'pref_page_translation_retranslate' app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ui/TranslationWindow.kt
+          ! grep -Fq 'إعادة فحص وترجمة الصفحة الحالية' app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ui/TranslationExperienceWindow.kt
+          echo "Reader recovery source scope and non-UI retry invariants verified."
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: false
+          cache-read-only: false
+
+      - name: Prepare Android NDK, NCNN, OpenCV and inpaint runtime
+        shell: bash
+        run: bash .github/scripts/prepare_ocr_native.sh
+
+      - name: Verify runtime OCR model and dictionary URLs
+        shell: bash
+        run: bash .github/scripts/verify_ocr_model_urls.sh
+
+      - name: Format, compile, test and build the arm64 preview APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle_args=(--no-parallel --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8" "-Pkotlin.daemon.jvmargs=-Xmx2g")
+          ./gradlew "${gradle_args[@]}" spotlessApply --console=plain
+          ./gradlew "${gradle_args[@]}" spotlessCheck --console=plain
+          ./gradlew "${gradle_args[@]}" :app:compilePreviewKotlin --stacktrace --console=plain
+          ./gradlew "${gradle_args[@]}" :app:testReleaseUnitTest --console=plain
+          ./gradlew "${gradle_args[@]}" verifySqlDelightMigration --console=plain
+          ./gradlew --stop
+          ./gradlew "${gradle_args[@]}" assemblePreview --stacktrace --console=plain
+          bash .github/scripts/verify_ocr_apk.sh
+          mapfile -t apks < <(find app/build/outputs/apk/preview -maxdepth 1 -type f -name '*.apk' -print | sort)
+          if (( ${#apks[@]} != 1 )); then
+            echo "Expected exactly one arm64 preview APK, found ${#apks[@]}." >&2
+            printf '%s\n' "${apks[@]}" >&2
+            exit 1
+          fi
+          aapt="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          apksigner="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$aapt" && test -n "$apksigner"
+          "$aapt" dump badging "${apks[0]}" | grep -F "package: name='app.komikku.shinbo2'"
+          "$apksigner" verify --verbose "${apks[0]}"
+          echo "Verified installable side-by-side Shinpo preview APK: ${apks[0]}"
+
+      - name: Commit tested reader recovery into the source branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- app/src buildSrc settings.gradle.kts
+          if git diff --cached --quiet; then
+            echo "No source changes were generated; refusing to publish an empty integration commit." >&2
+            exit 1
+          fi
+          git commit -m "Integrate progressive reader OCR and chapter recovery"
+          git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
+          test -z "$(git status --porcelain)"
+          echo "Persisted source commit: $(git rev-parse HEAD)"
+
+      - name: Upload arm64 Shinpo APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shinpo-Reader-Recovery-arm64-v8a
+          path: app/build/outputs/apk/preview/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload unit-test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shinpo-Reader-Recovery-test-reports
+          path: app/build/test-results/testReleaseUnitTest/**/*.xml
+          if-no-files-found: warn
+          retention-days: 14
