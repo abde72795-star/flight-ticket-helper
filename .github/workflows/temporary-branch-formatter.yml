@@ -35,4 +35,5 @@ jobs:
             git commit -m "Apply Spotless formatting to balloon field branch"
             git push origin HEAD:claude/balloon-field-ascent
           fi
+          echo "Dispatching full CI against the latest formatted branch head."
           gh workflow run build_push.yml --ref claude/balloon-field-ascent
