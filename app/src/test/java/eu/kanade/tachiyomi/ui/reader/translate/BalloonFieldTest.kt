@@ -139,6 +139,7 @@ class BalloonFieldTest {
         val scene = balloon(oval)
         for (profile in BalloonField.Profile.values()) {
             val found = field(scene, profile).claim(scene.text)
+            println("DEBUG plain profile=$profile refusal=${field(scene, profile).lastRefusal}")
             (found != null) shouldBe true
             (iou(found!!, scene.truth) >= 0.85) shouldBe true
         }
@@ -148,7 +149,9 @@ class BalloonFieldTest {
     fun outlineWithTwoGapsLeaksForAscentAndIsClosedInShinobu() {
         val scene = balloon(oval, gaps = true)
         field(scene, BalloonField.Profile.ASCENT).claim(scene.text) shouldBe null
-        val found = field(scene, BalloonField.Profile.SHINOBU).claim(scene.text)
+        val shinobu = field(scene, BalloonField.Profile.SHINOBU)
+        val found = shinobu.claim(scene.text)
+        println("DEBUG shinobu refusal=${shinobu.lastRefusal} summary=${shinobu.summary()}")
         (found != null) shouldBe true
         (iou(found!!, scene.truth) >= 0.85) shouldBe true
     }
@@ -185,6 +188,7 @@ class BalloonFieldTest {
         }
         val field = BalloonField.create(noisy, width, height, 1, false, BalloonField.Profile.SHINOBU)!!
         val found = field.claim(scene.text)
+        println("DEBUG jpeg refusal=${field.lastRefusal} summary=${field.summary()}")
         (found != null) shouldBe true
         (iou(found!!, scene.truth) >= 0.85) shouldBe true
     }
@@ -207,6 +211,7 @@ class BalloonFieldTest {
         image.recycle()
         val field = BalloonField.create(pixels, width, height, 1, false, BalloonField.Profile.SHINOBU)!!
         val found = field.claim(box)
+        println("DEBUG neck refusal=${field.lastRefusal} summary=${field.summary()}")
         (found != null) shouldBe true
         found!!.contains(480, 400) shouldBe false
         found.contains(230, 330) shouldBe true
@@ -257,8 +262,11 @@ class BalloonFieldTest {
         image.recycle()
         val field = BalloonField.create(pixels, width, height, 1, false, BalloonField.Profile.SHINOBU)!!
         val a = field.claim(first)
+        println("DEBUG lines first=${field.lastRefusal} summary=${field.summary()}")
         val b = field.claim(second)
+        println("DEBUG lines second=${field.lastRefusal} summary=${field.summary()}")
         val c = field.claim(other)
+        println("DEBUG lines third=${field.lastRefusal} summary=${field.summary()}")
         (a != null && b != null && c != null) shouldBe true
         (a!!.id == b!!.id) shouldBe true
         (a.id != c!!.id) shouldBe true
