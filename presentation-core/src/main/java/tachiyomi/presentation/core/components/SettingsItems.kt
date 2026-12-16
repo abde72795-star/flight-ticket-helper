@@ -372,7 +372,7 @@ fun TriStateItem(
             )
             // KMK -->
             .padding(horizontal = 16.dp, vertical = 16.dp),
-            // KMK <--
+        // KMK <--
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.large),
     ) {
