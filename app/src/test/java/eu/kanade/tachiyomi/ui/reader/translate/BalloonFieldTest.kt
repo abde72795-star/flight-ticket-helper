@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
+import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,12 +11,17 @@ import android.graphics.RectF
 import android.graphics.Shader
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.robolectric.annotation.Config
+import org.robolectric.junit.jupiter.RobolectricExtension
 import java.util.Random
 
 /**
  * Synthetic-page regression tests for [BalloonField] and for the [BubbleRegionDetector] adapter around it.
  * Pages are rasterized with Android graphics APIs under Robolectric, matching the app's bitmap pipeline.
  */
+@ExtendWith(RobolectricExtension::class)
+@Config(sdk = [34], application = Application::class)
 class BalloonFieldTest {
 
     private val width = 600
