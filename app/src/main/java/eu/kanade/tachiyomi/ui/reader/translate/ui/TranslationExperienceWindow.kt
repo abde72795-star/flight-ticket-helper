@@ -75,7 +75,6 @@ import eu.kanade.tachiyomi.ui.reader.translate.HayaiEraser
 import eu.kanade.tachiyomi.ui.reader.translate.InpaintModel
 import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
 import eu.kanade.tachiyomi.ui.reader.translate.OcrScheduleMode
-import eu.kanade.tachiyomi.ui.reader.translate.PageOrder
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
 import eu.kanade.tachiyomi.ui.reader.translate.StyleTemplate
 import eu.kanade.tachiyomi.ui.reader.translate.TextStylePreferences
@@ -255,24 +254,7 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
     val auto = stringResource(KMR.strings.pref_page_translation_auto)
     fun lang(code: String) = if (code == TranslationLanguages.AUTO) auto else TranslationLanguages.displayNameOf(code)
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        val retrying by TranslationWindowState.retrying.collectAsState()
-        val retryCompleted by TranslationWindowState.retryCompleted.collectAsState()
-        PopupButton(
-            when {
-                retrying -> "جاري إعادة OCR والترجمة..."
-                retryCompleted -> "اكتملت إعادة الترجمة"
-                else -> "إعادة فحص الصفحة وما يظهر على الشاشة"
-            },
-        ) {
-            PageOrder.selectedPage()?.let { (chapterId, pageIndex) ->
-                TranslationWindowState.requestRetry(chapterId, pageIndex, includeVisible = true)
-            }
-        }
-        Text(
-            "يعيد قراءة الصفحة الحالية والمناطق الظاهرة على الشاشة، ويحتفظ بالترجمات خارج الإطار المرئي.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 10.sp,
-        )
+        // KMK: the rescan button is gone; recovery of missed bubbles runs by itself, by reading mode.
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 PopupChooser("من", lang(source), listOf(TranslationLanguages.AUTO to auto) + TranslationLanguages.display) { prefs.sourceLanguage().set(it) }

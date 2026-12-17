@@ -17,12 +17,20 @@ internal object PageOrder {
     @Volatile
     private var focus: Pair<Long?, Int>? = null
 
+    // KMK -->
+    /** Called whenever the page in front of the reader may have changed, so the toolbar follows that page. */
+    @Volatile
+    var listener: (() -> Unit)? = null
+    // KMK <--
+
     fun focus(chapterId: Long?, index: Int) {
         focus = chapterId?.let { it to index }
+        listener?.invoke() // KMK
     }
 
     fun moveTo(chapterId: Long?, index: Int, nextChapterId: Long?) {
         position = Position(chapterId, index, nextChapterId)
+        listener?.invoke() // KMK
     }
 
     /** Stable target for a user action: chapter ID plus zero-based page index. */

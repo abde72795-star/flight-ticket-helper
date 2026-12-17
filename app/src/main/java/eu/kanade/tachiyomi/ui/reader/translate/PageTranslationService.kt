@@ -232,7 +232,11 @@ object PageTranslationService {
         onTranslationReady: () -> Unit = {},
     ): RegionResult {
         val active = running.updateAndGet { it + 1 }
-        _status.value = Status.Working(active, Status.Stage.OCR)
+        // KMK -->
+        val job = frontJobs.start({ 0 }, Status.Working(active, Status.Stage.OCR))
+        manualJob = job
+        refreshFront()
+        // KMK <--
         var success = false
         try {
             val result = withIOContext { readRegion(bytes, left, top, right, bottom, shape, onTranslationReady) }
@@ -244,16 +248,12 @@ object PageTranslationService {
             logcat(LogPriority.WARN, e) { "Selection translation failed" }
             return RegionResult(false, e.message ?: e.javaClass.simpleName)
         } finally {
-            val leftRunning = running.updateAndGet { (it - 1).coerceAtLeast(0) }
-            if (leftRunning == 0) {
-                if (success) {
-                    _status.value = Status.Done(cached = false)
-                } else if (_status.value is Status.Working) {
-                    _status.value = Status.Idle
-                }
-            } else {
-                _status.value = Status.Working(leftRunning)
-            }
+            // KMK -->
+            running.updateAndGet { (it - 1).coerceAtLeast(0) }
+            if (manualJob === job) manualJob = null
+            frontJobs.finish(job, if (success) Status.Done(cached = false) else Status.Idle)
+            refreshFront()
+            // KMK <--
         }
     }
 
@@ -373,7 +373,7 @@ object PageTranslationService {
                 corners = pageOutline,
             )
 
-            _status.value = Status.Working(running.value, Status.Stage.TRANSLATING)
+            report(manualJob, Status.Working(running.value, Status.Stage.TRANSLATING)) // KMK
             val textToTranslate = LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(text), source)
             val wantsVision = preferences.engine().get() == TranslationEngine.AI.id &&
                 preferences.visionEnabled().get()
@@ -575,7 +575,38 @@ object PageTranslationService {
     }
 
     private val _status = MutableStateFlow<Status>(Status.Idle)
+
+    /**
+     * What the toolbar shows: the state of the page in front of the reader only. Pages read ahead in the
+     * background never turn it on, and a page already finished there shows as finished when the reader arrives.
+     */
     val status: StateFlow<Status> = _status
+
+    // KMK -->
+    private val frontJobs = FrontPageStatus<Status>(Status.Idle) { it is Status.Working }
+
+    /** Large pages in a row that ended below [BatchRules.MIN_READING_CHARS]; see [BatchRules.STARVED_PAGES]. */
+    @Volatile private var starvedPages = 0
+
+    /** The hand-selection being read, if any; it always belongs to the page in front. */
+    @Volatile private var manualJob: FrontPageStatus.Job<Status>? = null
+
+    init {
+        // Turning to another page changes which job is the front one, with no job having moved on.
+        PageOrder.listener = { refreshFront() }
+    }
+
+    /** Publishes the state of the front page's job. */
+    fun refreshFront() {
+        _status.value = frontJobs.current()
+    }
+
+    private fun report(job: FrontPageStatus.Job<Status>?, status: Status) {
+        if (job == null) return
+        frontJobs.update(job, status)
+        refreshFront()
+    }
+    // KMK <--
 
     private val running = MutableStateFlow(0)
 
@@ -697,34 +728,37 @@ object PageTranslationService {
         scan: Scan? = null,
         visibleArea: RectF? = null,
     ): ByteArray? {
-        if (publishStatus) {
+        // KMK -->
+        val job = if (publishStatus) {
             running.update { it + 1 }
-            _status.value = Status.Working(running.value)
+            frontJobs.start(priority, Status.Working(running.value)).also { refreshFront() }
+        } else {
+            null
         }
+        // KMK <--
         try {
             return withIOContext {
-                run(bytes, publishStatus, forceRetranslate, seriesId, priority, scan, onPartialImage, visibleArea)
+                run(bytes, publishStatus, forceRetranslate, seriesId, priority, scan, onPartialImage, visibleArea, job)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: PageTranslationException) {
             logcat(LogPriority.WARN, e) { "Page translation failed" }
-            if (publishStatus) _status.value = Status.Failed(e.message ?: "Translation failed")
+            report(job, Status.Failed(e.message ?: "Translation failed")) // KMK
             return null
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e) { "Page translation failed" }
-            if (publishStatus) _status.value = Status.Failed(e.message ?: e.javaClass.simpleName)
+            report(job, Status.Failed(e.message ?: e.javaClass.simpleName)) // KMK
             return null
         } finally {
-            if (publishStatus) {
-                val left = running.updateAndGet { (it - 1).coerceAtLeast(0) }
-                if (left == 0) {
-                    if (_status.value is Status.Working) _status.value = Status.Idle
-                } else if (_status.value !is Status.Working) {
-                    // One page may finish while another page or a manual selection is still scanning.
-                    _status.value = Status.Working(left)
-                }
+            // KMK -->
+            if (job != null) {
+                running.updateAndGet { (it - 1).coerceAtLeast(0) }
+                // A job stopped half way (a newer page won, the reader left) shows nothing, not a scanner.
+                frontJobs.finish(job, job.status.let { if (it is Status.Working) Status.Idle else it })
+                refreshFront()
             }
+            // KMK <--
         }
     }
 
@@ -737,6 +771,7 @@ object PageTranslationService {
         scan: Scan? = null,
         onPartialImage: suspend (ByteArray) -> Unit = {},
         visibleArea: RectF? = null,
+        job: FrontPageStatus.Job<Status>? = null, // KMK
     ): ByteArray? {
         val metrics = PageMetrics(SystemClock::elapsedRealtime) // KMK
         ensureVisiblePage(publishStatus, priority)
@@ -792,9 +827,9 @@ object PageTranslationService {
             "ocr-pipeline=multiscript-union-post-group-filter-per-row-direction-v6-thin-stroke-confidence-retry",
             // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
             // from their stored (incomplete) text.
-            "ocr-reading=ascent-levels-v12",
+            "ocr-reading=ascent-levels-v13-region-recovery",
             "translation-quality=arabic-script-gate-v1",
-            "translation-scheduling=progressive-400-700-1500-slice-stream-v2",
+            "translation-scheduling=progressive-400-700-700-min100-v3",
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK
@@ -806,13 +841,13 @@ object PageTranslationService {
         if (!forceRetranslate && manual.isEmpty() && imageHash in blankPages) {
             scan?.onBlank?.invoke()
             scan?.onRecognised?.invoke(false)
-            if (publishStatus) _status.value = Status.Idle
+            report(job, Status.Idle) // KMK
             return null
         }
         if (!forceRetranslate) {
             readyPages[readyKey]?.takeIf { it != pageKey }?.let { cache.get(it) }?.let {
                 scan?.onRecognised?.invoke(true)
-                if (publishStatus) _status.value = Status.Done(cached = true)
+                report(job, Status.Done(cached = true)) // KMK
                 return it
             }
         }
@@ -821,7 +856,7 @@ object PageTranslationService {
             cache.get(pageKey)?.let {
                 // A cached pretranslation still counts as a successful lookahead result.
                 scan?.onRecognised?.invoke(true)
-                if (publishStatus) _status.value = Status.Done(cached = true)
+                report(job, Status.Done(cached = true)) // KMK
                 return it
             }
         }
@@ -869,7 +904,7 @@ object PageTranslationService {
                     cache.get(pageKey)?.let {
                         // Another worker may have populated this page while we waited for the page lock.
                         scan?.onRecognised?.invoke(true)
-                        if (publishStatus) _status.value = Status.Done(cached = true)
+                        report(job, Status.Done(cached = true)) // KMK
                         return@withLock it
                     }
                 }
@@ -938,7 +973,7 @@ object PageTranslationService {
                         noTextPages.add(blocksKey)
                         scan?.onBlank?.invoke()
                         scan?.onRecognised?.invoke(false)
-                        if (publishStatus) _status.value = Status.Idle
+                        report(job, Status.Idle) // KMK
                         return@withLock null
                     }
                     // KMK -->
@@ -956,7 +991,7 @@ object PageTranslationService {
                         }
                         complete = translatedBlocks.all { it.translated.isNotBlank() }
                     } else {
-                        if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.OCR)
+                        report(job, Status.Working(running.value, Status.Stage.OCR)) // KMK
                         // OCR uses its own recognition dictionary setting; translation source is a separate gate.
                         // KMK -->
                         val diagnose = preferences.ocrDiagnostics().get()
@@ -1061,6 +1096,10 @@ object PageTranslationService {
                                     betweenStrips = yieldGate,
                                     onSliceCompleted = onSliceCompleted,
                                 )
+                                // KMK: reading in strips knows no candidate regions, so only doubtful lines are read again.
+                                if (byRegions == null) {
+                                    lines = recoverRegions(bitmap, ocrLanguage, readLevel, readEngine, emptyList(), lines, sureThreshold, yieldGate)
+                                }
                                 // Windows: at the careful level and for the retranslate button, bands of the page are also read
                                 // enlarged, each alone; lines the first reading missed are added.
                                 if (accurateRetranslate || (readLevel >= OCR_LEVEL_ACCURATE && ocrLevel() >= OCR_LEVEL_ACCURATE)) {
@@ -1204,7 +1243,7 @@ object PageTranslationService {
                             if ((!quickPage && scan == null) || scan?.final == true || (scan == null && accurateFullPageRetryAttempted)) {
                                 noTextPages.add(blocksKey)
                             }
-                            if (publishStatus) _status.value = Status.Idle
+                            report(job, Status.Idle) // KMK
                             return@withLock null
                         }
                         // Reuse recurring short headings only inside the same manga and page region.
@@ -1329,7 +1368,7 @@ object PageTranslationService {
                             }
                             if (reusedBlocks.isNotEmpty()) {
                                 ensureVisiblePage(publishStatus, priority)
-                                if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.RENDERING)
+                                report(job, Status.Working(running.value, Status.Stage.RENDERING)) // KMK
                                 if (!analysisResolved) {
                                     analysedPage = pageAnalysis?.let { runCatching { it.await() }.getOrNull() }
                                     analysisResolved = true
@@ -1356,7 +1395,7 @@ object PageTranslationService {
                         }
                         // Once asked for, a translation is kept even if the reader scrolls the page away.
                         if (pendingIndexes.isNotEmpty()) {
-                            if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.TRANSLATING)
+                            report(job, Status.Working(running.value, Status.Stage.TRANSLATING)) // KMK
                             // Each source language is planned independently; callbacks map local batch indexes
                             // back to their stable page bubble indexes before any drawing takes place.
                             // Keep contiguous reading-order runs by language. A later language must not
@@ -1426,7 +1465,7 @@ object PageTranslationService {
                                             }
                                         }
                                         if (partialBlocks.isNotEmpty()) {
-                                            if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.RENDERING)
+                                            report(job, Status.Working(running.value, Status.Stage.RENDERING)) // KMK
                                             if (!analysisResolved) {
                                                 analysedPage = pageAnalysis?.let { runCatching { it.await() }.getOrNull() }
                                                 analysisResolved = true
@@ -1507,7 +1546,7 @@ object PageTranslationService {
                             usedVision,
                         )
                     }
-                    if (publishStatus) _status.value = Status.Working(running.value, Status.Stage.RENDERING)
+                    report(job, Status.Working(running.value, Status.Stage.RENDERING)) // KMK
                     if (gateHeld) {
                         gateHeld = false
                         gate.release()
@@ -1552,7 +1591,7 @@ object PageTranslationService {
                         cache.put(pageKey, out)
                         readyPages[readyKey] = pageKey // KMK
                     }
-                    if (publishStatus) _status.value = Status.Done(cached = false)
+                    report(job, Status.Done(cached = false)) // KMK
                     // KMK -->
                     val timing = metrics.report(
                         translated = translatedBlocks.count { it.translated.isNotBlank() },
@@ -1762,6 +1801,7 @@ object PageTranslationService {
         metrics: PageMetrics,
         onPartialImage: suspend (ByteArray) -> Unit,
     ) {
+        var seenChars = 0 // KMK
         try {
             for (incoming in readings) {
                 var reading = incoming
@@ -1805,6 +1845,14 @@ object PageTranslationService {
                     val texts = run.map {
                         LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(it.text), blockSource)
                     }
+                    // KMK -->
+                    // A request waits for its minimum of characters (100 for the first, 400 for the second, 300 for
+                    // the next) unless the page is finished, enough short bubbles are ready, or several large
+                    // pages in a row had too little text. What is left when reading ends is sent with the page.
+                    val chars = texts.sumOf { it.length }
+                    seenChars = max(seenChars, chars)
+                    if (!BatchRules.mayDispatch(chars, texts.size, early.batches, reading.finalPage, starvedPages)) break
+                    // KMK <--
                     val count = ProgressiveReading.readyCount(
                         texts,
                         early.batches,
@@ -1874,6 +1922,12 @@ object PageTranslationService {
                     if (outcome.profileName.isNotBlank()) early.profileName = outcome.profileName
                     if (newlyRendered == 0) break
                 }
+                // KMK -->
+                if (reading.finalPage) {
+                    val large = bitmap.width.toLong() * bitmap.height >= LARGE_PAGE_PIXELS
+                    starvedPages = if (large && seenChars < BatchRules.MIN_READING_CHARS) starvedPages + 1 else 0
+                }
+                // KMK <--
             }
         } catch (error: CancellationException) {
             throw error
@@ -2446,6 +2500,7 @@ object PageTranslationService {
         onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
     ): Pair<List<TextBlock>, Int>? {
         val pending = ArrayList<Rect>()
+        val candidates = ArrayList<Rect>() // KMK: every box the locator found, kept to see which stayed unread
         val lines = ArrayList<TextBlock>()
         var regionCount = 0
         var detectedAnyBox = false
@@ -2466,6 +2521,7 @@ object PageTranslationService {
             detected.filter { it.centerY() in keepFrom until keepTo }.forEach { box ->
                 if (box.width() > 0 && box.height() > 0) {
                     pending += Rect(box).apply { offset(0, y) }
+                    candidates += Rect(box).apply { offset(0, y) } // KMK
                     detectedAnyBox = true
                 }
             }
@@ -2543,8 +2599,115 @@ object PageTranslationService {
         }
 
         if (!detectedAnyBox || regionCount == 0) return null
-        return PaddleOcrMath.orderBlocks(lines) to regionCount
+        // KMK -->
+        // Candidates without a reading, and doubtful readings, are read again within the mode's budget.
+        val missing = OcrRecovery.unresolved(
+            RegionPlanner.deduplicateBoxes(candidates).map { it.toArea() },
+            lines.map { it.box.toArea() },
+        )
+        val recovered = recoverRegions(bitmap, source, level, engine, missing, lines, sureThreshold, betweenRegions)
+        return PaddleOcrMath.orderBlocks(recovered) to regionCount
+        // KMK <--
     }
+
+    // KMK -->
+    private fun Rect.toArea() = OcrRecovery.Area(left, top, right, bottom)
+
+    private fun isDoubtful(line: TextBlock, doubt: Float): Boolean {
+        val text = line.text.trim()
+        val confidence = line.confidence?.takeIf(Float::isFinite)
+        return (confidence != null && confidence < doubt) || (text.isNotEmpty() && text.length <= 2 && text.all(Char::isDigit))
+    }
+
+    /**
+     * Reads again, from small enlarged crops, the regions the first reading left out and the lines it was unsure of.
+     * The mode sets how many regions, how many attempts, how large and with which models ([OcrRecovery.budgetFor]);
+     * a region stops as soon as it has a sure reading, and the better reading of a doubtful line replaces it.
+     * Short words and one-word bubbles are kept like any other text.
+     */
+    private suspend fun recoverRegions(
+        bitmap: Bitmap,
+        source: String,
+        level: Int,
+        engine: OcrEngine,
+        missing: List<OcrRecovery.Area>,
+        lines: List<TextBlock>,
+        sureThreshold: Float,
+        betweenRegions: suspend () -> Unit,
+    ): List<TextBlock> {
+        val budget = OcrRecovery.budgetFor(level)
+        val doubt = min(sureThreshold, RECOVERY_DOUBT)
+        val plan = OcrRecovery.plan(missing, lines.filter { isDoubtful(it, doubt) }.map { it.box.toArea() }, budget)
+        if (plan.isEmpty()) return lines
+        val readers = buildList {
+            add(engine)
+            if (budget.latinModel && engine !== paddleOcr) add(paddleOcr)
+            if (budget.secondEngine && engine !== mlKitOcr) add(mlKitOcr)
+        }
+        var result = lines
+        for (area in plan) {
+            val crop = OcrRecovery.cropFor(area, bitmap.width, bitmap.height)
+            // A crop as large as the page would be the page itself, which is never recycled here.
+            if (crop.width < 4 || crop.height < 4 || (crop.width >= bitmap.width && crop.height >= bitmap.height)) continue
+            betweenRegions()
+            var best = emptyList<TextBlock>()
+            var bestScore = -Float.MAX_VALUE
+            for ((attempt, reader) in readers.take(budget.attempts).withIndex()) {
+                val factor = OcrRecovery.scaleFor(crop, budget, attempt, maxOcrRegionPixels)
+                val read = try {
+                    readCrop(bitmap, crop, factor, source, reader)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    logcat(LogPriority.WARN, error) { "Region recovery attempt failed" }
+                    continue
+                }
+                val kept = read.filter { it.box.centerX() in crop.left until crop.right && it.box.centerY() in crop.top until crop.bottom }
+                val score = ocrQualityScore(filterOcr(bitmap, kept))
+                if (kept.isNotEmpty() && score > bestScore) {
+                    best = kept
+                    bestScore = score
+                }
+                if (best.isNotEmpty() && best.none { isDoubtful(it, doubt) }) break
+            }
+            if (best.isEmpty()) continue
+            val old = result.filter { line ->
+                line.box.centerX() in area.left until area.right && line.box.centerY() in area.top until area.bottom
+            }
+            val oldScore = if (old.isEmpty()) -Float.MAX_VALUE else ocrQualityScore(filterOcr(bitmap, old))
+            if (old.isEmpty() || bestScore > oldScore + 0.01f) {
+                val rest = result.filterNot { it in old }
+                // The crop's margin may have re-read a neighbour the page already holds; only new lines are added.
+                val fresh = best.filter { line -> rest.none { PageWindows.overlaps(it.box, line.box) } }
+                result = rest + fresh
+            }
+        }
+        return PaddleOcrMath.orderBlocks(result)
+    }
+
+    private suspend fun readCrop(bitmap: Bitmap, crop: OcrRecovery.Area, factor: Float, source: String, reader: OcrEngine): List<TextBlock> {
+        val base = Bitmap.createBitmap(bitmap, crop.left, crop.top, crop.width, crop.height)
+        var input: Bitmap? = null
+        try {
+            input = if (kotlin.math.abs(factor - 1f) > 0.01f) {
+                Bitmap.createScaledBitmap(
+                    base,
+                    max(16, (crop.width * factor).roundToInt()),
+                    max(16, (crop.height * factor).roundToInt()),
+                    true,
+                )
+            } else {
+                base
+            }
+            return recogniseTall(input, source, reader)
+                .filter { it.text.isNotBlank() }
+                .map { it.fromCrop(factor, crop.left, crop.top) }
+        } finally {
+            input?.takeIf { it !== base }?.recycle()
+            base.recycle()
+        }
+    }
+    // KMK <--
 
     /**
      * Reads the page in bands (see [PageWindows]), each enlarged and read alone like a hand-drawn selection.
@@ -2731,6 +2894,8 @@ object PageTranslationService {
     private const val VISION_MAX_SIDE = 1568
     private const val STRIP_HEIGHT = 1500
     private const val STRIP_OVERLAP = 100
+    private const val LARGE_PAGE_PIXELS = 1_500_000L // KMK
+    private const val RECOVERY_DOUBT = 0.8f // KMK
     private const val DETECTOR_CROP_MARGIN = 0.28f
     private const val OCR_DESKEW_MIN_DEGREES = 1.5f
     private const val EXHAUSTIVE_SCALE = 1.6f // KMK

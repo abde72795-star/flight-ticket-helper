@@ -17,9 +17,9 @@ class TranslationBatchPlannerTest {
     }
 
     @Test
-    fun `batches grow from 400 to 700 to 1500 characters`() {
+    fun `the first batch holds 400 characters and every later one 700`() {
         val batches = TranslationBatchPlanner.plan(texts(count = 60, length = 100))
-        batches.map { it.chars() } shouldBe listOf(400, 700, 1500, 1500, 1500, 400)
+        batches.map { it.chars() } shouldBe listOf(400) + List(8) { 700 }
     }
 
     @Test
@@ -33,7 +33,7 @@ class TranslationBatchPlannerTest {
     @Test
     fun `later language runs continue the sequence of the page`() {
         val batches = TranslationBatchPlanner.plan(texts(count = 22, length = 100), startBatch = 1)
-        batches.map { it.chars() } shouldBe listOf(700, 1500)
+        batches.map { it.chars() } shouldBe listOf(700, 700, 700, 100)
     }
 
     @Test

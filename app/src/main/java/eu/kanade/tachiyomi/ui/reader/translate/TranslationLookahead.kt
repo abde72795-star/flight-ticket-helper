@@ -45,6 +45,15 @@ class TranslationLookahead(
     @Volatile
     private var activeJob: Job? = null
 
+    // KMK -->
+    /** The chapter the running reserve reads and the last page index it has handed out so far. */
+    @Volatile
+    private var frontierChapterId: Long? = null
+
+    @Volatile
+    private var frontier = -1
+    // KMK <--
+
     init {
         scope.launch {
             for (request in requests) {
@@ -74,7 +83,17 @@ class TranslationLookahead(
     fun onPageSelected(page: ReaderPage, next: ReaderChapter?) {
         PageOrder.moveTo(page.chapter.chapter.id, page.index, next?.chapter?.id)
         val request = Request(page, next)
+        // KMK -->
+        // Turning to a page the running reserve has already reached (or is reading) changes only the priorities
+        // above; stopping it would throw away the page being read and start the chapter again. The reserve keeps
+        // going to the end of the chapter and then the next chapter's first page.
+        val running = activeJob?.isActive == true &&
+            frontierChapterId == page.chapter.chapter.id &&
+            page.index >= (latestRequest?.page?.index ?: Int.MAX_VALUE) &&
+            page.index <= frontier
         latestRequest = request
+        if (running) return
+        // KMK <--
         // Do not wait for a full page, a pair, or an old chapter to finish.
         activeJob?.cancel()
         requests.trySend(request)
@@ -86,6 +105,10 @@ class TranslationLookahead(
 
         val current = request.page.chapter
         val pages = current.pages ?: return@coroutineScope
+        // KMK -->
+        frontierChapterId = current.chapter.id
+        frontier = request.page.index
+        // KMK <--
         val mode = OcrScheduleMode.fromId(preferences.ocrScheduleMode().get())
         val work = Channel<Target>() // Rendezvous: never queue a third decoded-page job behind the visible page.
 
@@ -95,6 +118,7 @@ class TranslationLookahead(
                 for (index in request.page.index + 1 until pages.size) {
                     currentCoroutineContext().ensureActive()
                     visible.first { it }
+                    frontier = index // KMK
                     load(current, index, inNext = false)?.let { work.send(it) }
                 }
                 val next = request.next

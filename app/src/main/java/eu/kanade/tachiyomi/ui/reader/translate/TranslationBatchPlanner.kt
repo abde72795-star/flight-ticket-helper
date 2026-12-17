@@ -17,13 +17,14 @@ internal data class TranslationBatch(val parts: List<TranslationPart>)
  * Bounded page translation planner.
  *
  * Batches follow reading order and are measured in characters: a small first one so something is on
- * screen quickly, a medium second one, then full ones. A text is never cut to fill a batch; only a
+ * screen quickly, then full ones of at most 700. A text is never cut to fill a batch; only a
  * text longer than a full batch is split, at a sentence or word boundary.
  */
 internal object TranslationBatchPlanner {
     // KMK -->
-    private val TIER_CHARS = listOf(400, 700, 1_500)
-    const val MAX_CHARS = 1_500
+    // The first batch holds up to 400 characters, every later one up to 700 (see BatchRules).
+    private val TIER_CHARS = listOf(400, 700, 700)
+    const val MAX_CHARS = 700
 
     /** A batch may pass its limit by this much to finish a text. */
     const val SLACK_CHARS = 0
