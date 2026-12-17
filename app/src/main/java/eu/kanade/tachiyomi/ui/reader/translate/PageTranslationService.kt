@@ -282,14 +282,22 @@ object PageTranslationService {
             var scale = 1f
             var originX = x
             var originY = y
-            for ((margin, enlarge) in listOf(0.12f to true, 0f to false)) {
+            // KMK: the last try reads the patch with inverted colours, for light lettering on a dark balloon.
+            for ((margin, enlarge, inverted) in listOf(Triple(0.12f, true, false), Triple(0f, false, false), Triple(0.12f, true, true))) {
                 val padX = (width * margin).toInt()
                 val padY = (height * margin).toInt()
                 val areaX = (x - padX).coerceAtLeast(0)
                 val areaY = (y - padY).coerceAtLeast(0)
                 val areaW = (x + width + padX).coerceAtMost(bitmap.width) - areaX
                 val areaH = (y + height + padY).coerceAtMost(bitmap.height) - areaY
-                val base = Bitmap.createBitmap(bitmap, areaX, areaY, areaW, areaH)
+                val cut = Bitmap.createBitmap(bitmap, areaX, areaY, areaW, areaH)
+                // KMK -->
+                if (inverted && !Inversion.worthTrying(Inversion.darkShare(cut))) {
+                    cut.recycle()
+                    continue
+                }
+                val base = if (inverted) Inversion.invertedCopy(cut).also { cut.recycle() } else cut
+                // KMK <--
                 val targetScale = if (enlarge) (900f / maxOf(areaW, areaH)).coerceIn(1f, 3f) else 1f
                 val areaPixels = areaW.toLong() * areaH.toLong()
                 val budgetScale = kotlin.math.sqrt(maxOcrRegionPixels.toDouble() / areaPixels).toFloat()
@@ -830,7 +838,7 @@ object PageTranslationService {
             "ocr-pipeline=multiscript-union-post-group-filter-per-row-direction-v6-thin-stroke-confidence-retry",
             // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
             // from their stored (incomplete) text.
-            "ocr-reading=ascent-levels-v14-region-recovery",
+            "ocr-reading=ascent-levels-v15-dark-balloons",
             "translation-quality=arabic-script-gate-v1",
             "translation-scheduling=progressive-400-700-700-context-v4",
         ).joinToString("|")
@@ -2640,7 +2648,9 @@ object PageTranslationService {
         val doubt = min(sureThreshold, RECOVERY_DOUBT)
         // A read the filters would drop (a misread short word such as "I7." for "IT") is read again too, not lost.
         val suspect = lines.filter { isDoubtful(it, doubt) || (it.text.any(Char::isLetter) && filterOcr(bitmap, listOf(it)).isEmpty()) }
-        val plan = OcrRecovery.plan(missing, suspect.map { it.box.toArea() }, budget)
+        // Dark balloons with light lettering are a blind spot of the locator: any with no reading are read inverted.
+        val dark = runCatching { OcrRecovery.unresolved(DarkBalloons.find(bitmap), lines.map { it.box.toArea() }) }.getOrDefault(emptyList())
+        val plan = OcrRecovery.plan(missing + dark, suspect.map { it.box.toArea() }, budget)
         if (plan.isEmpty()) return lines
         val readers = buildList {
             add(engine)
@@ -2658,7 +2668,18 @@ object PageTranslationService {
             betweenRegions()
             var best = emptyList<TextBlock>()
             var bestScore = -Float.MAX_VALUE
-            for ((attempt, reader) in readers.take(budget.attempts).withIndex()) {
+            // KMK -->
+            var invertedTried = false
+            if (dark.any { it === area }) {
+                invertedTried = true
+                val kept = readInverted(bitmap, crop, budget, source, readers.first())
+                if (kept.isNotEmpty()) {
+                    best = kept
+                    bestScore = ocrQualityScore(filterOcr(bitmap, kept))
+                }
+            }
+            // KMK <--
+            for ((attempt, reader) in (if (best.isEmpty()) readers.take(budget.attempts) else emptyList()).withIndex()) {
                 val factor = OcrRecovery.scaleFor(crop, budget, attempt, maxOcrRegionPixels)
                 val read = try {
                     readCrop(bitmap, crop, factor, source, reader)
@@ -2676,6 +2697,16 @@ object PageTranslationService {
                 }
                 if (best.isNotEmpty() && best.none { isDoubtful(it, doubt) }) break
             }
+            // KMK -->
+            // Nothing readable in a mostly dark region: light lettering on a dark balloon is read with inverted colours.
+            if (best.isEmpty() && !invertedTried) {
+                val kept = readInverted(bitmap, crop, budget, source, readers.first())
+                if (kept.isNotEmpty()) {
+                    best = kept
+                    bestScore = ocrQualityScore(filterOcr(bitmap, kept))
+                }
+            }
+            // KMK <--
             if (best.isEmpty()) continue
             val old = result.filter { line ->
                 line.box.centerX() in area.left until area.right && line.box.centerY() in area.top until area.bottom
@@ -2691,8 +2722,36 @@ object PageTranslationService {
         return PaddleOcrMath.orderBlocks(result)
     }
 
-    private suspend fun readCrop(bitmap: Bitmap, crop: OcrRecovery.Area, factor: Float, source: String, reader: OcrEngine): List<TextBlock> {
-        val base = Bitmap.createBitmap(bitmap, crop.left, crop.top, crop.width, crop.height)
+    /** A crop read with inverted colours, only when it is mostly dark; lines whose centre is in the crop. */
+    private suspend fun readInverted(bitmap: Bitmap, crop: OcrRecovery.Area, budget: OcrRecovery.Budget, source: String, reader: OcrEngine): List<TextBlock> {
+        val cut = Bitmap.createBitmap(bitmap, crop.left, crop.top, crop.width, crop.height)
+        val share = try {
+            Inversion.darkShare(cut)
+        } finally {
+            cut.recycle()
+        }
+        if (!Inversion.worthTrying(share)) return emptyList()
+        val read = try {
+            readCrop(bitmap, crop, OcrRecovery.scaleFor(crop, budget, 0, maxOcrRegionPixels), source, reader, invert = true)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logcat(LogPriority.WARN, error) { "Inverted region recovery failed" }
+            emptyList()
+        }
+        return read.filter { it.box.centerX() in crop.left until crop.right && it.box.centerY() in crop.top until crop.bottom }
+    }
+
+    private suspend fun readCrop(
+        bitmap: Bitmap,
+        crop: OcrRecovery.Area,
+        factor: Float,
+        source: String,
+        reader: OcrEngine,
+        invert: Boolean = false,
+    ): List<TextBlock> {
+        val cut = Bitmap.createBitmap(bitmap, crop.left, crop.top, crop.width, crop.height)
+        val base = if (invert) Inversion.invertedCopy(cut).also { cut.recycle() } else cut
         var input: Bitmap? = null
         try {
             input = if (kotlin.math.abs(factor - 1f) > 0.01f) {
