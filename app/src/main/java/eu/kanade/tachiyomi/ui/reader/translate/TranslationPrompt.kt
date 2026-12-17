@@ -20,6 +20,9 @@ data class PromptOptions(
     val profileInstructions: String,
     val withImage: Boolean,
     val qualityRetry: Boolean = false,
+    // KMK -->
+    val withContext: Boolean = false,
+    // KMK <--
 )
 
 /** Prompt building and reply parsing shared by every provider. */
@@ -49,12 +52,35 @@ object LlmPrompt {
         if (options.qualityRetry) {
             append("QUALITY RETRY: the previous attempt left untranslated source-language text. Re-read every supplied item and produce a complete Arabic-script translation/transliteration. No Latin words, names, credits, or sound effects may remain. ")
         }
+        // KMK -->
+        if (options.withContext) {
+            append("The user message may also hold CONTEXT: earlier lines of the same chapter with their translations. Use it only to understand the story, keep names, terms, tone and who is speaking consistent. Never translate, repeat or return the context; return only the TRANSLATE items. ")
+        }
+        // KMK <--
         if (options.withImage) {
             append("An image of the page is attached; use it only as context (speaker, tone), the strings are what you translate. ")
         }
         append("Reply with ONLY a JSON array of objects in the form [{\"i\":0,\"t\":\"translation\"}], preserving every input index exactly once, ")
         append("no commentary and no code fences.")
     }
+
+    // KMK -->
+    /** The items to translate; with [context] (source to translation pairs) they follow a CONTEXT section. */
+    fun user(texts: List<String>, context: List<Pair<String, String>>): String {
+        if (context.isEmpty()) return user(texts)
+        val earlier = buildJsonArray {
+            context.forEach { (source, translation) ->
+                add(
+                    buildJsonObject {
+                        put("source", source)
+                        put("translation", translation)
+                    },
+                )
+            }
+        }
+        return "CONTEXT (do not translate): $earlier\n\nTRANSLATE: ${user(texts)}"
+    }
+    // KMK <--
 
     fun user(texts: List<String>): String = buildJsonArray {
         texts.forEachIndexed { index, text ->

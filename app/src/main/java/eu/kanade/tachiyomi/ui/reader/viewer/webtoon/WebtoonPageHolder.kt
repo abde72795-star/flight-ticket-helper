@@ -16,6 +16,7 @@ import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.translate.PageOrder
+import eu.kanade.tachiyomi.ui.reader.translate.PageRef // KMK
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
 import eu.kanade.tachiyomi.ui.reader.translate.TextStylePreferences
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationPreferences
@@ -468,6 +469,7 @@ class WebtoonPageHolder(
                     forceRetranslate = forceRetranslate,
                     seriesId = currentPage.chapter.chapter.manga_id,
                     visibleArea = visibleArea,
+                    pageRef = PageRef(currentPage.chapter.chapter.id, currentPage.index), // KMK
                     onPartialImage = { partialBytes ->
                         if (
                             generation == imageGeneration &&

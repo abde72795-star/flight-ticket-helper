@@ -655,12 +655,12 @@ object PageTranslationService {
     )
 
     /** Translate a page the reader has not reached yet, without touching the reader status. */
-    suspend fun pretranslate(bytes: ByteArray, seriesId: Long?, scan: Scan, priority: () -> Int) {
+    suspend fun pretranslate(bytes: ByteArray, seriesId: Long?, scan: Scan, pageRef: PageRef? = null, priority: () -> Int) {
         if (!preferences.enabled().get() || bytes.isEmpty()) return
         _lookaheadInProgress.update { it + 1 }
         try {
             // Diagnostics never stop reading ahead; each report is kept until that page is reached.
-            val result = translateBytes(bytes, publishStatus = false, seriesId = seriesId, priority = priority, scan = scan)
+            val result = translateBytes(bytes, publishStatus = false, seriesId = seriesId, priority = priority, scan = scan, pageRef = pageRef)
             if (result != null) scan.onRecognised(true)
         } finally {
             _lookaheadInProgress.update { (it - 1).coerceAtLeast(0) }
@@ -705,9 +705,11 @@ object PageTranslationService {
         // KMK: on a retranslate, the part of the page on screen as fractions of the image; null means all of it.
         visibleArea: RectF? = null,
         priority: () -> Int = { 0 },
+        pageRef: PageRef? = null, // KMK
     ): ByteArray? = translateBytes(
         bytes,
         publishStatus = true,
+        pageRef = pageRef, // KMK
         forceRetranslate = forceRetranslate,
         seriesId = seriesId,
         onPartialImage = onPartialImage,
@@ -724,6 +726,7 @@ object PageTranslationService {
         priority: () -> Int,
         scan: Scan? = null,
         visibleArea: RectF? = null,
+        pageRef: PageRef? = null, // KMK
     ): ByteArray? {
         // KMK -->
         val job = if (publishStatus) {
@@ -734,8 +737,11 @@ object PageTranslationService {
         }
         // KMK <--
         try {
-            return withIOContext {
-                run(bytes, publishStatus, forceRetranslate, seriesId, priority, scan, onPartialImage, visibleArea, job)
+            // KMK: the page's identity travels in the coroutine context so translation can keep chapter context.
+            return withContext(pageRef ?: kotlin.coroutines.EmptyCoroutineContext) {
+                withIOContext {
+                    run(bytes, publishStatus, forceRetranslate, seriesId, priority, scan, onPartialImage, visibleArea, job)
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -824,9 +830,9 @@ object PageTranslationService {
             "ocr-pipeline=multiscript-union-post-group-filter-per-row-direction-v6-thin-stroke-confidence-retry",
             // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
             // from their stored (incomplete) text.
-            "ocr-reading=ascent-levels-v13-region-recovery",
+            "ocr-reading=ascent-levels-v14-region-recovery",
             "translation-quality=arabic-script-gate-v1",
-            "translation-scheduling=progressive-400-700-700-min100-v3",
+            "translation-scheduling=progressive-400-700-700-context-v4",
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
         val manual = manualBlocks(imageHash, target) // KMK
@@ -958,9 +964,11 @@ object PageTranslationService {
                     gate.acquire(priority)
                     gateHeld = true
                 }
+                metrics.mark("gate") // KMK
                 // KMK <--
                 try {
                     val bitmap = decode(bytes).also { decoded = it }
+                    metrics.mark("decode") // KMK
                     surface = bitmap // KMK
                     ensureVisiblePage(publishStatus, priority)
                     // KMK -->
@@ -2078,7 +2086,12 @@ object PageTranslationService {
                 checkCurrentPage()
                 val image = plannedBatch.band?.let { jpegOf(bitmap, it.first, it.last + 1) }
                 metrics?.request()
-                val first = translator.translate(TranslateRequest(requestTexts, source, target, image))
+                // KMK -->
+                // Context never delays a page: it is whatever the chapter already holds, none at its start.
+                val pageRef = kotlin.coroutines.coroutineContext[PageRef]
+                val context = pageRef?.let { PageContext.shared.select(it, requestTexts) }.orEmpty()
+                // KMK <--
+                val first = translator.translate(TranslateRequest(requestTexts, source, target, image, context = context)) // KMK
                 usedVision = usedVision || first.usedVision
                 if (first.profileName.isNotBlank()) profileName = first.profileName
                 acceptedTexts = List(parts.size) { index -> first.texts.getOrNull(index).orEmpty() }
@@ -2168,6 +2181,12 @@ object PageTranslationService {
                     assembled[part.blockIndex][part.partIndex] = translated
                 }
             }
+            // KMK -->
+            // What was translated stays as context for the next pages of this chapter.
+            kotlin.coroutines.coroutineContext[PageRef]?.let { ref ->
+                PageContext.shared.record(ref, parts.indices.map { requestTexts[it] to acceptedTexts.getOrNull(it).orEmpty() })
+            }
+            // KMK <--
 
             val newlyCompleted = LinkedHashMap<Int, String>()
             parts.map { it.blockIndex }.distinct().forEach { blockIndex ->
@@ -2619,7 +2638,9 @@ object PageTranslationService {
     ): List<TextBlock> {
         val budget = OcrRecovery.budgetFor(level)
         val doubt = min(sureThreshold, RECOVERY_DOUBT)
-        val plan = OcrRecovery.plan(missing, lines.filter { isDoubtful(it, doubt) }.map { it.box.toArea() }, budget)
+        // A read the filters would drop (a misread short word such as "I7." for "IT") is read again too, not lost.
+        val suspect = lines.filter { isDoubtful(it, doubt) || (it.text.any(Char::isLetter) && filterOcr(bitmap, listOf(it)).isEmpty()) }
+        val plan = OcrRecovery.plan(missing, suspect.map { it.box.toArea() }, budget)
         if (plan.isEmpty()) return lines
         val readers = buildList {
             add(engine)

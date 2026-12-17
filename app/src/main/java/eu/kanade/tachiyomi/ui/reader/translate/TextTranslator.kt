@@ -14,6 +14,10 @@ class TranslateRequest(
     /** JPEG of the page, only used when vision is enabled and the profile supports it. */
     val pageJpeg: ByteArray?,
     val qualityRetry: Boolean = false,
+    // KMK -->
+    /** Earlier lines of the same chapter, for understanding only; never translated or returned. Online engines ignore it. */
+    val context: List<ContextLine> = emptyList(),
+    // KMK <--
 )
 
 class TranslateResult(val texts: List<String>, val usedVision: Boolean, val profileName: String)
@@ -38,6 +42,9 @@ class TextTranslator(
         profileInstructions = profile.systemPrompt,
         withImage = vision,
         qualityRetry = request.qualityRetry,
+        // KMK -->
+        withContext = request.context.isNotEmpty(),
+        // KMK <--
     )
 
     /** Everything that changes the translated text, for the cache key. Never contains the API key. */
@@ -206,7 +213,9 @@ class TextTranslator(
         val key = store.apiKey(profile.id).orEmpty()
         val vision = preferences.visionEnabled().get() && profile.supportsVision && request.pageJpeg != null
         val system = LlmPrompt.system(options(profile, request, vision))
-        val user = LlmPrompt.user(request.texts)
+        // KMK -->
+        val user = LlmPrompt.user(request.texts, request.context.map { it.source to it.translation })
+        // KMK <--
 
         suspend fun ask(userText: String): List<String> {
             val reply = client.chat(profile, key, ChatMessage(system, userText, request.pageJpeg), vision)

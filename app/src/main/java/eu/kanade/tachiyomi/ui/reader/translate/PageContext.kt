@@ -1,0 +1,98 @@
+package eu.kanade.tachiyomi.ui.reader.translate
+
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+
+// KMK -->
+/** Which page of which chapter a translation belongs to. Travels in the coroutine context, so no signature changes. */
+class PageRef(val chapterId: Long, val index: Int) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<PageRef>
+}
+
+/** One translated segment kept as context: what the page said and what it was turned into. */
+class ContextLine(val source: String, val translation: String)
+
+/**
+ * What was already translated in the same chapter, kept so that a short page is translated with the story around it.
+ * Nothing waits for it: a page is sent at once with whatever context exists, and at the start of a chapter with none.
+ * Chapters never share context. A short page borrows the pages before it first, then the pages after it that were
+ * already read, until it has about [TARGET_CHARS] characters to understand (the context is never translated again).
+ */
+class PageContext(private val maxChapters: Int = MAX_CHAPTERS) {
+    private class Entry(val index: Int, val sequence: Long, val source: String, val translation: String)
+
+    private val chapters = LinkedHashMap<Long, MutableList<Entry>>()
+    private var sequence = 0L
+
+    /** Keeps what [pairs] (source to translation) say for [ref]; a source already kept for that page is replaced. */
+    @Synchronized
+    fun record(ref: PageRef, pairs: List<Pair<String, String>>) {
+        val kept = pairs.filter { it.first.isNotBlank() && it.second.isNotBlank() }
+        if (kept.isEmpty()) return
+        val entries = chapters.remove(ref.chapterId) ?: ArrayList()
+        chapters[ref.chapterId] = entries // most recently used chapter last
+        while (chapters.size > maxChapters) chapters.remove(chapters.keys.first())
+        for ((source, translation) in kept) {
+            entries.removeAll { it.index == ref.index && it.source == source }
+            entries += Entry(ref.index, sequence++, source, translation)
+        }
+        if (entries.size > MAX_ENTRIES) entries.subList(0, entries.size - MAX_ENTRIES).clear()
+    }
+
+    /**
+     * The context for [texts] of [ref]: nothing when the texts already have [TARGET_CHARS] characters or the chapter
+     * has nothing yet; otherwise the nearest earlier lines, then later ones, up to the shortfall, in reading order.
+     */
+    @Synchronized
+    fun select(ref: PageRef, texts: List<String>, targetChars: Int = TARGET_CHARS): List<ContextLine> {
+        val own = texts.sumOf { it.length }
+        if (own >= targetChars) return emptyList()
+        val entries = chapters[ref.chapterId] ?: return emptyList()
+        val ownSet = texts.toSet()
+        val usable = entries.filter { !(it.index == ref.index && it.source in ownSet) }
+        val before = usable.filter { it.index < ref.index || (it.index == ref.index) }
+            .sortedWith(compareBy<Entry> { it.index }.thenBy { it.sequence })
+        val after = usable.filter { it.index > ref.index }.sortedWith(compareBy<Entry> { it.index }.thenBy { it.sequence })
+        var have = own
+        val chosenBefore = ArrayList<Entry>()
+        for (entry in before.asReversed()) {
+            if (have >= targetChars) break
+            chosenBefore += entry
+            have += entry.source.length
+        }
+        val chosenAfter = ArrayList<Entry>()
+        for (entry in after) {
+            if (have >= targetChars) break
+            chosenAfter += entry
+            have += entry.source.length
+        }
+        val picked = (chosenBefore.asReversed() + chosenAfter).takeLastBounded()
+        return picked.map { ContextLine(it.source, it.translation) }
+    }
+
+    private fun List<Entry>.takeLastBounded(): List<Entry> {
+        var total = 0
+        val out = ArrayDeque<Entry>()
+        for (entry in asReversed()) {
+            total += entry.source.length
+            if (total > MAX_CONTEXT_CHARS && out.isNotEmpty()) break
+            out.addFirst(entry)
+        }
+        return out
+    }
+
+    @Synchronized
+    fun clear() {
+        chapters.clear()
+    }
+
+    companion object {
+        const val TARGET_CHARS = 100
+        const val MAX_CONTEXT_CHARS = 400
+        private const val MAX_CHAPTERS = 3
+        private const val MAX_ENTRIES = 300
+
+        val shared = PageContext()
+    }
+}
+// KMK <--

@@ -190,6 +190,7 @@ class TranslationLookahead(
                 bytes,
                 target.chapter.chapter.manga_id,
                 scan,
+                PageRef(target.chapter.chapter.id, target.index), // KMK
             ) { PageOrder.rank(target.chapter.chapter.id, target.index) }
             // pretranslate reports OCR/translation errors as a null result; do not leave the window worker waiting.
             if (!found.isCompleted) found.complete(false)
