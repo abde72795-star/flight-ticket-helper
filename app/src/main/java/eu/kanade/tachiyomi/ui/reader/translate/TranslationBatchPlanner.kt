@@ -22,7 +22,7 @@ internal data class TranslationBatch(val parts: List<TranslationPart>)
  */
 internal object TranslationBatchPlanner {
     // KMK -->
-    // The first batch holds up to 400 characters, every later one up to 700 (see BatchRules).
+    // The first batch holds up to 400 characters, every later one up to 700. A page with little text still goes out at once.
     private val TIER_CHARS = listOf(400, 700, 700)
     const val MAX_CHARS = 700
 

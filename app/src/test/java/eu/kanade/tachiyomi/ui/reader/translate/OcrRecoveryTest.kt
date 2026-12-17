@@ -34,6 +34,7 @@ class OcrRecoveryTest {
         (fast.maxRegions < balanced.maxRegions && balanced.maxRegions < accurate.maxRegions) shouldBe true
         (fast.attempts < balanced.attempts && balanced.attempts < accurate.attempts) shouldBe true
         (fast.enlarge <= balanced.enlarge && balanced.enlarge <= accurate.enlarge) shouldBe true
+        (fast.timeMs < balanced.timeMs && balanced.timeMs < accurate.timeMs) shouldBe true
         fast.latinModel shouldBe false
         balanced.latinModel shouldBe true
         balanced.secondEngine shouldBe false

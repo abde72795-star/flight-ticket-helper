@@ -27,6 +27,7 @@ internal object OcrRecovery {
      * @param enlarge the first enlargement; each next attempt enlarges more
      * @param latinModel a second, Latin model may be tried
      * @param secondEngine another engine reads the region too and the better reading wins
+     * @param timeMs the most time one page spends on recovery, so a page is never held back for long
      */
     class Budget(
         val maxRegions: Int,
@@ -34,6 +35,7 @@ internal object OcrRecovery {
         val enlarge: Float,
         val latinModel: Boolean,
         val secondEngine: Boolean,
+        val timeMs: Long,
     )
 
     const val MAX_ENLARGE = 6f
@@ -42,9 +44,9 @@ internal object OcrRecovery {
 
     /** Fast keeps only a light recovery; balanced adds a Latin model; accurate compares two engines. */
     fun budgetFor(level: Int): Budget = when {
-        level <= 0 -> Budget(maxRegions = 3, attempts = 1, enlarge = 2.5f, latinModel = false, secondEngine = false)
-        level == 1 -> Budget(maxRegions = 8, attempts = 2, enlarge = 3f, latinModel = true, secondEngine = false)
-        else -> Budget(maxRegions = 16, attempts = 3, enlarge = 3.5f, latinModel = true, secondEngine = true)
+        level <= 0 -> Budget(3, 1, 2.5f, latinModel = false, secondEngine = false, timeMs = 1_500L)
+        level == 1 -> Budget(8, 2, 3f, latinModel = true, secondEngine = false, timeMs = 4_000L)
+        else -> Budget(16, 3, 3.5f, latinModel = true, secondEngine = true, timeMs = 9_000L)
     }
 
     /**

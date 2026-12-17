@@ -585,9 +585,6 @@ object PageTranslationService {
     // KMK -->
     private val frontJobs = FrontPageStatus<Status>(Status.Idle) { it is Status.Working }
 
-    /** Large pages in a row that ended below [BatchRules.MIN_READING_CHARS]; see [BatchRules.STARVED_PAGES]. */
-    @Volatile private var starvedPages = 0
-
     /** The hand-selection being read, if any; it always belongs to the page in front. */
     @Volatile private var manualJob: FrontPageStatus.Job<Status>? = null
 
@@ -1801,7 +1798,6 @@ object PageTranslationService {
         metrics: PageMetrics,
         onPartialImage: suspend (ByteArray) -> Unit,
     ) {
-        var seenChars = 0 // KMK
         try {
             for (incoming in readings) {
                 var reading = incoming
@@ -1845,14 +1841,6 @@ object PageTranslationService {
                     val texts = run.map {
                         LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(it.text), blockSource)
                     }
-                    // KMK -->
-                    // A request waits for its minimum of characters (100 for the first, 400 for the second, 300 for
-                    // the next) unless the page is finished, enough short bubbles are ready, or several large
-                    // pages in a row had too little text. What is left when reading ends is sent with the page.
-                    val chars = texts.sumOf { it.length }
-                    seenChars = max(seenChars, chars)
-                    if (!BatchRules.mayDispatch(chars, texts.size, early.batches, reading.finalPage, starvedPages)) break
-                    // KMK <--
                     val count = ProgressiveReading.readyCount(
                         texts,
                         early.batches,
@@ -1922,12 +1910,6 @@ object PageTranslationService {
                     if (outcome.profileName.isNotBlank()) early.profileName = outcome.profileName
                     if (newlyRendered == 0) break
                 }
-                // KMK -->
-                if (reading.finalPage) {
-                    val large = bitmap.width.toLong() * bitmap.height >= LARGE_PAGE_PIXELS
-                    starvedPages = if (large && seenChars < BatchRules.MIN_READING_CHARS) starvedPages + 1 else 0
-                }
-                // KMK <--
             }
         } catch (error: CancellationException) {
             throw error
@@ -2645,7 +2627,10 @@ object PageTranslationService {
             if (budget.secondEngine && engine !== mlKitOcr) add(mlKitOcr)
         }
         var result = lines
+        val started = SystemClock.elapsedRealtime()
         for (area in plan) {
+            // The page is shown meanwhile; recovery never holds it back past the mode's time budget.
+            if (SystemClock.elapsedRealtime() - started > budget.timeMs) break
             val crop = OcrRecovery.cropFor(area, bitmap.width, bitmap.height)
             // A crop as large as the page would be the page itself, which is never recycled here.
             if (crop.width < 4 || crop.height < 4 || (crop.width >= bitmap.width && crop.height >= bitmap.height)) continue
@@ -2894,7 +2879,6 @@ object PageTranslationService {
     private const val VISION_MAX_SIDE = 1568
     private const val STRIP_HEIGHT = 1500
     private const val STRIP_OVERLAP = 100
-    private const val LARGE_PAGE_PIXELS = 1_500_000L // KMK
     private const val RECOVERY_DOUBT = 0.8f // KMK
     private const val DETECTOR_CROP_MARGIN = 0.28f
     private const val OCR_DESKEW_MIN_DEGREES = 1.5f

@@ -31,6 +31,13 @@ class TranslationBatchPlannerTest {
     }
 
     @Test
+    fun `two short bubbles on a long page are sent at once without waiting for more text`() {
+        val texts = listOf("Run!", "Where are you going?")
+        ProgressiveReading.readyCount(texts, 0, flushPartial = true) shouldBe 2
+        TranslationBatchPlanner.plan(texts).size shouldBe 1
+    }
+
+    @Test
     fun `later language runs continue the sequence of the page`() {
         val batches = TranslationBatchPlanner.plan(texts(count = 22, length = 100), startBatch = 1)
         batches.map { it.chars() } shouldBe listOf(700, 700, 700, 100)
