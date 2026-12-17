@@ -438,7 +438,7 @@ class PagerPageHolder(
                     forceRetranslate = forceRetranslate,
                     seriesId = page.chapter.chapter.manga_id,
                     visibleArea = visibleArea,
-                    pageRef = PageRef(page.chapter.chapter.id, page.index), // KMK
+                    pageRef = PageRef(page.chapter.chapter.id ?: -1L, page.index), // KMK
                     onPartialImage = { partialBytes ->
                         if (
                             generation == imageGeneration &&

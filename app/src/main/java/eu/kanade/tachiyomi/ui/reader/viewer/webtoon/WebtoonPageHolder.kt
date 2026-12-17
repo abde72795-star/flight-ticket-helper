@@ -469,7 +469,7 @@ class WebtoonPageHolder(
                     forceRetranslate = forceRetranslate,
                     seriesId = currentPage.chapter.chapter.manga_id,
                     visibleArea = visibleArea,
-                    pageRef = PageRef(currentPage.chapter.chapter.id, currentPage.index), // KMK
+                    pageRef = PageRef(currentPage.chapter.chapter.id ?: -1L, currentPage.index), // KMK
                     onPartialImage = { partialBytes ->
                         if (
                             generation == imageGeneration &&

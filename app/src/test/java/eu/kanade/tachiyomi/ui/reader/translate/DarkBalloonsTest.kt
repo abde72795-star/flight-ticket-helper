@@ -10,21 +10,27 @@ class DarkBalloonsTest {
     private fun page(width: Int, height: Int) = IntArray(width * height) { white }
 
     private fun fill(pixels: IntArray, width: Int, x0: Int, y0: Int, x1: Int, y1: Int, colour: Int) {
-        for (y in y0 until y1) for (x in x0 until x1) pixels[y * width + x] = colour
+        for (y in y0 until y1) {
+            for (x in x0 until x1) pixels[y * width + x] = colour
+        }
     }
 
     private fun oval(pixels: IntArray, width: Int, cx: Int, cy: Int, rx: Int, ry: Int) {
-        for (y in cy - ry..cy + ry) for (x in cx - rx..cx + rx) {
-            val dx = (x - cx).toFloat() / rx
-            val dy = (y - cy).toFloat() / ry
-            if (dx * dx + dy * dy <= 1f) pixels[y * width + x] = black
+        for (y in cy - ry..cy + ry) {
+            for (x in cx - rx..cx + rx) {
+                val dx = (x - cx).toFloat() / rx
+                val dy = (y - cy).toFloat() / ry
+                if (dx * dx + dy * dy <= 1f) pixels[y * width + x] = black
+            }
         }
     }
 
     /** Light "lettering": short strokes in rows, like words. */
     private fun lettering(pixels: IntArray, width: Int, x0: Int, y0: Int) {
-        for (row in 0 until 3) for (word in 0 until 4) {
-            fill(pixels, width, x0 + word * 22, y0 + row * 12, x0 + word * 22 + 14, y0 + row * 12 + 6, white)
+        for (row in 0 until 3) {
+            for (word in 0 until 4) {
+                fill(pixels, width, x0 + word * 22, y0 + row * 12, x0 + word * 22 + 14, y0 + row * 12 + 6, white)
+            }
         }
     }
 

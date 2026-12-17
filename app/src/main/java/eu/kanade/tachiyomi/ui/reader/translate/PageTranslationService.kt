@@ -712,8 +712,8 @@ object PageTranslationService {
         onPartialImage: suspend (ByteArray) -> Unit = {},
         // KMK: on a retranslate, the part of the page on screen as fractions of the image; null means all of it.
         visibleArea: RectF? = null,
-        priority: () -> Int = { 0 },
         pageRef: PageRef? = null, // KMK
+        priority: () -> Int = { 0 },
     ): ByteArray? = translateBytes(
         bytes,
         publishStatus = true,
