@@ -1,9 +1,17 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
+import android.app.Application
 import io.kotest.matchers.floats.plusOrMinus
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.robolectric.annotation.Config
+import org.robolectric.junit.jupiter.RobolectricExtension
 
+// KMK -->
+@ExtendWith(RobolectricExtension::class)
+@Config(sdk = [34], application = Application::class)
+// KMK <--
 class PageRendererRotationFitTest {
 
     @Test
