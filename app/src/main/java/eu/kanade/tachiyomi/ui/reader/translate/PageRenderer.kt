@@ -40,7 +40,7 @@ data class RenderStyle(
     /** KMK: rebuild the artwork under text that is not on a flat bubble. */
     val restoreBackground: Boolean = true,
     /** KMK: experimental, id of the [InpaintModel] that rebuilds that artwork. */
-    val inpaint: String = InpaintModel.OPENCV.id,
+    val inpaint: String = InpaintModel.ASCENT_UV.id,
 )
 
 /**
@@ -83,7 +83,6 @@ object PageRenderer {
         targetLanguage: String = "", // KMK: internal, takes the internal page map
         // KMK: (page, area, OCR boxes, exact OCR outlines grown by the erase margin)
         modelErase: (Bitmap, Rect, List<Rect>, List<List<Float>>) -> Boolean = { _, _, _, _ -> false },
-        onOpenCv: (nanoseconds: Long) -> Unit = {},
         onModelFailed: () -> Unit = {},
         // KMK: bubble map of the untouched page, made beside OCR; worked out here when absent.
         analysedPage: CaptionRegion.Page? = null,
@@ -156,20 +155,13 @@ object PageRenderer {
             if (p.block.translated.isBlank()) continue
             // KMK -->
             if (style.restoreBackground && !TextEraser.isFlat(out, p.area, p.background)) {
-                val useModel = style.inpaint != InpaintModel.OPENCV.id
                 // Restoration always receives original OCR glyph boxes. The fitted translation
                 // rectangles are a separate coordinate space and must never drive the inpaint mask.
                 if (modelErase(out, p.area, restorationTextBoxes(written.map { it.block }), restorationOutlines)) { // KMK
                     restored.add(p)
                     continue
                 }
-                if (useModel) onModelFailed()
-                val started = System.nanoTime()
-                if (TextEraser.erase(out, p.area, listOf(Rect(p.block.box)), listOf(p.eraseOutline))) { // KMK
-                    onOpenCv(System.nanoTime() - started)
-                    restored.add(p)
-                    continue
-                }
+                onModelFailed()
             }
             // KMK <--
             fill.color = p.background
@@ -533,15 +525,22 @@ object PageRenderer {
             requestedWeight.coerceIn(100, 900)
         }
 
-    /** Keep Arabic outlines proportional and prevent heavy joins at small sizes. */
+    // KMK -->
+    /**
+     * Total width of the outline stroke. The lettering is drawn over it, so only half shows: the widths are
+     * twice what should be seen. Arabic stays narrower than Latin so joins and counters stay open.
+     */
     internal fun effectiveStrokeWidth(text: String, textSize: Float, configuredWidth: Float): Float {
         return if (text.any { isArabicChar(it.code) }) {
-            // Keep Arabic joins and counters open: use a narrow outline, never a heavy halo.
-            max(0.55f, textSize * configuredWidth.coerceIn(0.025f, 0.05f))
+            max(ARABIC_STROKE_MIN_PX, textSize * (configuredWidth * 2f).coerceIn(0.05f, 0.11f))
         } else {
-            max(0.8f, textSize * configuredWidth.coerceIn(0.035f, 0.055f))
+            max(LATIN_STROKE_MIN_PX, textSize * (configuredWidth * 2.4f).coerceIn(0.07f, 0.14f))
         }
     }
+
+    private const val ARABIC_STROKE_MIN_PX = 1.6f
+    private const val LATIN_STROKE_MIN_PX = 2f
+    // KMK <--
 
     // KMK -->
     /** Black around light lettering, white around dark lettering, custom text colours included. */

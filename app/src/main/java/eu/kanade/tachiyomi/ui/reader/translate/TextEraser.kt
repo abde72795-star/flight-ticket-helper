@@ -4,34 +4,23 @@ package eu.kanade.tachiyomi.ui.reader.translate
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
-import logcat.LogPriority
-import org.opencv.android.OpenCVLoader
-import org.opencv.android.Utils
-import org.opencv.core.Core
-import org.opencv.core.CvType
-import org.opencv.core.Mat
-import org.opencv.core.MatOfPoint
-import org.opencv.core.Point
-import org.opencv.core.Scalar
-import org.opencv.core.Size
-import org.opencv.imgproc.Imgproc
-import org.opencv.photo.Photo
-import tachiyomi.core.common.util.system.logcat
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
-/**
- * Removes lettering drawn over artwork: only the pixels of the strokes are masked, then rebuilt from
- * their surroundings. Flat bubbles are left to the faster plain fill.
- */
+/** Flat-bubble helpers: tells whether a text area sits on one plain colour and repaints it with that colour. */
 internal object TextEraser {
 
-    private val available by lazy {
-        runCatching { OpenCVLoader.initLocal() }
-            .onFailure { logcat(LogPriority.WARN, it) { "OpenCV is not available" } }
-            .getOrDefault(false)
+    /** Accept credible text-line slopes through 60 degrees; reject near-vertical or ambiguous blocks. */
+    internal fun normaliseTextRotation(degrees: Double): Float {
+        if (!degrees.isFinite()) return 0f
+        var angle = degrees
+        // Reduce equivalent baseline directions modulo 180 degrees only.
+        // Preserve steep but readable captions through 60 degrees; reject near-vertical
+        // directions rather than folding them into shallow angles and rotating artwork.
+        while (angle > 90.0) angle -= 180.0
+        while (angle < -90.0) angle += 180.0
+        return angle.takeIf { kotlin.math.abs(it) in 1.2..60.0 }?.toFloat() ?: 0f
     }
 
     /** True when most of the ring around [area] has the colour [background]. */
@@ -58,264 +47,9 @@ internal object TextEraser {
         return total > 0 && close >= total * FLAT_SHARE
     }
 
-    /**
-     * Estimates the baseline angle from OCR-bounded glyph components. It never scans outside
-     * the OCR region, rejects edge contours (usually balloon borders), specks, vertical layouts,
-     * and multi-row regions without one dominant baseline. Zero means no safe rotation was found.
-     */
-    fun estimateRotation(bitmap: Bitmap, area: Rect): Float {
-        if (!available || area.width() < 24 || area.height() < 8 || area.width() < area.height() * 1.25f) return 0f
-        val clipped = Rect(area)
-        if (!clipped.intersect(0, 0, bitmap.width, bitmap.height)) return 0f
-        return runCatching {
-            val patch = Bitmap.createBitmap(bitmap, clipped.left, clipped.top, clipped.width(), clipped.height())
-            val mats = ArrayList<Mat>()
-            try {
-                val rgba = matFor(mats)
-                Utils.bitmapToMat(patch, rgba)
-                val gray = matFor(mats)
-                Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
-                val candidates = ArrayList<Pair<Float, Float>>()
-                for (thresholdType in intArrayOf(
-                    Imgproc.THRESH_BINARY_INV or Imgproc.THRESH_OTSU,
-                    Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU,
-                )) {
-                    val binary = matFor(mats)
-                    Imgproc.threshold(gray, binary, 0.0, 255.0, thresholdType)
-                    val labels = matFor(mats)
-                    val stats = matFor(mats)
-                    val centroids = matFor(mats)
-                    val count = Imgproc.connectedComponentsWithStats(binary, labels, stats, centroids, 8, CvType.CV_32S)
-                    val centers = ArrayList<Pair<Double, Double>>()
-                    val maxComponentArea = clipped.width() * clipped.height() * 0.12
-                    val values = IntArray(5)
-                    for (label in 1 until count) {
-                        stats.get(label, 0, values)
-                        val left = values[Imgproc.CC_STAT_LEFT]
-                        val top = values[Imgproc.CC_STAT_TOP]
-                        val width = values[Imgproc.CC_STAT_WIDTH]
-                        val height = values[Imgproc.CC_STAT_HEIGHT]
-                        val pixels = values[Imgproc.CC_STAT_AREA]
-                        if (left <= 0 || top <= 0 || left + width >= clipped.width() - 1 ||
-                            top + height >= clipped.height() - 1 || pixels < 2 || pixels > maxComponentArea ||
-                            width > clipped.width() * 0.40f || height > clipped.height() * 0.65f
-                        ) {
-                            continue
-                        }
-                        centers += (left + width / 2.0) to (top + height / 2.0)
-                        if (centers.size >= 160) break
-                    }
-                    if (centers.size < 4) continue
-                    val meanX = centers.sumOf { it.first } / centers.size
-                    val meanY = centers.sumOf { it.second } / centers.size
-                    var xx = 0.0
-                    var yy = 0.0
-                    var xy = 0.0
-                    for ((x, y) in centers) {
-                        val dx = x - meanX
-                        val dy = y - meanY
-                        xx += dx * dx
-                        yy += dy * dy
-                        xy += dx * dy
-                    }
-                    if (xx <= 1.0) continue
-                    val discriminant = kotlin.math.sqrt((xx - yy) * (xx - yy) + 4.0 * xy * xy)
-                    val major = (xx + yy + discriminant) / 2.0
-                    val minor = (xx + yy - discriminant) / 2.0
-                    val coherence = 1.0 - minor / major.coerceAtLeast(1.0)
-                    val span = (centers.maxOf { it.first } - centers.minOf { it.first }) / clipped.width()
-                    if (coherence < 0.72 || span < 0.20) continue
-                    val degrees = Math.toDegrees(0.5 * kotlin.math.atan2(2.0 * xy, xx - yy))
-                    val accepted = normaliseTextRotation(degrees)
-                    if (kotlin.math.abs(accepted) >= 1.2f) {
-                        candidates += accepted to (coherence.toFloat() * span.toFloat())
-                    }
-                }
-                candidates.maxByOrNull { it.second }?.first ?: 0f
-            } finally {
-                mats.forEach { it.release() }
-                if (!patch.isRecycled) patch.recycle()
-            }
-        }.onFailure { logcat(LogPriority.DEBUG, it) { "Could not estimate OCR text baseline angle" } }.getOrDefault(0f)
-    }
 
-    private fun matFor(mats: MutableList<Mat>) = Mat().also(mats::add)
 
-    /** Accept credible text-line slopes through 60 degrees; reject near-vertical or ambiguous blocks. */
-    internal fun normaliseTextRotation(degrees: Double): Float {
-        if (!degrees.isFinite()) return 0f
-        var angle = degrees
-        // Reduce equivalent baseline directions modulo 180 degrees only.
-        // Preserve steep but readable captions through 60 degrees; reject near-vertical
-        // directions rather than folding them into shallow angles and rotating artwork.
-        while (angle > 90.0) angle -= 180.0
-        while (angle < -90.0) angle += 180.0
-        return angle.takeIf { kotlin.math.abs(it) in 1.2..60.0 }?.toFloat() ?: 0f
-    }
 
-    /** Rebuilds the art under the text in [area]. False when it could not, so the caller fills instead. */
-    // KMK: [outlines] are the exact OCR text outlines (8 floats each, already grown by the erase margin);
-    // when given, only pixels inside them can be erased.
-    fun erase(bitmap: Bitmap, area: Rect, ocrLines: List<Rect> = listOf(area), outlines: List<List<Float>> = emptyList()): Boolean {
-        if (area.width() < 4 || area.height() < 4 || !available) return false
-        return runCatching { inpaint(bitmap, area, ocrLines, outlines) }
-            .onFailure { logcat(LogPriority.WARN, it) { "Could not restore the background under a text block" } }
-            .getOrDefault(false)
-    }
-
-    private fun inpaint(bitmap: Bitmap, area: Rect, ocrLines: List<Rect>, outlines: List<List<Float>>): Boolean {
-        val outer = Rect(area).apply { inset(-CONTEXT_PX, -CONTEXT_PX) }
-        if (!outer.intersect(0, 0, bitmap.width, bitmap.height)) return false
-        val inside = org.opencv.core.Rect(
-            max(0, area.left - outer.left),
-            max(0, area.top - outer.top),
-            min(area.width(), outer.right - area.left),
-            min(area.height(), outer.bottom - area.top),
-        )
-        val patch = Bitmap.createBitmap(outer.width(), outer.height(), Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(outer.width() * outer.height())
-        bitmap.getPixels(pixels, 0, outer.width(), outer.left, outer.top, outer.width(), outer.height())
-        patch.setPixels(pixels, 0, outer.width(), 0, 0, outer.width(), outer.height())
-
-        val mats = ArrayList<Mat>()
-        fun mat() = Mat().also { mats.add(it) }
-        try {
-            val rgba = mat()
-            Utils.bitmapToMat(patch, rgba)
-            val rgb = mat()
-            Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
-            val gray = mat()
-            Imgproc.cvtColor(rgb, gray, Imgproc.COLOR_RGB2GRAY)
-
-            // Letters are thin compared with the block: top-hat finds light strokes, black-hat dark ones.
-            val side = (min(area.width(), area.height()) / 3).coerceIn(9, 41) or 1
-            val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(side.toDouble(), side.toDouble()))
-                .also { mats.add(it) }
-            val light = mat()
-            val dark = mat()
-            Imgproc.morphologyEx(gray, light, Imgproc.MORPH_TOPHAT, kernel)
-            Imgproc.morphologyEx(gray, dark, Imgproc.MORPH_BLACKHAT, kernel)
-            val strokes = mat()
-            Core.max(light, dark, strokes)
-            val found = mat()
-            val threshold = Imgproc.threshold(strokes, found, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
-            if (threshold < MIN_CONTRAST) Imgproc.threshold(strokes, found, MIN_CONTRAST, 255.0, Imgproc.THRESH_BINARY)
-
-            // Recover faint/anti-aliased stroke fragments missed by the global Otsu threshold.
-            // Adaptive threshold is applied to the top-hat/black-hat response, not raw artwork,
-            // so it is less likely to turn manga texture into a full-page mask.
-            val adaptive = mat()
-            val adaptiveSide = (min(area.width(), area.height()) / 3).coerceIn(11, 41) or 1
-            // KMK -->
-            // A pixel counts only when it stands ABOVE its neighbourhood (negative C). With +4 every flat
-            // pixel passed (0 > mean - 4), the whole block became one blob, dropOutline removed it with the
-            // letters fused in, and the text stayed while the erase still reported success.
-            val letters = mat()
-            found.copyTo(letters)
-            Imgproc.adaptiveThreshold(
-                strokes,
-                adaptive,
-                255.0,
-                Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
-                Imgproc.THRESH_BINARY,
-                adaptiveSide,
-                -ADAPTIVE_LIFT,
-            )
-            // KMK <--
-            Core.bitwise_or(found, adaptive, found)
-
-            // Only strokes inside the expanded OCR block are masked. Keep the entire detected
-            // region available so incomplete OCR ink components can be joined before inpainting.
-            val region = found.submat(inside).also { mats.add(it) }
-            val kept = mat()
-            region.copyTo(kept)
-            dropOutline(kept, mats)
-            val closeKernel = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(3.0, 3.0))
-                .also { mats.add(it) }
-            Imgproc.morphologyEx(kept, kept, Imgproc.MORPH_CLOSE, closeKernel)
-            val mask = Mat.zeros(found.size(), found.type()).also { mats.add(it) }
-            val target = mask.submat(inside).also { mats.add(it) }
-            kept.copyTo(target)
-            // Use every OCR line as a geometric guard, not only the union rectangle supplied by
-            // the renderer. This keeps fragmented/short line detections from leaving stray glyphs
-            // while preventing the adaptive threshold from expanding into unrelated artwork.
-            val lineGuard = Mat.zeros(mask.size(), mask.type()).also { mats.add(it) }
-            val guardRects = ocrLines.ifEmpty { listOf(area) }.mapNotNull { line ->
-                val left = (line.left - outer.left - LINE_GUARD_MARGIN).coerceIn(0, mask.cols())
-                val top = (line.top - outer.top - LINE_GUARD_MARGIN).coerceIn(0, mask.rows())
-                val right = (line.right - outer.left + LINE_GUARD_MARGIN).coerceIn(0, mask.cols())
-                val bottom = (line.bottom - outer.top + LINE_GUARD_MARGIN).coerceIn(0, mask.rows())
-                if (right <= left || bottom <= top) null else org.opencv.core.Rect(left, top, right - left, bottom - top)
-            }
-            // KMK -->
-            val polygons = outlines.filter { it.size == 8 }
-            if (polygons.isEmpty()) {
-                guardRects.forEach { lineGuard.submat(it).also { sub -> mats.add(sub) }.setTo(Scalar(255.0)) }
-            } else {
-                // Exact OCR outlines, turned with the text: a slanted line erases only its own strip.
-                val shapes = polygons.map { corners ->
-                    MatOfPoint(
-                        *Array(4) { i ->
-                            Point((corners[i * 2] - outer.left).toDouble(), (corners[i * 2 + 1] - outer.top).toDouble())
-                        },
-                    ).also { mats.add(it) }
-                }
-                Imgproc.fillPoly(lineGuard, shapes, Scalar(255.0))
-            }
-            // KMK <--
-            Core.bitwise_and(mask, lineGuard, mask)
-            if (Core.countNonZero(mask) == 0) return false
-            // KMK -->
-            // The mask must hold most of the letters OCR read; otherwise report failure so the caller
-            // repaints the outline instead of drawing the translation over untouched text.
-            Core.bitwise_and(letters, lineGuard, letters)
-            val letterPixels = Core.countNonZero(letters)
-            if (letterPixels > 0) {
-                val covered = mat()
-                Core.bitwise_and(letters, mask, covered)
-                if (Core.countNonZero(covered) < letterPixels * MIN_LETTER_COVERAGE) return false
-            }
-            // KMK <--
-            // Take in the soft edges around each letter; small blocks use a gentler grow and radius.
-            val small = min(area.width(), area.height()) < SMALL_BLOCK_PX
-            // Scale the halo with the glyph height: a fixed 7px halo misses large lettering,
-            // while the same halo can erase neighbouring art on tiny captions.
-            val growSide = if (small) {
-                SMALL_GROW
-            } else {
-                ((min(area.width(), area.height()) * 0.10f).roundToInt().coerceIn(GROW, LARGE_GROW) or 1)
-            }
-            val grow = Imgproc.getStructuringElement(
-                Imgproc.MORPH_ELLIPSE,
-                Size(growSide.toDouble(), growSide.toDouble()),
-            ).also { mats.add(it) }
-            Imgproc.dilate(mask, mask, grow)
-            val limit = Mat.zeros(mask.size(), mask.type()).also { mats.add(it) }
-            val roomLeft = max(0, inside.x - LIMIT_MARGIN)
-            val roomTop = max(0, inside.y - LIMIT_MARGIN)
-            val room = org.opencv.core.Rect(
-                roomLeft,
-                roomTop,
-                min(mask.cols(), inside.x + inside.width + LIMIT_MARGIN) - roomLeft,
-                min(mask.rows(), inside.y + inside.height + LIMIT_MARGIN) - roomTop,
-            )
-            limit.submat(room).also { mats.add(it) }.setTo(Scalar(255.0))
-            Core.bitwise_and(mask, limit, mask)
-            // KMK: the halo grown around each letter must not leave the text outline either.
-            if (outlines.any { it.size == 8 }) Core.bitwise_and(mask, lineGuard, mask)
-
-            val restored = mat()
-            Photo.inpaint(rgb, mask, restored, if (small) SMALL_INPAINT_RADIUS else INPAINT_RADIUS, Photo.INPAINT_TELEA)
-            Imgproc.cvtColor(restored, rgba, Imgproc.COLOR_RGB2RGBA)
-            Utils.matToBitmap(rgba, patch)
-            patch.getPixels(pixels, 0, outer.width(), 0, 0, outer.width(), outer.height())
-            bitmap.setPixels(pixels, 0, outer.width(), outer.left, outer.top, outer.width(), outer.height())
-            return true
-        } finally {
-            mats.forEach { it.release() }
-            patch.recycle()
-        }
-    }
 
     // KMK -->
     /**
@@ -524,47 +258,10 @@ internal object TextEraser {
         abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))
     // KMK <--
 
-    /**
-     * Clears the long strokes that touch the block's edge in [strokes]: they are the bubble outline,
-     * not lettering, and rebuilding them is what smeared dark patches outside small bubbles.
-     */
-    private fun dropOutline(strokes: Mat, mats: MutableList<Mat>) {
-        val labels = Mat().also { mats.add(it) }
-        val stats = Mat().also { mats.add(it) }
-        val centroids = Mat().also { mats.add(it) }
-        val count = Imgproc.connectedComponentsWithStats(strokes, labels, stats, centroids, 8, CvType.CV_32S)
-        val width = strokes.cols()
-        val height = strokes.rows()
-        val piece = Mat().also { mats.add(it) }
-        val box = IntArray(4)
-        for (label in 1 until count) {
-            stats.get(label, 0, box)
-            val (left, top, w, h) = box
-            val touchesEdge = left <= 0 || top <= 0 || left + w >= width || top + h >= height
-            val long = w >= width * OUTLINE_SPAN || h >= height * OUTLINE_SPAN
-            if (touchesEdge && long) {
-                Core.compare(labels, Scalar(label.toDouble()), piece, Core.CMP_EQ)
-                strokes.setTo(Scalar(0.0), piece)
-            }
-        }
-    }
-
-    private const val LINE_GUARD_MARGIN = 5
     private const val FLAT_DIFFERENCE = 36
     private const val FLAT_SHARE = 0.85
-    private const val CONTEXT_PX = 12
-    private const val MIN_CONTRAST = 24.0
-    private const val INPAINT_RADIUS = 4.0
-    private const val SMALL_INPAINT_RADIUS = 3.0
-    private const val GROW = 5
-    private const val LARGE_GROW = 13
-    private const val SMALL_GROW = 3
-    private const val SMALL_BLOCK_PX = 56
-    private const val LIMIT_MARGIN = 5
     private const val OUTLINE_SPAN = 0.55
     private const val BORDER_INK_GAP = 150 // KMK
-    private const val ADAPTIVE_LIFT = 6.0 // KMK: how far above its neighbourhood a stroke pixel must be
-    private const val MIN_LETTER_COVERAGE = 0.6 // KMK
     private const val MAX_BORDER_SHARE = 0.35 // KMK: more kept "border" than this means a wrong colour
     private const val MIN_RING_PIXELS = 12 // KMK: fewer pixels outside the outline is not a sample
 }

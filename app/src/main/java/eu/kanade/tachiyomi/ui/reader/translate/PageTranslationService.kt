@@ -186,7 +186,6 @@ object PageTranslationService {
                 if (readerVisible) return@launch
                 if (running.value == 0 && _lookaheadInProgress.value == 0) {
                     PaddleOcrEngine.releaseForMemoryPressure("reader out of sight")
-                    HayaiEraser.release()
                     return@launch
                 }
             }
@@ -1489,7 +1488,6 @@ object PageTranslationService {
                                             if (forceRetranslate && !restorationCacheCleared) {
                                                 val inpaint = InpaintModel.fromId(style.inpaint)
                                                 cleanBackground.forget("$imageHash-${inpaint.id}-$CLEAN_PATCH_VERSION")
-                                                cleanBackground.forget("$imageHash-opencv-$CLEAN_PATCH_VERSION")
                                                 restorationCacheCleared = true
                                             }
                                             ensureVisiblePage(publishStatus, priority)
@@ -1575,7 +1573,6 @@ object PageTranslationService {
                     if (forceRetranslate && !restorationCacheCleared) {
                         val inpaint = InpaintModel.fromId(style.inpaint)
                         cleanBackground.forget("$imageHash-${inpaint.id}-$CLEAN_PATCH_VERSION")
-                        cleanBackground.forget("$imageHash-opencv-$CLEAN_PATCH_VERSION")
                         restorationCacheCleared = true
                     }
                     val manualTranslated = withManual(emptyList(), manual)
@@ -1649,13 +1646,7 @@ object PageTranslationService {
         try {
             ensureVisiblePage(publishStatus, priority)
             var modelFailed = false
-            val inpaint = InpaintModel.fromId(style.inpaint)
-            val modelPatches = "$imageHash-${inpaint.id}-$CLEAN_PATCH_VERSION"
-            val openCvPatches = "$imageHash-opencv-$CLEAN_PATCH_VERSION"
-            var restoreNanos = 0L
-            var restored = 0
-            var openCvNanos = 0L
-            var openCvRestored = 0
+            val modelPatches = "$imageHash-${InpaintModel.ASCENT_UV.id}-$CLEAN_PATCH_VERSION"
 
             PageRenderer.render(
                 bitmap,
@@ -1664,52 +1655,14 @@ object PageTranslationService {
                 targetLanguage = targetLanguage,
                 analysedPage = analysedPage,
                 modelErase = { page, area, texts, outlines ->
-                    val modelRestored = if (inpaint == InpaintModel.OPENCV) {
-                        false
-                    } else {
-                        cleanBackground.erase(modelPatches, page, area) { missing ->
-                            runBlocking { renderGate.yieldTo(priority) }
-                            ensureVisiblePage(publishStatus, priority)
-                            val started = System.nanoTime()
-                            when (inpaint) {
-                                InpaintModel.HAYAI_NANO -> HayaiEraser.erase(page, missing, texts, outlines)
-                                InpaintModel.ASCENT_UV -> AscentEraser.erase(page, missing, texts, outlines)
-                                InpaintModel.OPENCV -> false
-                            }.also {
-                                if (it) {
-                                    restoreNanos += System.nanoTime() - started
-                                    restored++
-                                }
-                            }
-                        }
+                    cleanBackground.erase(modelPatches, page, area) { missing ->
+                        runBlocking { renderGate.yieldTo(priority) }
+                        ensureVisiblePage(publishStatus, priority)
+                        AscentEraser.erase(page, missing, texts, outlines)
                     }
-                    if (modelRestored) {
-                        true
-                    } else {
-                        if (inpaint != InpaintModel.OPENCV) modelFailed = true
-                        cleanBackground.erase(openCvPatches, page, area) { missing ->
-                            runBlocking { renderGate.yieldTo(priority) }
-                            ensureVisiblePage(publishStatus, priority)
-                            val started = System.nanoTime()
-                            TextEraser.erase(page, missing, texts, outlines).also {
-                                if (it) {
-                                    openCvNanos += System.nanoTime() - started
-                                    openCvRestored++
-                                }
-                            }
-                        }
-                    }
-                },
-                onOpenCv = {
-                    openCvNanos += it
-                    openCvRestored++
                 },
                 onModelFailed = { modelFailed = true },
             )
-            HayaiEraser.recordTime(inpaint, restoreNanos / 1_000_000, restored)
-            if (inpaint != InpaintModel.OPENCV) {
-                HayaiEraser.recordTime(InpaintModel.OPENCV, openCvNanos / 1_000_000, openCvRestored)
-            }
             return !modelFailed
         } finally {
             renderGate.release()

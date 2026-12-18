@@ -43,41 +43,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify-hayai-model:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Check Hayai Inpaint Nano, its tensors and one restoration
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m pip install --disable-pip-version-check onnxruntime numpy
-          base=https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano/resolve
-          curl -fsSL --retry 3 -o hayai.onnx "$base/85164ed9a23febf7d17ac8a303b89acf78262764/hayai_inpaint_nano_512.onnx" \
-            || curl -fsSL --retry 3 -o hayai.onnx "$base/main/hayai_inpaint_nano_512.onnx"
-          ls -l hayai.onnx
-          sha256sum hayai.onnx
-          python - <<'PY'
-          import time, numpy as np, onnxruntime as ort
-          s = ort.InferenceSession("hayai.onnx", providers=["CPUExecutionProvider"])
-          for t in s.get_inputs() + s.get_outputs():
-              print("TENSOR", t.name, t.shape, t.type)
-          mask = np.zeros((1, 1, 512, 512), np.float32)
-          mask[..., 200:300, 150:350] = 1
-          image = np.full((1, 3, 512, 512), 0.5, np.float32)
-          image[..., 220:280, 170:330] = 0.0  # black "text" inside the hole
-          names = {t.shape[1]: t.name for t in s.get_inputs()}
-          started = time.time()
-          out = s.run(None, {names[3]: image, names[1]: mask})[0]
-          hole = out[..., 200:300, 150:350]
-          print("RESULT seconds", time.time() - started, "min", out.min(), "max", out.max(), "hole mean", hole.mean())
-          assert out.shape == (1, 3, 512, 512)
-          assert abs(hole.mean() - 0.5) < 0.15, "grey hole was not rebuilt as grey"
-          PY
-
   validate-and-build:
-    needs:
-      - verify-hayai-model
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -100,7 +66,7 @@ jobs:
           cache-disabled: false
           cache-read-only: false
 
-      - name: Prepare NCNN/OpenCV runtimes and Hayai Nano inpaint model (OCR weights stay out of APK)
+      - name: Prepare NCNN/OpenCV runtimes (OCR weights stay out of APK)
         shell: bash
         run: bash .github/scripts/prepare_ocr_native.sh
 

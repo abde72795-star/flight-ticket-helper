@@ -2,25 +2,16 @@ package eu.kanade.tachiyomi.ui.reader.translate
 
 // KMK -->
 /**
- * The supported background restoration backends.
- * Shinpo UV is the local Ascent colour-propagation inpainter; Hayai Nano is the bundled neural model;
- * OpenCV remains the final compatibility fallback.
+ * The only background restoration engine: Shinpo UV, the local colour-propagation inpainter.
+ * Saved choices of removed engines (Hayai Nano, OpenCV) resolve to it.
  */
 enum class InpaintModel(val id: String, val label: String) {
-    HAYAI_NANO("hayai_nano", "Hayai Nano"),
-    ASCENT_UV("shinpo_uv", "Shinpo UV · Ascent"),
-    OPENCV("opencv", "OpenCV"),
+    ASCENT_UV("shinpo_uv", "Shinpo UV"),
     ;
 
-    /** The next available backend in the background restoration cycle. */
-    fun next(step: Int): InpaintModel = entries[(ordinal + step).mod(entries.size)]
-
     companion object {
-        fun fromId(id: String) = when (id) {
-            "lama", "manga_lama", "hayai", "mat", "aot_gan" -> HAYAI_NANO
-            "ascent", "ascent_uv", "shinpo_uv" -> ASCENT_UV
-            else -> entries.firstOrNull { it.id == id } ?: OPENCV
-        }
+        @Suppress("UNUSED_PARAMETER")
+        fun fromId(id: String) = ASCENT_UV
     }
 }
 // KMK <--

@@ -40,18 +40,10 @@ printf 'Native dependency preflight passed.\\nNCNN: %s\\nOpenCV: %s\\n' "$NCNN_C
 # OCR model weights are downloaded by the app to app-private storage on first use.
 # The APK contains the NCNN/OpenCV runtime and dictionary, not detector/recogniser weight files.
 curl -fL --retry 3 "https://raw.githubusercontent.com/nihui/ncnn-android-ppocrv5/671ac4a/app/src/main/jni/ppocrv5_dict.h" -o "$JNI_DIR/ppocrv5_dict.h"
-# Hayai Inpaint Nano (Apache-2.0) is built into the APK, so restoring the background never needs a download.
-HAYAI_DIR="app/src/main/ocrAssets/hayai"
-HAYAI_BASE="https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano/resolve"
-mkdir -p "$HAYAI_DIR"
-curl -fL --retry 3 "$HAYAI_BASE/85164ed9a23febf7d17ac8a303b89acf78262764/hayai_inpaint_nano_512.onnx" -o "$HAYAI_DIR/hayai_inpaint_nano_512.onnx" \
-  || curl -fL --retry 3 "$HAYAI_BASE/main/hayai_inpaint_nano_512.onnx" -o "$HAYAI_DIR/hayai_inpaint_nano_512.onnx"
-test -s "$HAYAI_DIR/hayai_inpaint_nano_512.onnx"
-sha256sum "$HAYAI_DIR/hayai_inpaint_nano_512.onnx"
 # English word list (Google 20k by frequency) for repairing look-alike letters OCR misreads (G/S, D/O, H/Y).
 WORDS_DIR="app/src/main/ocrAssets/ocrfix"
 mkdir -p "$WORDS_DIR"
 curl -fL --retry 3 "https://raw.githubusercontent.com/first20hours/google-10000-english/master/20k.txt" -o "$WORDS_DIR/en_words.txt"
 test "$(wc -l < "$WORDS_DIR/en_words.txt")" -gt 15000
 test -s "$JNI_DIR/ppocrv5_dict.h"
-echo "NCNN/OpenCV runtimes and Hayai Inpaint Nano ready. OCR weights are downloaded at runtime."
+echo "NCNN/OpenCV runtimes ready. OCR weights are downloaded at runtime."

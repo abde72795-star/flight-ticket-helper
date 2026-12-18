@@ -36,8 +36,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,8 +69,6 @@ import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.domain.ui.model.AppTheme
 import eu.kanade.presentation.util.Screen
-import eu.kanade.tachiyomi.ui.reader.translate.HayaiEraser
-import eu.kanade.tachiyomi.ui.reader.translate.InpaintModel
 import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
 import eu.kanade.tachiyomi.ui.reader.translate.OcrScheduleMode
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
@@ -82,7 +78,6 @@ import eu.kanade.tachiyomi.ui.reader.translate.TranslationEngine
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationLanguages
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationPreferences
 import eu.kanade.tachiyomi.ui.reader.translate.ui.TranslationWindowState
-import kotlinx.coroutines.delay
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
@@ -390,7 +385,7 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
         val textStyle = remember { Injekt.get<TextStylePreferences>() }
         val autoOutline by textStyle.autoOutline().collectAsState()
         PopupSwitch("حدود معاكسة للون الخط", autoOutline) { textStyle.autoOutline().set(it) }
-        InpaintChooser(textStyle)
+        InpaintChooser()
         // KMK <--
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             // KMK -->
@@ -402,77 +397,15 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
 }
 
 // KMK -->
-/** Arrows cycle through the ways of rebuilding the background; the page follows once the arrows rest. */
+/** The background is rebuilt by Shinpo UV only; there is nothing to choose. */
 @Composable
-private fun InpaintChooser(textStyle: TextStylePreferences) {
-    val preference = remember { textStyle.inpaintModel() }
-    val saved by preference.collectAsState()
-    val failed by HayaiEraser.failed.collectAsState()
-    var shown by remember { mutableStateOf(InpaintModel.fromId(saved)) }
-    fun redraw() = textStyle.inpaintRevision().let { it.set(it.get() + 1) }
-    fun apply(model: InpaintModel) {
-        if (preference.get() != model.id) {
-            preference.set(model.id)
-            if (model == InpaintModel.HAYAI_NANO) HayaiEraser.retry() else HayaiEraser.release()
-            redraw()
-        }
-    }
-    LaunchedEffect(shown) {
-        delay(1500)
-        apply(shown)
-    }
-    // Closing the popup keeps the last choice shown.
-    DisposableEffect(Unit) { onDispose { apply(shown) } }
-    val hayaiFailed = shown == InpaintModel.HAYAI_NANO && (failed || !HayaiEraser.isAvailable())
-    var modelMenuExpanded by remember { mutableStateOf(false) }
-
+private fun InpaintChooser() {
     Text("محرك ترميم الخلفية", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        PopupButton("‹") { shown = shown.next(-1) }
-        Box(Modifier.weight(1f)) {
-            Text(
-                text = shown.label,
-                color = if (hayaiFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                fontSize = 14.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(9.dp))
-                    .clickable { modelMenuExpanded = true }
-                    .padding(horizontal = 8.dp, vertical = 7.dp),
-            )
-            DropdownMenu(
-                expanded = modelMenuExpanded,
-                onDismissRequest = { modelMenuExpanded = false },
-            ) {
-                InpaintModel.entries.forEach { model ->
-                    DropdownMenuItem(
-                        text = { Text(if (model == shown) "✓ ${model.label}" else model.label) },
-                        onClick = {
-                            shown = model
-                            modelMenuExpanded = false
-                        },
-                    )
-                }
-            }
-        }
-        PopupButton("›") { shown = shown.next(1) }
-    }
-    when {
-        shown == InpaintModel.OPENCV ->
-            Text("OpenCV · محرك محلي احتياطي بلا نموذج", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
-        shown == InpaintModel.ASCENT_UV ->
-            Text(
-                "Shinpo UV (Ascent) · ترميم محلي يستدل على ألوان الخلفية ويعيد بناء منطقة النص؛ يتحول إلى OpenCV إذا تعذر الإصلاح.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-            )
-        !HayaiEraser.isAvailable() ->
-            Text("هذه النسخة بُنيت بدون نموذج Hayai؛ يُستعمل OpenCV", color = MaterialTheme.colorScheme.error, fontSize = 10.sp)
-        failed ->
-            Text("تعذر تشغيل Hayai Nano؛ استُخدم OpenCV تلقائياً لهذه الصفحة", color = MaterialTheme.colorScheme.error, fontSize = 10.sp)
-        else ->
-            Text("Hayai Nano مدمج في التطبيق، يعمل بلا إنترنت", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
-    }
+    Text(
+        "Shinpo UV · ترميم محلي يستدل على ألوان الخلفية ويعيد بناء منطقة النص",
+        color = MaterialTheme.colorScheme.onSurface,
+        fontSize = 12.sp,
+    )
 }
 // KMK <--
 
