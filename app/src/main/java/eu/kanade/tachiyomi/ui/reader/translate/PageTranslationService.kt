@@ -839,7 +839,7 @@ object PageTranslationService {
             // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
             // from their stored (incomplete) text.
             "ocr-reading=ascent-levels-v15-dark-balloons",
-            "translation-quality=arabic-script-gate-v1",
+            "translation-quality=arabic-script-gate-v2-usable-fallback",
             "translation-scheduling=progressive-400-700-700-context-v4",
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
@@ -2132,7 +2132,7 @@ object PageTranslationService {
                                     source,
                                 )
                                 values[localIndex] = if (
-                                    TranslationQualityGate.inspect(requestTexts[localIndex], chosen, target, source).accepted
+                                    TranslationQualityGate.usable(requestTexts[localIndex], chosen, target, source) // KMK
                                 ) {
                                     chosen
                                 } else {
@@ -2146,7 +2146,7 @@ object PageTranslationService {
                         logcat(LogPriority.WARN, error) { "Arabic-script quality retry failed for one translation batch" }
                         acceptedTexts = acceptedTexts.toMutableList().also { values ->
                             failed.forEach { index ->
-                                if (!TranslationQualityGate.inspect(requestTexts[index], values[index], target, source).accepted) {
+                                if (!TranslationQualityGate.usable(requestTexts[index], values[index], target, source)) { // KMK
                                     values[index] = ""
                                 }
                             }

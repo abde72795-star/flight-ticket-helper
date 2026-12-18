@@ -54,4 +54,14 @@ class TranslationQualityGateTest {
     fun `retry prefers an accepted Arabic transliteration`() {
         TranslationQualityGate.choose("Sasuke", "Sasuke", "ساسكي", "ar", "en") shouldBe "ساسكي"
     }
+
+    @Test
+    fun `a translation that only keeps a couple of Latin letters is still drawn, a name left whole is not`() {
+        val original = "I COULD IGNORE IT IN"
+        TranslationQualityGate.inspect(original, "كنت أستطيع تجاهل IT في", "ar", "en").accepted shouldBe false
+        TranslationQualityGate.usable(original, "كنت أستطيع تجاهل IT في", "ar", "en") shouldBe true
+        TranslationQualityGate.usable("Naruto, I will win.", "ناروتو سأفوز Naruto", "ar", "en") shouldBe false
+        TranslationQualityGate.usable("Sasuke", "Sasuke", "ar", "en") shouldBe false
+        TranslationQualityGate.usable("hello", "", "ar", "en") shouldBe false
+    }
 }

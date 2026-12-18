@@ -52,4 +52,21 @@ class PageRendererRotationFitTest {
         PageRenderer.arabicReadableFloor(400) shouldBe 18f
         PageRenderer.arabicReadableFloor(1000) shouldBe (28f plusOrMinus 0.01f)
     }
+
+    @Test
+    fun `the Arabic floor follows the size of the text it replaces`() {
+        // page 1000 wide: the page-wide floor is 28 px
+        PageRenderer.arabicFloorFor(0f, 1000) shouldBe (28f plusOrMinus 0.01f)
+        PageRenderer.arabicFloorFor(20f, 1000) shouldBe (22f plusOrMinus 0.01f) // a little above the original
+        PageRenderer.arabicFloorFor(60f, 1000) shouldBe (28f plusOrMinus 0.01f) // never above the page floor
+        PageRenderer.arabicFloorFor(6f, 1000) shouldBe 12f // never below a legible size
+    }
+
+    @Test
+    fun `the size of replaced text is read from its box and characters`() {
+        val block = TranslatedBlock(android.graphics.Rect(0, 0, 360, 70), "I COULD IGNORE IT IN THE PAST", "x")
+        // 360 * 70 / 24 characters -> about 32 * 1.2
+        (PageRenderer.sourceEm(block) in 33f..44f) shouldBe true
+        PageRenderer.sourceEm(TranslatedBlock(android.graphics.Rect(0, 0, 10, 10), "A", "x")) shouldBe 0f
+    }
 }

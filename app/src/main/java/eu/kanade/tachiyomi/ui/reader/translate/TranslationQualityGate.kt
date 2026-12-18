@@ -43,9 +43,23 @@ internal object TranslationQualityGate {
         }
         if (same && original.any(Char::isLetter)) return Verdict(false, score, "unchanged source text")
         if (original.any(Char::isLetter) && arabic == 0) return Verdict(false, score, "missing Arabic script")
-        if (nonArabicLetters > 0) return Verdict(false, score, "non-Arabic letters remain; names and sound effects must be Arabic-script")
+        if (nonArabicLetters > 0) return Verdict(false, score, NON_ARABIC_REMAIN)
         if (letters > 0 && arabic * 100 / letters < 60) return Verdict(false, score, "insufficient Arabic-script text")
         return Verdict(true, score, "Arabic translation")
+    }
+
+    /**
+     * A translation the gate rejects only for a few Latin letters left in it (a name, "IT") is still far better on the
+     * page than the untouched English beside it: Arabic must be most of its letters. Used only after the retry.
+     */
+    fun usable(original: String, translated: String, target: String, source: String = TranslationLanguages.AUTO): Boolean {
+        if (target.substringBefore('-') != "ar") return false
+        val verdict = inspect(original, translated, target, source)
+        if (verdict.accepted) return true
+        if (verdict.reason != NON_ARABIC_REMAIN) return false
+        val letters = translated.codePoints().toArray().filter { Character.isLetter(it) }
+        val arabic = letters.count { ScriptDetector.isArabicCodePoint(it) }
+        return letters.isNotEmpty() && arabic * 100 / letters.size >= USABLE_ARABIC_SHARE
     }
 
     fun choose(original: String, first: String, retry: String, target: String, source: String = TranslationLanguages.AUTO): String {
@@ -62,4 +76,7 @@ internal object TranslationQualityGate {
     private fun normalize(value: String): String = value
         .lowercase(java.util.Locale.ROOT)
         .filterNot { it.isWhitespace() || it.isLetterOrDigit().not() }
+
+    private const val NON_ARABIC_REMAIN = "non-Arabic letters remain; names and sound effects must be Arabic-script"
+    private const val USABLE_ARABIC_SHARE = 75
 }

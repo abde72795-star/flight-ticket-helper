@@ -65,6 +65,12 @@ object PageRenderer {
     private const val ARABIC_MIN_PX = 18f
     private const val ARABIC_FLOOR_SHARE = 0.028f
     private const val GROW_MAX_WIDTH_SHARE = 0.62f
+    private const val GROW_MAX_WIDTH_FACTOR = 1.35f // KMK
+    private const val GROW_MAX_HEIGHT_FACTOR = 1.6f // KMK
+    private const val SOURCE_EM_FACTOR = 1.2f // KMK
+    private const val ARABIC_OVER_SOURCE = 1.1f // KMK
+    private const val ARABIC_LEGIBLE_PX = 12f // KMK
+    private const val ARABIC_HARD_MIN_SHARE = 0.8f // KMK
     // KMK <--
     private const val INK_DISTANCE = 120
     private const val MIN_INK_SAMPLES = 8
@@ -195,6 +201,7 @@ object PageRenderer {
                 canvas, p.block.translated, textAreas.getValue(p), p.background, textStyle, targetLanguage, p.silhouette,
                 sizes.getValue(p),
                 p.rotationDegrees,
+                sourceEm(p.block), // KMK
             )
         }
         return out
@@ -674,6 +681,7 @@ object PageRenderer {
         silhouette: Path?,
         size: Float,
         rotationDegrees: Float = 0f,
+        sourceEm: Float = 0f, // KMK
     ) {
         // KMK -->
         val rtl = isRtlTarget(targetLanguage, text)
@@ -693,7 +701,9 @@ object PageRenderer {
         }
         // KMK: chosen for the whole page, shrunk below only if it cannot fit. Arabic never goes under a
         // readable floor: the source size of the English text plays no part in it.
-        val readableFloor = if (rtl) arabicReadableFloor(canvas.width) else MIN_TEXT_PX
+        // KMK: the floor follows the size of the text being replaced (a little larger, for clarity), so a
+        // long translation shrinks to stay in its balloon instead of growing out of it.
+        val readableFloor = if (rtl) arabicFloorFor(sourceEm, canvas.width) else MIN_TEXT_PX
         paint.textSize = max(size, readableFloor)
         if (style.shadowEnabled) {
             val radius = max(1f, paint.textSize * style.shadowRadius)
@@ -729,6 +739,12 @@ object PageRenderer {
             height = max(1, inner.height())
             layoutWidth = width
             layout = buildLayout(text, paint, layoutWidth, style, targetLanguage)
+            // The room is capped to the balloon's neighbourhood: below the floor, shrink rather than leave it.
+            val hardMinimum = max(MIN_TEXT_PX + 2f, readableFloor * ARABIC_HARD_MIN_SHARE)
+            while ((layout.height > height || paint.measureText(longestWord) > width) && paint.textSize > hardMinimum) {
+                paint.textSize = max(hardMinimum, paint.textSize - 1f)
+                layout = buildLayout(text, paint, layoutWidth, style, targetLanguage)
+            }
         }
         // KMK <--
         val left = inner.left.toFloat()
@@ -760,6 +776,24 @@ object PageRenderer {
     }
 
     // KMK -->
+    /**
+     * About the size of the text a block replaces, from its box and character count (a Latin character is about
+     * 0.7 em squared of box); 0 when it cannot be told.
+     */
+    internal fun sourceEm(block: TranslatedBlock): Float {
+        val chars = block.original.count { !it.isWhitespace() }
+        val area = block.box.width().toFloat() * block.box.height()
+        if (chars < 3 || area <= 0f) return 0f
+        return SOURCE_EM_FACTOR * kotlin.math.sqrt(area / chars)
+    }
+
+    /** A little above the original size, never above the page-wide readable floor nor below a legible 12 px. */
+    internal fun arabicFloorFor(sourceEm: Float, pageWidth: Int): Float {
+        val pageFloor = arabicReadableFloor(pageWidth)
+        if (sourceEm <= 0f) return pageFloor
+        return (sourceEm * ARABIC_OVER_SOURCE).coerceIn(ARABIC_LEGIBLE_PX, max(ARABIC_LEGIBLE_PX, pageFloor))
+    }
+
     /** Smallest Arabic size that stays comfortable to read on a page [pageWidth] pixels wide. */
     internal fun arabicReadableFloor(pageWidth: Int): Float = max(ARABIC_MIN_PX, pageWidth * ARABIC_FLOOR_SHARE)
 
@@ -777,7 +811,11 @@ object PageRenderer {
         pageHeight: Int,
     ): Rect {
         val longestWord = text.split(Regex("\\s+")).maxOfOrNull { paint.measureText(it) } ?: 0f
-        val maxWidth = max(area.width(), min(pageWidth, (pageWidth * GROW_MAX_WIDTH_SHARE).roundToInt()))
+        // The room may grow only a little beyond the place of the original text, never across the page.
+        val maxWidth = max(
+            area.width(),
+            min(min(pageWidth, (pageWidth * GROW_MAX_WIDTH_SHARE).roundToInt()), (area.width() * GROW_MAX_WIDTH_FACTOR).roundToInt()),
+        )
         val minWidth = max(area.width(), (longestWord + PADDING_PX * 2).roundToInt()).coerceAtMost(maxWidth)
         var width = minWidth
         var layout = buildLayout(text, paint, max(1, width - PADDING_PX), style, targetLanguage)
@@ -787,7 +825,10 @@ object PageRenderer {
             width = minWidth + (maxWidth - minWidth) * step / steps
             layout = buildLayout(text, paint, max(1, width - PADDING_PX), style, targetLanguage)
         }
-        val height = min(pageHeight, max(area.height(), layout.height + PADDING_PX * 2))
+        val height = min(
+            pageHeight,
+            max(area.height(), min(layout.height + PADDING_PX * 2, (area.height() * GROW_MAX_HEIGHT_FACTOR).roundToInt())),
+        )
         val left = (area.centerX() - width / 2).coerceIn(0, max(0, pageWidth - width))
         val top = (area.centerY() - height / 2).coerceIn(0, max(0, pageHeight - height))
         return Rect(left, top, min(pageWidth, left + width), min(pageHeight, top + height))
