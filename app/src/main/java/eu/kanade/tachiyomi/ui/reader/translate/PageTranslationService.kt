@@ -2972,5 +2972,5 @@ object PageTranslationService {
     private const val REGION_TARGET_SIDE = 5000f
     private const val REGION_MAX_ENLARGE = 3f
     // KMK <--
-    private const val CLEAN_PATCH_VERSION = "hayai-v4-progressive" // KMK: Shinpo UV rewritten, older patches are stale
+    private const val CLEAN_PATCH_VERSION = "hayai-v5-feather" // KMK: Shinpo UV rewritten, older patches are stale
 }

@@ -91,6 +91,13 @@ class PagerPageHolder(
     private var translationToggleJob: Job? = null
     private var translationRetryJob: Job? = null
     private var imageGeneration = 0
+
+    // KMK -->
+    // A hand-drawn selection must not discard the page translation already running: it has its own counter, and
+    // [manualAppliedFor] is the page generation whose picture already holds the manual bubble.
+    private var manualGeneration = 0
+    private var manualAppliedFor = -1
+    // KMK <--
     private var originalImageBytes: ByteArray? = null
     private var translatedImageBytes: ByteArray? = null
     private var previewConfig: Config? = null
@@ -174,7 +181,9 @@ class PagerPageHolder(
                 val mark = TranslationWindowState.addPending(selection.bounds, selection.outline)
                 // Invalidate any page render already in flight. We immediately restart the normal,
                 // cache-aware page pipeline after storing this one manual bubble.
-                val selectionGeneration = ++imageGeneration
+                // KMK: only this page render's own generation is read here; nothing is invalidated.
+                val pageGeneration = imageGeneration
+                val selectionGeneration = ++manualGeneration
                 launch {
                     var failed = false
                     try {
@@ -184,7 +193,7 @@ class PagerPageHolder(
                         val config = previewConfig
                         if (!result.success || config == null) {
                             failed = true
-                        } else if (page.status == Page.State.Ready && selectionGeneration == imageGeneration) {
+                        } else if (page.status == Page.State.Ready && selectionGeneration == manualGeneration && pageGeneration == imageGeneration) {
                             // Rebuild the page with all prior translated blocks plus the manual override.
                             // Existing OCR/provider results are reused; only an unseen page needs OCR.
                             val rebuiltBytes = PageTranslationService.translateBytes(
@@ -192,10 +201,11 @@ class PagerPageHolder(
                                 forceRetranslate = false,
                                 seriesId = page.chapter.chapter.manga_id,
                             ) { PageOrder.rank(page.chapter.chapter.id, page.index) }
-                            if (rebuiltBytes == null || selectionGeneration != imageGeneration) {
+                            if (rebuiltBytes == null || selectionGeneration != manualGeneration || pageGeneration != imageGeneration) {
                                 failed = true
                             } else {
                                 translatedImageBytes = rebuiltBytes
+                                manualAppliedFor = pageGeneration // KMK
                                 translatedPageBackground = originalPageBackground
                                 val showOriginal = TranslationWindowState.showOriginal.value
                                 withUIContext {
@@ -442,6 +452,7 @@ class PagerPageHolder(
                     onPartialImage = { partialBytes ->
                         if (
                             generation == imageGeneration &&
+                            manualAppliedFor != generation && // KMK
                             translationPreferences.enabled().get() &&
                             PageOrder.rank(page.chapter.chapter.id, page.index) == 0
                         ) {
@@ -458,6 +469,7 @@ class PagerPageHolder(
                             withUIContext {
                                 if (
                                     generation == imageGeneration &&
+                                    manualAppliedFor != generation && // KMK
                                     translationPreferences.enabled().get() &&
                                     PageOrder.rank(page.chapter.chapter.id, page.index) == 0
                                 ) {
@@ -475,7 +487,13 @@ class PagerPageHolder(
                     },
                 ) { PageOrder.rank(page.chapter.chapter.id, page.index) }
                 // KMK <--
-                if (translatedBytes != null && generation == imageGeneration && translationPreferences.enabled().get()) {
+                // KMK -->
+                if (translatedBytes != null && generation == imageGeneration && manualAppliedFor == generation) {
+                    // The picture already holds the hand-drawn bubble: this older result would erase it.
+                    translationSucceeded = true
+                    translationComplete = true
+                } else if (translatedBytes != null && generation == imageGeneration && translationPreferences.enabled().get()) {
+                    // KMK <--
                     translatedImageBytes = translatedBytes
                     val translatedBackground = if (viewer.config.automaticBackground) {
                         withIOContext { ImageUtil.chooseBackground(context, Buffer().write(translatedBytes)) }

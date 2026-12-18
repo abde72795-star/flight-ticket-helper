@@ -65,6 +65,10 @@ internal object AscentEraser {
     private const val BUBBLE_TOLERANCE = 60
     private const val BUBBLE_MIN_COVER = 0.75f
     private const val BUBBLE_REACH = 0.6f
+    private const val CONNECT_REACH = 0.6f
+    private const val CONNECT_MAX_SHARE = 0.35f
+    private const val FEATHER_MAX = 2
+    private const val SOFT_EDGE_REACH = 3
 
     private data class ColourCluster(
         var red: Long,
@@ -198,9 +202,19 @@ internal object AscentEraser {
         val zoneCount = zone.count { it }
         if (zoneCount < MIN_MASK_PIXELS) return skip(onSkip, "OCR geometry produced no usable zone")
         if (backgrounds.isEmpty()) return skip(onSkip, "no background palette")
+        // Distance to the nearest ground colour, worked out once per pixel and shared by every step below.
+        val groundDistance = IntArray(pixels.size) { -1 }
+        fun groundGap(index: Int): Int {
+            var value = groundDistance[index]
+            if (value < 0) {
+                value = nearestDistance(pixels[index], backgrounds)
+                groundDistance[index] = value
+            }
+            return value
+        }
         val candidates = ArrayList<Int>()
         for (index in pixels.indices) {
-            if (zone[index] && nearestDistance(pixels[index], backgrounds) > BACKGROUND_CANDIDATE_DISTANCE) {
+            if (zone[index] && groundGap(index) > BACKGROUND_CANDIDATE_DISTANCE) {
                 candidates.add(pixels[index])
             }
         }
@@ -212,15 +226,13 @@ internal object AscentEraser {
             .map { it.colour }
         if (inks.isEmpty()) return skip(onSkip, "no lettering colour")
 
-        fun inkLike(colour: Int): Boolean {
-            val ink = nearestDistance(colour, inks)
-            return ink <= INK_DISTANCE && ink < nearestDistance(colour, backgrounds)
+        fun inkAt(index: Int): Boolean {
+            val ink = nearestDistance(pixels[index], inks)
+            return ink <= INK_DISTANCE && ink < groundGap(index)
         }
 
         val mask = BooleanArray(pixels.size) { index ->
-            zone[index] &&
-                nearestDistance(pixels[index], backgrounds) > BACKGROUND_CANDIDATE_DISTANCE &&
-                inkLike(pixels[index])
+            zone[index] && groundGap(index) > BACKGROUND_CANDIDATE_DISTANCE && inkAt(index)
         }
         val strokes = mask.count { it }
         if (strokes == 0) return skip(onSkip, "no strokes")
@@ -228,13 +240,17 @@ internal object AscentEraser {
             return skip(onSkip, "the lettering is not told from the artwork")
         }
         addEnclosed(mask, zone, zoneCount, width, height)
+        // A letter cut by the edge of the text box (a tail, a tip) is erased whole, on a one-coloured ground.
+        if (ground != null) {
+            growConnectedInk(mask, zone, geometry, bubble?.inside, width, height, lineSize, zoneCount) { index ->
+                groundGap(index) > BACKGROUND_CANDIDATE_DISTANCE && inkAt(index)
+            }
+        }
 
         // Soft edges: only next to lettering, and only what is not plainly ground.
         val grown = dilateMask(mask, width, height, (lineSize * 0.10f).toInt().coerceIn(2, 8), zone)
         for (index in mask.indices) {
-            if (grown[index] && !mask[index] &&
-                nearestDistance(pixels[index], backgrounds) > ANTIALIAS_DISTANCE
-            ) {
+            if (grown[index] && !mask[index] && groundGap(index) > ANTIALIAS_DISTANCE) {
                 mask[index] = true
             }
         }
@@ -248,12 +264,127 @@ internal object AscentEraser {
         val rim = dilateMask(repair, width, height, 2)
         val near = dilateMask(repair, width, height, (lineSize / 2).coerceIn(8, 48))
         val sources = BooleanArray(pixels.size) {
-            near[it] && !rim[it] && (bubble == null || bubble.inside[it]) && !inkLike(pixels[it])
+            near[it] && !rim[it] && (bubble == null || bubble.inside[it]) && !inkAt(it)
         }
         if (sources.none { it }) return skip(onSkip, "no clean pixels to fill from")
-        val result = fill(pixels, width, height, repair, sources)
+        // The fill also covers a thin ring just outside the repair, so the two can be blended without a seam.
+        val feather = (lineSize * 0.05f).roundToInt().coerceIn(1, FEATHER_MAX)
+        val ring = dilateMask(repair, width, height, feather, if (bubble != null) bubble.inside else null)
+        val filled = fill(pixels, width, height, ring, sources)
+        val result = feathered(pixels, filled, repair, width, height, feather)
         if (ground != null) clearSpecks(result, width, height, geometry, ground, lineSize, bubble?.inside)
         return result
+    }
+
+    /**
+     * The repaired pixels fully, and a ring of [radius] pixels around them blended from the original into the
+     * repair, so no edge of the mask shows on a gradient or a coloured ground.
+     */
+    internal fun feathered(
+        original: IntArray,
+        filled: IntArray,
+        repair: BooleanArray,
+        width: Int,
+        height: Int,
+        radius: Int,
+    ): IntArray {
+        val result = original.copyOf()
+        val alpha = blurredMask(repair, width, height, radius)
+        for (index in original.indices) {
+            val weight = if (repair[index]) 1f else alpha[index]
+            if (weight <= 0f) continue
+            val from = original[index]
+            val to = filled[index]
+            if (from == to) continue
+            fun mix(a: Int, b: Int) = (a + (b - a) * weight).roundToInt().coerceIn(0, 255)
+            result[index] = (from and -0x1000000) or
+                (mix(Color.red(from), Color.red(to)) shl 16) or
+                (mix(Color.green(from), Color.green(to)) shl 8) or
+                mix(Color.blue(from), Color.blue(to))
+        }
+        return result
+    }
+
+    /** [mask] as 0..1 after a box blur of [radius] in each direction (a cheap, even feather). */
+    internal fun blurredMask(mask: BooleanArray, width: Int, height: Int, radius: Int): FloatArray {
+        val horizontal = IntArray(mask.size)
+        val result = FloatArray(mask.size)
+        val span = 2 * radius + 1
+        for (y in 0 until height) {
+            val row = y * width
+            var sum = 0
+            for (x in 0..min(radius, width - 1)) if (mask[row + x]) sum++
+            for (x in 0 until width) {
+                if (x > 0) {
+                    if (x + radius < width && mask[row + x + radius]) sum++
+                    if (x - radius - 1 >= 0 && mask[row + x - radius - 1]) sum--
+                }
+                horizontal[row + x] = sum
+            }
+        }
+        // Whole counts all the way, so an empty area is exactly 0 and a full one exactly 1.
+        val total = span.toFloat() * span
+        for (x in 0 until width) {
+            var sum = 0
+            for (y in 0..min(radius, height - 1)) sum += horizontal[y * width + x]
+            for (y in 0 until height) {
+                if (y > 0) {
+                    if (y + radius < height) sum += horizontal[(y + radius) * width + x]
+                    if (y - radius - 1 >= 0) sum -= horizontal[(y - radius - 1) * width + x]
+                }
+                result[y * width + x] = sum / total
+            }
+        }
+        return result
+    }
+
+    /**
+     * Adds to [mask] the lettering-coloured pixels joined to it just beyond the text box, so a stroke the box
+     * cut is removed whole. [inkAt] says whether a pixel is lettering. Growth stays within [CONNECT_REACH] line
+     * heights of the box and inside [inside] (the balloon) when there is one; if it would add a large part of
+     * the zone (a frame or a line of the artwork joined to the lettering), nothing is added.
+     */
+    internal fun growConnectedInk(
+        mask: BooleanArray,
+        zone: BooleanArray,
+        geometry: BooleanArray,
+        inside: BooleanArray?,
+        width: Int,
+        height: Int,
+        lineSize: Int,
+        zoneCount: Int,
+        inkAt: (Int) -> Boolean,
+    ) {
+        val reach = dilateMask(geometry, width, height, (lineSize * CONNECT_REACH).roundToInt().coerceIn(3, 20), inside)
+        val queue = IntArray(mask.size)
+        var tail = 0
+        val added = BooleanArray(mask.size)
+        for (index in mask.indices) if (mask[index]) queue[tail++] = index
+        var head = 0
+        var count = 0
+        while (head < tail) {
+            val at = queue[head++]
+            val x = at % width
+            val y = at / width
+            for (dy in -1..1) {
+                for (dx in -1..1) {
+                    if (dx == 0 && dy == 0) continue
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx !in 0 until width || ny !in 0 until height) continue
+                    val next = ny * width + nx
+                    if (mask[next] || added[next] || !reach[next] || !inkAt(next)) continue
+                    added[next] = true
+                    count++
+                    queue[tail++] = next
+                }
+            }
+            if (count > zoneCount * CONNECT_MAX_SHARE) return
+        }
+        for (index in added.indices) if (added[index]) mask[index] = true
+        // The repair is later held inside the zone, so the zone takes in what was added and its soft edge.
+        val softEdge = dilateMask(added, width, height, SOFT_EDGE_REACH, reach)
+        for (index in softEdge.indices) if (softEdge[index]) zone[index] = true
     }
 
     /**
@@ -833,7 +964,10 @@ internal object AscentEraser {
         return tail + 1
     }
 
-    /** Horizontal then vertical dilation, constrained by the supplied geometry mask when present. */
+    /**
+     * Horizontal then vertical dilation, constrained by the supplied geometry mask when present. Only the box
+     * around the set pixels (grown by [radius]) is visited: the masks are small next to the working patch.
+     */
     internal fun dilateMask(
         source: BooleanArray,
         width: Int,
@@ -844,34 +978,47 @@ internal object AscentEraser {
         require(source.size == width * height)
         require(allowed == null || allowed.size == source.size)
         if (radius <= 0) return source.copyOf()
-        val horizontal = BooleanArray(source.size)
-        val result = BooleanArray(source.size)
+        var minX = width
+        var maxX = -1
+        var minY = height
+        var maxY = -1
         for (y in 0 until height) {
             val row = y * width
-            var active = 0
-            for (initial in 0..min(radius, width - 1)) if (source[row + initial]) active++
             for (x in 0 until width) {
-                if (x > 0) {
-                    val add = x + radius
-                    val remove = x - radius - 1
-                    if (add < width && source[row + add]) active++
-                    if (remove >= 0 && source[row + remove]) active--
-                }
-                horizontal[row + x] = active > 0
+                if (!source[row + x]) continue
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                maxY = y
             }
         }
-        for (x in 0 until width) {
-            var active = 0
-            for (initial in 0..min(radius, height - 1)) if (horizontal[initial * width + x]) active++
-            for (y in 0 until height) {
-                if (y > 0) {
-                    val add = y + radius
-                    val remove = y - radius - 1
-                    if (add < height && horizontal[add * width + x]) active++
-                    if (remove >= 0 && horizontal[remove * width + x]) active--
-                }
+        val result = BooleanArray(source.size)
+        if (maxX < 0) return result
+        val left = max(0, minX - radius)
+        val right = min(width - 1, maxX + radius)
+        val top = max(0, minY - radius)
+        val bottom = min(height - 1, maxY + radius)
+
+        // A pixel is set when any source pixel lies within [radius] on its row, then within [radius] on its column.
+        val horizontal = BooleanArray(source.size)
+        val prefix = IntArray(max(width, height) + 2)
+        for (y in minY..maxY) {
+            val row = y * width
+            for (x in minX..maxX) prefix[x - minX + 1] = prefix[x - minX] + if (source[row + x]) 1 else 0
+            for (x in left..right) {
+                val from = max(minX, x - radius)
+                val to = min(maxX, x + radius)
+                if (to >= from && prefix[to - minX + 1] - prefix[from - minX] > 0) horizontal[row + x] = true
+            }
+        }
+        for (x in left..right) {
+            for (y in minY..maxY) prefix[y - minY + 1] = prefix[y - minY] + if (horizontal[y * width + x]) 1 else 0
+            for (y in top..bottom) {
+                val from = max(minY, y - radius)
+                val to = min(maxY, y + radius)
+                if (to < from || prefix[to - minY + 1] - prefix[from - minY] == 0) continue
                 val index = y * width + x
-                result[index] = active > 0 && (allowed == null || allowed[index])
+                if (allowed == null || allowed[index]) result[index] = true
             }
         }
         return result

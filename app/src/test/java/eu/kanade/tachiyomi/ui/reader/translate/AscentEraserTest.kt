@@ -50,7 +50,11 @@ class AscentEraserTest {
         val bitmap = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.WHITE)
         val pixels = IntArray(80 * 60) { Color.WHITE }
-        for (y in 28..31) for (x in 25..54) pixels[y * 80 + x] = Color.BLACK
+        for (y in 28..31) {
+            for (x in 25..54) {
+                pixels[y * 80 + x] = Color.BLACK
+            }
+        }
         bitmap.setPixels(pixels, 0, 80, 0, 0, 80, 60)
 
         val restored = AscentEraser.erase(
@@ -208,6 +212,90 @@ class AscentEraserTest {
         result.count { it } shouldBe 5
         result[1 * 5 + 2] shouldBe false
         result[2 * 5 + 0] shouldBe true
+    }
+
+    @Test
+    fun aStrokeLeavingTheTextBoxIsErasedWhole() {
+        val pixels = IntArray(80 * 60) { Color.WHITE }
+        for (y in 28..31) {
+            for (x in 25..54) {
+                pixels[y * 80 + x] = Color.BLACK
+            }
+        }
+        for (y in 32..41) {
+            for (x in 40..42) {
+                pixels[y * 80 + x] = Color.BLACK
+            }
+        }
+        val geometry = BooleanArray(80 * 60) { (it % 80) in 24 until 56 && (it / 80) in 26 until 33 }
+
+        val restored = AscentEraser.inpaint(pixels, 80, 60, geometry, 20)!!
+
+        restored.count { it != Color.WHITE } shouldBe 0
+    }
+
+    @Test
+    fun aLineJoinedToTheLetteringFarFromTheBoxIsKept() {
+        val pixels = IntArray(80 * 60) { Color.WHITE }
+        for (x in 0 until 80) {
+            for (y in 50..51) {
+                pixels[y * 80 + x] = Color.BLACK
+            }
+        }
+        for (y in 28..31) {
+            for (x in 25..54) {
+                pixels[y * 80 + x] = Color.BLACK
+            }
+        }
+        for (y in 32..49) pixels[y * 80 + 30] = Color.BLACK
+        val geometry = BooleanArray(80 * 60) { (it % 80) in 24 until 56 && (it / 80) in 26 until 33 }
+
+        val restored = AscentEraser.inpaint(pixels, 80, 60, geometry, 8)!!
+
+        (0 until 80).count { restored[50 * 80 + it] != Color.WHITE } shouldBe 80
+    }
+
+    @Test
+    fun lettersOnAGradientLeaveNoVisibleRepair() {
+        val ground = IntArray(80 * 60) { Color.rgb(200 + (it % 80) / 4, 180, 120 + (it % 80) / 2) }
+        val pixels = ground.copyOf()
+        for (y in 26..33) {
+            for (x in 20..60) {
+                if ((x / 3 + y / 2) % 2 == 0) pixels[y * 80 + x] = Color.rgb(200, 20, 20)
+            }
+        }
+        val geometry = BooleanArray(80 * 60) { (it % 80) in 18 until 62 && (it / 80) in 24 until 36 }
+
+        val restored = AscentEraser.inpaint(pixels, 80, 60, geometry, 10)!!
+
+        var worst = 0
+        for (index in restored.indices) worst = maxOf(worst, AscentEraser.colourDistance(restored[index], ground[index]))
+        (worst <= 12) shouldBe true
+    }
+
+    @Test
+    fun theFeatherBlendsAroundTheRepairAndStaysInsideItself() {
+        val mask = BooleanArray(80 * 60) { (it % 80) in 30..40 && (it / 80) in 20..30 }
+
+        val alpha = AscentEraser.blurredMask(mask, 80, 60, 2)
+
+        alpha[25 * 80 + 35] shouldBe 1f
+        (alpha[25 * 80 + 29] > 0f && alpha[25 * 80 + 29] < 0.5f) shouldBe true
+        alpha[25 * 80 + 10] shouldBe 0f
+    }
+
+    @Test
+    fun dilationOfALargePatchMatchesTheWindowDefinition() {
+        val source = BooleanArray(60 * 40)
+        source[10 * 60 + 12] = true
+        source[30 * 60 + 50] = true
+
+        val result = AscentEraser.dilateMask(source, 60, 40, 3)
+
+        result.count { it } shouldBe 2 * 49
+        result[13 * 60 + 15] shouldBe true
+        result[13 * 60 + 16] shouldBe false
+        result[33 * 60 + 53] shouldBe true
     }
 }
 // KMK <--

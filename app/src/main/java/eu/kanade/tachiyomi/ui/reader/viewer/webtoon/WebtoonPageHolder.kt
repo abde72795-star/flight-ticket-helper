@@ -111,6 +111,12 @@ class WebtoonPageHolder(
     private var visibleRetryJob: Job? = null
     private var selectionWakeJob: Job? = null
     private var imageGeneration = 0
+
+    // KMK -->
+    // A hand-drawn selection must not discard the page translation already running (see the pager holder).
+    private var manualGeneration = 0
+    private var manualAppliedFor = -1
+    // KMK <--
     private var originalImageBytes: ByteArray? = null
     private var translatedImageBytes: ByteArray? = null
     private var previewConfig: ReaderPageImageView.Config? = null
@@ -238,7 +244,9 @@ class WebtoonPageHolder(
                 }
                 // The glow over the circle shows the work; a failure turns it red and it fades, with no words.
                 val mark = TranslationWindowState.addPending(selection.bounds, selection.outline)
-                val selectionGeneration = ++imageGeneration
+                // KMK: only this page render's own generation is read here; nothing is invalidated.
+                val pageGeneration = imageGeneration
+                val selectionGeneration = ++manualGeneration
                 // Keep the normal page translation running after the single-bubble correction.
                 launch {
                     var failed = false
@@ -250,7 +258,7 @@ class WebtoonPageHolder(
                         val selectedPage = this@WebtoonPageHolder.page
                         if (!result.success || config == null) {
                             failed = true
-                        } else if (selectedPage?.status == Page.State.Ready && selectionGeneration == imageGeneration) {
+                        } else if (selectedPage?.status == Page.State.Ready && selectionGeneration == manualGeneration && pageGeneration == imageGeneration) {
                             // This is a non-forced pass: translated OCR blocks are reused from cache.
                             // The page is only newly scanned when it has no stored OCR/translation data yet.
                             val rebuiltBytes = PageTranslationService.translateBytes(
@@ -258,10 +266,11 @@ class WebtoonPageHolder(
                                 forceRetranslate = false,
                                 seriesId = selectedPage.chapter?.chapter?.manga_id,
                             ) { PageOrder.rank(selectedPage.chapter?.chapter?.id, selectedPage.index) }
-                            if (rebuiltBytes == null || selectionGeneration != imageGeneration) {
+                            if (rebuiltBytes == null || selectionGeneration != manualGeneration || pageGeneration != imageGeneration) {
                                 failed = true
                             } else {
                                 translatedImageBytes = rebuiltBytes
+                                manualAppliedFor = pageGeneration // KMK
                                 val showOriginal = TranslationWindowState.showOriginal.value
                                 withUIContext {
                                     frame.setImage(Buffer().write(if (showOriginal) bytes else rebuiltBytes), false, config)
@@ -473,6 +482,7 @@ class WebtoonPageHolder(
                     onPartialImage = { partialBytes ->
                         if (
                             generation == imageGeneration &&
+                            manualAppliedFor != generation && // KMK
                             translationPreferences.enabled().get() &&
                             PageOrder.rank(currentPage.chapter.chapter.id, currentPage.index) == 0
                         ) {
@@ -482,6 +492,7 @@ class WebtoonPageHolder(
                             withUIContext {
                                 if (
                                     generation == imageGeneration &&
+                                    manualAppliedFor != generation && // KMK
                                     translationPreferences.enabled().get() &&
                                     PageOrder.rank(currentPage.chapter.chapter.id, currentPage.index) == 0
                                 ) {
@@ -499,7 +510,13 @@ class WebtoonPageHolder(
                     withUIContext { frame.setImage(Buffer().write(sourceBytes), false, config, preserveViewport = true) }
                 }
                 // KMK <--
-                if (translated != null && generation == imageGeneration && translationPreferences.enabled().get()) {
+                // KMK -->
+                if (translated != null && generation == imageGeneration && manualAppliedFor == generation) {
+                    // The picture already holds the hand-drawn bubble: this older result would erase it.
+                    translationSucceeded = true
+                    translationComplete = true
+                } else if (translated != null && generation == imageGeneration && translationPreferences.enabled().get()) {
+                    // KMK <--
                     translatedImageBytes = translated
                     val visibleBytes = if (TranslationWindowState.showOriginal.value) sourceBytes else translated
                     withUIContext {
