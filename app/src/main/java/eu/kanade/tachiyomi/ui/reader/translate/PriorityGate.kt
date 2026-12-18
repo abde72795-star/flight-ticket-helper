@@ -33,12 +33,25 @@ internal class PriorityGate {
         }
     }
 
+    /** Held permit only: lets a waiter that is nearer to the reader go first, then takes it back. */
+    suspend fun yieldTo(priority: () -> Int) {
+        val waiter = synchronized(waiters) {
+            val next = waiters.minByOrNull { it.priority() }
+            if (next == null || next.priority() >= priority()) return
+            waiters.remove(next)
+            next.granted.complete(Unit)
+            Waiter(priority).also { waiters.add(it) }
+        }
+        waiter.granted.await()
+    }
+
+    // KMK -->
     /**
      * Held permit only: lets a waiter that is strictly nearer to the reader go first, then takes the permit back.
      * Equal or farther waiters change nothing, so a page keeps reading until something more urgent arrives.
      * [onLostPermit] runs when the caller is cancelled while waiting to get the permit back (it no longer holds it).
      */
-    suspend fun yieldTo(priority: () -> Int, onLostPermit: () -> Unit = {}) {
+    suspend fun yieldToNearer(priority: () -> Int, onLostPermit: () -> Unit) {
         val waiter = synchronized(waiters) {
             val next = waiters.minByOrNull { it.priority() }
             if (next == null || next.priority() >= priority()) return
@@ -54,6 +67,7 @@ internal class PriorityGate {
             throw e
         }
     }
+    // KMK <--
 
     fun release() {
         synchronized(waiters) {

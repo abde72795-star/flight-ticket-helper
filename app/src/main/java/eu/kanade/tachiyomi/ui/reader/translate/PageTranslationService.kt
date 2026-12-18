@@ -1027,7 +1027,7 @@ object PageTranslationService {
                             // KMK: hand the permit over only to a page nearer to the reader; a page that is on screen
                             // keeps reading instead of alternating strip by strip with a prefetched one.
                             val yieldedAt = SystemClock.elapsedRealtime()
-                            gate.yieldTo(priority) { gateHeld = false }
+                            gate.yieldToNearer(priority) { gateHeld = false }
                             val waited = SystemClock.elapsedRealtime() - yieldedAt
                             if (waited >= HANDOVER_MIN_MS) metrics.handedOver(waited)
                             ensureVisiblePage(publishStatus, priority)

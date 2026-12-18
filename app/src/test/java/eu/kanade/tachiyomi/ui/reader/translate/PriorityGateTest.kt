@@ -18,7 +18,7 @@ class PriorityGateTest {
         gate.acquire { 0 }
         val farther = async { gate.acquire { 3 }.let { true } }
         delay(50)
-        gate.yieldTo({ 0 })
+        gate.yieldToNearer({ 0 }) {}
         farther.isCompleted shouldBe false
         gate.release()
         farther.await() shouldBe true
@@ -36,7 +36,7 @@ class PriorityGateTest {
             gate.release()
         }
         delay(50)
-        gate.yieldTo({ 5 })
+        gate.yieldToNearer({ 5 }) {}
         order += "holder"
         gate.release()
         nearer.join()
@@ -55,7 +55,7 @@ class PriorityGateTest {
             gate.release()
         }
         delay(50)
-        val holder = launch { gate.yieldTo({ 5 }) { lost = true } }
+        val holder = launch { gate.yieldToNearer({ 5 }) { lost = true } }
         yield()
         delay(50)
         holder.cancel()
