@@ -9,9 +9,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.junit.jupiter.RobolectricExtension
 
 // KMK -->
+// KMK <--
 @ExtendWith(RobolectricExtension::class)
 @Config(sdk = [34], application = Application::class)
-// KMK <--
 class PageRendererRotationFitTest {
 
     @Test

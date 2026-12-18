@@ -910,6 +910,7 @@ object PageTranslationService {
         // KMK <--
         return try {
             pageLock.withLock {
+                metrics.mark("lock") // KMK
                 // Another request for this page may have finished while this one waited for the gate.
                 if (!forceRetranslate) {
                     cache.get(pageKey)?.let {
@@ -1851,6 +1852,7 @@ object PageTranslationService {
                     val allowed = assignments.keys.sorted()
                     if (allowed.isEmpty()) break
 
+                    metrics.mark("first_ready") // KMK
                     val blockSource = assignments.getValue(allowed.first())
                     val run = allowed.takeWhile { assignments.getValue(it) == blockSource }
                         .map { waiting[it] }
