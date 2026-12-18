@@ -1024,10 +1024,12 @@ object PageTranslationService {
                         val yieldGate: suspend () -> Unit = {
                             // Stop obsolete visible-page work at every natural OCR yield point.
                             ensureVisiblePage(publishStatus, priority)
-                            gateHeld = false
-                            gate.release()
-                            gate.acquire(priority)
-                            gateHeld = true
+                            // KMK: hand the permit over only to a page nearer to the reader; a page that is on screen
+                            // keeps reading instead of alternating strip by strip with a prefetched one.
+                            val yieldedAt = SystemClock.elapsedRealtime()
+                            gate.yieldTo(priority) { gateHeld = false }
+                            val waited = SystemClock.elapsedRealtime() - yieldedAt
+                            if (waited >= HANDOVER_MIN_MS) metrics.handedOver(waited)
                             ensureVisiblePage(publishStatus, priority)
                         }
                         // Each page owns its diagnostics collector. OCR may yield between regions while
@@ -2969,6 +2971,7 @@ object PageTranslationService {
     // KMK -->
     private const val MAX_READ_REGIONS = 90
     private const val REGION_SETTLE_GUARD = 300
+    private const val HANDOVER_MIN_MS = 20L // KMK: a wait this short is not a real handover
     private const val EARLY_FIRST_SETTLE_MS = 200L
     private const val EARLY_NEXT_SETTLE_MS = 150L
     private const val REGION_TARGET_SIDE = 5000f

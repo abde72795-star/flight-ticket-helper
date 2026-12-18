@@ -27,4 +27,23 @@ class OcrTextSanitizerTest {
         val block = TextBlock(Rect(10, 10, 100, 40), "READ FIRST AT example.com")
         OcrTextSanitizer.filter(listOf(block)) shouldBe emptyList()
     }
+
+    // KMK -->
+    @Test
+    fun theWordComDropsTheSiteNameBeforeItOnThatLine() {
+        OcrTextSanitizer.clean("QIMANGA COM") shouldBe ""
+        OcrTextSanitizer.clean("VISIT QIMANGA COM") shouldBe ""
+        OcrTextSanitizer.clean("QIMANGA.COM") shouldBe ""
+        OcrTextSanitizer.clean("HELLO\nQIMANGA COM") shouldBe "HELLO"
+        OcrTextSanitizer.clean("QIMANGA COM\nHELLO") shouldBe "HELLO"
+    }
+
+    @Test
+    fun wordsThatOnlyContainComAreKept() {
+        OcrTextSanitizer.clean("COME HERE") shouldBe "COME HERE"
+        OcrTextSanitizer.clean("COMING SOON") shouldBe "COMING SOON"
+        OcrTextSanitizer.clean("WELCOME COMRADE") shouldBe "WELCOME COMRADE"
+        OcrTextSanitizer.clean("A COMIC") shouldBe "A COMIC"
+    }
+    // KMK <--
 }

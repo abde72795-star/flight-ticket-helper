@@ -10,11 +10,20 @@ internal object OcrTextSanitizer {
     )
     private val whitespace = Regex("""\s+""")
 
+    // KMK -->
+    /** The word "com" on its own (not "come", "comic", "welcom"): everything before it on that line is a site name. */
+    private val comWord = Regex("""(?i)^.*(?<![\p{L}\p{N}])com(?![\p{L}\p{N}])[\s.,;:!?/]*""")
+    // KMK <--
+
     fun clean(text: String): String {
         val withoutZeroWidth = text.replace('\u200B', ' ').replace('\uFEFF', ' ')
         val withoutWatermark = watermark.replace(withoutZeroWidth, " ")
         val withoutUrl = urls.replace(withoutWatermark, " ")
-        val cleaned = whitespace.replace(withoutUrl, " ").trim()
+        // KMK -->
+        // What a full address left behind (a site name read without its dot, "QIMANGA COM"): drop it up to the word.
+        val withoutSiteName = withoutUrl.lines().joinToString("\n") { line -> comWord.replace(line, "") }
+        // KMK <--
+        val cleaned = whitespace.replace(withoutSiteName, " ").trim()
         return cleaned.takeIf { value -> value.any(Char::isLetterOrDigit) }.orEmpty()
     }
 

@@ -11,8 +11,15 @@ internal class PageMetrics(private val now: () -> Long) {
     private var readDone = -1L
     private var firstSlice = -1L
     private var slices = 0
+    private val sliceTimes = ArrayList<Long>()
+    private var handovers = 0
+    private var handoverWait = 0L
 
     private val marks = LinkedHashMap<String, Long>()
+
+    private companion object {
+        const val MAX_SLICE_TIMES = 40
+    }
 
     /** Milliseconds from the start of the page to a named step (the OCR queue, decoding), for finding where time goes. */
     fun mark(name: String) {
@@ -27,6 +34,13 @@ internal class PageMetrics(private val now: () -> Long) {
     fun sliceCompleted() {
         slices++
         if (firstSlice < 0) firstSlice = now() - started
+        if (sliceTimes.size < MAX_SLICE_TIMES) sliceTimes += now() - started
+    }
+
+    /** The page gave its turn to a nearer page at an OCR yield point and waited [waitedMs] to get it back. */
+    fun handedOver(waitedMs: Long) {
+        handovers++
+        handoverWait += waitedMs
     }
 
     fun request() {
@@ -46,6 +60,7 @@ internal class PageMetrics(private val now: () -> Long) {
 
     fun report(translated: Int, total: Int, usedMemoryMb: Long, nativeMemoryMb: Long): String =
         "== TIMING ==\n" + marks.entries.joinToString("") { "${it.key}_at_ms=${it.value} " } + "ocr_first_slice_ms=$firstSlice ocr_slices=$slices ocr_done_ms=$readDone first_translation_ms=$firstTranslation " +
+            "slice_done_at_ms=${sliceTimes.joinToString(",", "[", "]")} handovers=$handovers handover_wait_ms=$handoverWait " +
             "first_batch_drawn_ms=$firstDraw " +
             "page_done_ms=${now() - started} requests=$requests partial_redraws=$redraws " +
             "translated=$translated/$total heap_mb=$usedMemoryMb native_mb=$nativeMemoryMb"
