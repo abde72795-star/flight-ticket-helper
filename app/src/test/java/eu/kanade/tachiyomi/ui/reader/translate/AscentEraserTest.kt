@@ -316,5 +316,92 @@ class AscentEraserTest {
             (AscentEraser.colourDistance(restored[y * 100 + x], Color.BLACK) < 12) shouldBe true
         }
     }
+
+    @Test
+    fun erasesLightEdgesAroundDarkLettersOnAColouredGradient() {
+        val width = 300
+        val height = 120
+        val pixels = IntArray(width * height) {
+            val x = it % width
+            val y = it / width
+            Color.rgb(8 + x / 12 + (y * 7 % 5), 30 + y / 4 + (x * 3 % 4), 110 + x / 6 - y / 5)
+        }
+        val stroke = BooleanArray(pixels.size)
+        for (bar in 0 until 10) {
+            for (y in 40 until 80) {
+                for (x in 40 + bar * 22 until 47 + bar * 22) {
+                    stroke[y * width + x] = true
+                }
+            }
+        }
+        for (y in 58 until 62) {
+            for (x in 40 until 250) {
+                stroke[y * width + x] = true
+            }
+        }
+        val edge = BooleanArray(pixels.size)
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                if (stroke[y * width + x]) continue
+                edge[y * width + x] = (-2..2).any { dy -> (-2..2).any { dx -> stroke.getOrElse((y + dy) * width + x + dx) { false } } }
+            }
+        }
+        for (index in pixels.indices) {
+            if (stroke[index]) pixels[index] = Color.rgb(5, 5, 10) else if (edge[index]) pixels[index] = Color.rgb(235, 240, 250)
+        }
+        // The edges are anti-aliased, as a scan's are.
+        val sharp = pixels.copyOf()
+        for (y in 1 until height - 1) {
+            for (x in 1 until width - 1) {
+                var red = 0
+                var green = 0
+                var blue = 0
+                for (dy in -1..1) {
+                    for (dx in -1..1) {
+                        val colour = sharp[(y + dy) * width + x + dx]
+                        red += Color.red(colour)
+                        green += Color.green(colour)
+                        blue += Color.blue(colour)
+                    }
+                }
+                pixels[y * width + x] = Color.rgb(red / 9, green / 9, blue / 9)
+            }
+        }
+        val geometry = BooleanArray(pixels.size) { it % width in 36 until 254 && it / width in 38 until 82 }
+
+        val restored = AscentEraser.inpaint(pixels, width, height, geometry, 42)!!
+
+        val light = pixels.indices.count { (stroke[it] || edge[it]) && Color.red(restored[it]) > 90 }
+        (light < 40) shouldBe true
+    }
+
+    @Test
+    fun softFlatFillContinuesAGradientAndFadesItsEdge() {
+        val width = 160
+        val height = 120
+        // A tinted bubble whose colour changes from top to bottom, as a pink balloon's does.
+        fun ground(y: Int) = Color.rgb(250 - y / 3, 236 - y / 2, 240 - y / 2)
+        val pixels = IntArray(width * height) { ground(it / width) }
+        val paint = BooleanArray(pixels.size) { it % width in 50 until 110 && it / width in 40 until 80 }
+        // The letters.
+        for (index in pixels.indices) {
+            if (paint[index] && (stripe(index) % 5 == 0)) pixels[index] = Color.rgb(90, 20, 30)
+        }
+
+        val soft = AscentEraser.softFlatFill(pixels, width, height, paint, ground(60), 30)!!
+
+        fun step(a: Int, b: Int) = AscentEraser.colourDistance(soft[a], soft[b])
+        // Inside the area every pixel follows the gradient, not one solid colour.
+        for (y in listOf(42, 60, 78)) {
+            (AscentEraser.colourDistance(soft[y * width + 80], ground(y)) <= 12) shouldBe true
+        }
+        // Across the old edge, neighbouring pixels differ by no more than the gradient itself does.
+        for (y in listOf(45, 60, 75)) {
+            (step(y * width + 49, y * width + 51) <= 12) shouldBe true
+            (step(y * width + 108, y * width + 111) <= 12) shouldBe true
+        }
+    }
+
+    private fun stripe(index: Int) = index % 160 + index / 160
 }
 // KMK <--

@@ -24,10 +24,10 @@ class PageContextTest {
     }
 
     @Test
-    fun `a page with enough text of its own gets no context`() {
+    fun `a page with enough text of its own still gets the nearest earlier lines`() {
         val context = PageContext()
         context.record(PageRef(1, 0), listOf("Hello" to "مرحبا"))
-        context.select(PageRef(1, 1), listOf(long)).shouldBeEmpty()
+        context.select(PageRef(1, 1), listOf(long)).map { it.source } shouldBe listOf("Hello")
     }
 
     @Test

@@ -40,13 +40,14 @@ class PageContext(private val maxChapters: Int = MAX_CHAPTERS) {
     }
 
     /**
-     * The context for [texts] of [ref]: nothing when the texts already have [TARGET_CHARS] characters or the chapter
-     * has nothing yet; otherwise the nearest earlier lines, then later ones, up to the shortfall, in reading order.
+     * The context for [texts] of [ref]: nothing when the chapter
+     * has nothing yet; otherwise the nearest earlier lines, then later ones, up to the shortfall (at least [MIN_EXTRA_CHARS]), in reading order.
      */
     @Synchronized
     fun select(ref: PageRef, texts: List<String>, targetChars: Int = TARGET_CHARS): List<ContextLine> {
         val own = texts.sumOf { it.length }
-        if (own >= targetChars) return emptyList()
+        // A page with plenty of text still gets the nearest lines before it: names and who speaks carry over.
+        val wanted = maxOf(targetChars, own + MIN_EXTRA_CHARS)
         val entries = chapters[ref.chapterId] ?: return emptyList()
         val ownSet = texts.toSet()
         val usable = entries.filter { !(it.index == ref.index && it.source in ownSet) }
@@ -56,13 +57,13 @@ class PageContext(private val maxChapters: Int = MAX_CHAPTERS) {
         var have = own
         val chosenBefore = ArrayList<Entry>()
         for (entry in before.asReversed()) {
-            if (have >= targetChars) break
+            if (have >= wanted) break
             chosenBefore += entry
             have += entry.source.length
         }
         val chosenAfter = ArrayList<Entry>()
         for (entry in after) {
-            if (have >= targetChars) break
+            if (have >= wanted) break
             chosenAfter += entry
             have += entry.source.length
         }
@@ -88,6 +89,9 @@ class PageContext(private val maxChapters: Int = MAX_CHAPTERS) {
 
     companion object {
         const val TARGET_CHARS = 100
+
+        /** Context a page gets even when its own text is long. */
+        const val MIN_EXTRA_CHARS = 200
         const val MAX_CONTEXT_CHARS = 400
         private const val MAX_CHAPTERS = 3
         private const val MAX_ENTRIES = 300

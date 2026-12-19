@@ -80,6 +80,11 @@ internal object TextEraser {
         val bubble = surroundColour(bitmap, box, inside) ?: dominantColour(pixels, inside) ?: background
         // KMK <--
         val paint = flatFillMask(pixels, width, height, inside, bubble)
+        // KMK -->
+        // The colours around the text continue through it and fade in at its edge; one solid colour would show
+        // as a rectangle on a tinted or gradient bubble.
+        if (paint.any { it } && softFill(bitmap, box, paint, bubble)) return true
+        // KMK <--
         var changed = false
         for (i in pixels.indices) {
             if (paint[i]) {
@@ -90,6 +95,31 @@ internal object TextEraser {
         if (changed) bitmap.setPixels(pixels, 0, width, box.left, box.top, width, height)
         return changed
     }
+
+    // KMK -->
+    private fun softFill(bitmap: Bitmap, box: Rect, paint: BooleanArray, bubble: Int): Boolean {
+        val outer = Rect(box.left - SOFT_REACH, box.top - SOFT_REACH, box.right + SOFT_REACH, box.bottom + SOFT_REACH)
+        if (!outer.intersect(0, 0, bitmap.width, bitmap.height)) return false
+        val width = outer.width()
+        val height = outer.height()
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, outer.left, outer.top, width, height)
+        val outerPaint = BooleanArray(width * height)
+        val offsetX = box.left - outer.left
+        val offsetY = box.top - outer.top
+        for (y in 0 until box.height()) {
+            for (x in 0 until box.width()) {
+                if (paint[y * box.width() + x]) outerPaint[(y + offsetY) * width + x + offsetX] = true
+            }
+        }
+        val lineSize = min(box.width(), box.height()).coerceIn(8, 48)
+        val soft = AscentEraser.softFlatFill(pixels, width, height, outerPaint, bubble, lineSize) ?: return false
+        bitmap.setPixels(soft, 0, width, outer.left, outer.top, width, height)
+        return true
+    }
+
+    private const val SOFT_REACH = 24
+    // KMK <--
 
     /**
      * Dominant colour of a band that starts [gapFor] pixels outside the OCR outline and is [bandFor] wide,

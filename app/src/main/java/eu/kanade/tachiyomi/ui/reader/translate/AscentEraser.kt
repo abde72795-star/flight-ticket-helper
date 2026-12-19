@@ -57,6 +57,8 @@ internal object AscentEraser {
     private const val FLAT_MARGIN = 0.30f
     private const val ART_MARGIN = 0.12f
     private const val MAX_ART_INK_SHARE = 0.55f
+    private const val SPLIT_GROUND_SHARE = 0.2f // KMK
+    private const val SOFT_GROUND_GAP = 60 // KMK
     private const val SPECK_DISTANCE = 90
     private const val SPECK_STRONG_DISTANCE = 200
     private const val SPECK_EDGE = 3
@@ -69,7 +71,7 @@ internal object AscentEraser {
     private const val CONNECT_MAX_SHARE = 0.35f
     private const val GLOW_DISTANCE = 40 // KMK
     private const val GLOW_REACH = 0.9f // KMK
-    private const val FEATHER_MAX = 2
+    private const val FEATHER_MAX = 10 // KMK: was 2; a wide fade is what hides the edge of a repair
     private const val SOFT_EDGE_REACH = 3
 
     private data class ColourCluster(
@@ -284,13 +286,35 @@ internal object AscentEraser {
         }
         if (sources.none { it }) return skip(onSkip, "no clean pixels to fill from")
         // The fill also covers a thin ring just outside the repair, so the two can be blended without a seam.
-        val feather = (lineSize * 0.05f).roundToInt().coerceIn(1, FEATHER_MAX)
+        val feather = (lineSize * 0.22f).roundToInt().coerceIn(2, FEATHER_MAX) // KMK
         val ring = dilateMask(repair, width, height, feather, if (bubble != null) bubble.inside else null)
         val filled = fill(pixels, width, height, ring, sources)
         val result = feathered(pixels, filled, repair, width, height, feather)
         if (ground != null) clearSpecks(result, width, height, geometry, ground, lineSize, bubble?.inside)
         return result
     }
+
+    // KMK -->
+    /**
+     * Repaints [paint], the text area of a bubble that looks flat, from the colours around it so a tint or a
+     * gradient continues through it, and fades the edge out over several pixels. A solid fill of one colour
+     * shows as a rectangle on any bubble that is not perfectly flat. Null when too little clean ground
+     * surrounds the area (the caller then keeps its flat colour).
+     */
+    internal fun softFlatFill(pixels: IntArray, width: Int, height: Int, paint: BooleanArray, ground: Int, lineSize: Int): IntArray? {
+        val reach = (lineSize * 0.6f).roundToInt().coerceIn(6, 40)
+        val feather = (lineSize * 0.22f).roundToInt().coerceIn(2, FEATHER_MAX)
+        val rim = dilateMask(paint, width, height, 2)
+        val near = dilateMask(paint, width, height, reach)
+        val sources = BooleanArray(pixels.size) {
+            near[it] && !rim[it] && colourDistance(pixels[it], ground) <= SOFT_GROUND_GAP
+        }
+        if (sources.count { it } < MIN_MASK_PIXELS) return null
+        val ring = dilateMask(paint, width, height, feather)
+        val filled = fill(pixels, width, height, ring, sources)
+        return feathered(pixels, filled, paint, width, height, feather)
+    }
+    // KMK <--
 
     /**
      * The repaired pixels fully, and a ring of [radius] pixels around them blended from the original into the
@@ -307,7 +331,11 @@ internal object AscentEraser {
         val result = original.copyOf()
         val alpha = blurredMask(repair, width, height, radius)
         for (index in original.indices) {
-            val weight = if (repair[index]) 1f else alpha[index]
+            // KMK -->
+            // A box blur of a mask is 0.5 at its edge; doubled and eased it is 1 at the edge and 0 at the radius,
+            // so the repair fades out smoothly instead of stepping.
+            val weight = if (repair[index]) 1f else (alpha[index] * 2f).coerceAtMost(1f).let { it * it * (3f - 2f * it) }
+            // KMK <--
             if (weight <= 0f) continue
             val from = original[index]
             val to = filled[index]
@@ -572,7 +600,21 @@ internal object AscentEraser {
         around: List<PaletteColour>,
         ringSize: Int,
     ): List<Int> {
-        val split = splitZone(pixels, zone, width, height)
+        // KMK -->
+        // The ground of a two-tone split is the mean of its light (or dark) side. With a third tone, such as
+        // light edges around dark letters on a mid-coloured ground, that mean is a colour found nowhere in
+        // the zone, so every real ground pixel would read as lettering; such a split is dropped.
+        val split = splitZone(pixels, zone, width, height)?.takeIf { (_, ground) ->
+            var zoneSize = 0
+            var onGround = 0
+            for (index in pixels.indices) {
+                if (!zone[index]) continue
+                zoneSize++
+                if (colourDistance(pixels[index], ground) <= BACKGROUND_CLUSTER_DISTANCE) onGround++
+            }
+            onGround >= zoneSize * SPLIT_GROUND_SHARE
+        }
+        // KMK <--
         if (split != null) {
             val (ink, ground) = split
             val kept = around.map { it.colour }.filter {
