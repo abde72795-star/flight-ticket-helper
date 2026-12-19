@@ -67,6 +67,8 @@ internal object AscentEraser {
     private const val BUBBLE_REACH = 0.6f
     private const val CONNECT_REACH = 0.6f
     private const val CONNECT_MAX_SHARE = 0.35f
+    private const val GLOW_DISTANCE = 40 // KMK
+    private const val GLOW_REACH = 0.9f // KMK
     private const val FEATHER_MAX = 2
     private const val SOFT_EDGE_REACH = 3
 
@@ -104,10 +106,15 @@ internal object AscentEraser {
         area: Rect,
         texts: List<Rect>,
         outlines: List<List<Float>>,
+        onNote: (String) -> Unit = {}, // KMK: what the eraser did, for the diagnostics report
     ): Boolean {
         if (bitmap.isRecycled || area.width() < 3 || area.height() < 3) return false
         val bounds = Rect(area)
         if (!bounds.intersect(0, 0, bitmap.width, bitmap.height)) return false
+        fun logSkip(at: Rect, reason: String) {
+            logSkip0(at, reason)
+            onNote("${at.toShortString()} skipped: $reason")
+        }
         if (bounds.width().toLong() * bounds.height() > MAX_REGION_PIXELS) {
             logSkip(bounds, "region exceeds 2,000,000 pixels")
             return false
@@ -144,6 +151,7 @@ internal object AscentEraser {
                 ?: return false
             // Commit atomically: no partial pixels are written when any earlier stage fails.
             bitmap.setPixels(restored, 0, width, work.left, work.top, width, height)
+            onNote("${bounds.toShortString()} erased")
             true
         }.onFailure { error ->
             logcat(LogPriority.WARN, error) { "Ascent Inpainter failed; OpenCV fallback will take over" }
@@ -246,6 +254,14 @@ internal object AscentEraser {
                 groundGap(index) > BACKGROUND_CANDIDATE_DISTANCE && inkAt(index)
             }
         }
+        // KMK -->
+        // On a one-coloured ground, whatever is joined to the lettering and is not ground is its glow or shadow.
+        if (ground != null) {
+            growConnectedInk(mask, zone, geometry, bubble?.inside, width, height, lineSize, zoneCount, GLOW_REACH) { index ->
+                groundGap(index) > GLOW_DISTANCE
+            }
+        }
+        // KMK <--
 
         // Soft edges: only next to lettering, and only what is not plainly ground.
         val grown = dilateMask(mask, width, height, (lineSize * 0.10f).toInt().coerceIn(2, 8), zone)
@@ -353,9 +369,10 @@ internal object AscentEraser {
         height: Int,
         lineSize: Int,
         zoneCount: Int,
+        reachFactor: Float = CONNECT_REACH, // KMK
         inkAt: (Int) -> Boolean,
     ) {
-        val reach = dilateMask(geometry, width, height, (lineSize * CONNECT_REACH).roundToInt().coerceIn(3, 20), inside)
+        val reach = dilateMask(geometry, width, height, (lineSize * reachFactor).roundToInt().coerceIn(3, 20), inside)
         val queue = IntArray(mask.size)
         var tail = 0
         val added = BooleanArray(mask.size)
@@ -1176,7 +1193,7 @@ internal object AscentEraser {
         return result
     }
 
-    private fun logSkip(area: Rect, reason: String) {
+    private fun logSkip0(area: Rect, reason: String) {
         logcat(LogPriority.DEBUG) { "Ascent Inpainter skipped " + area.toShortString() + ": " + reason }
     }
 }

@@ -88,6 +88,8 @@ object PageRenderer {
         onModelFailed: () -> Unit = {},
         // KMK: bubble map of the untouched page, made beside OCR; worked out here when absent.
         analysedPage: CaptionRegion.Page? = null,
+        // KMK: (reading order, where and how large the block's translation went), for the diagnostics report
+        onLayout: (Int, String) -> Unit = { _, _ -> },
     ): Bitmap {
         val out = if (source.isMutable && source.config == Bitmap.Config.ARGB_8888) {
             source
@@ -190,6 +192,15 @@ object PageRenderer {
                     customColor = ensureReadableInk(ink.color, p.background),
                 )
             }
+            // KMK <--
+            // KMK -->
+            val room = textAreas.getValue(p)
+            onLayout(
+                p.block.readingOrder,
+                "#${p.block.readingOrder} box=${p.block.box.toShortString()} room=${room.toShortString()} " +
+                    "size=${sizes.getValue(p).roundToInt()} em=${sourceEm(p.block).roundToInt()} " +
+                    "bubble=${p.silhouette != null} restored=${p in restored} \"${p.block.original.take(24).replace('\n', ' ')}\"",
+            )
             // KMK <--
             drawFitted(
                 canvas, p.block.translated, textAreas.getValue(p), p.background, textStyle, targetLanguage, p.silhouette,

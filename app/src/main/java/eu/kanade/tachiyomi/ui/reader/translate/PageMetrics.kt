@@ -17,11 +17,14 @@ internal class PageMetrics(private val now: () -> Long) {
 
     private val rejections = ArrayList<String>()
     private val exchanges = ArrayList<String>()
+    private val eraserNotes = LinkedHashMap<String, String>()
+    private val layoutNotes = LinkedHashMap<Int, String>()
 
     private val marks = LinkedHashMap<String, Long>()
 
     private companion object {
         const val MAX_SLICE_TIMES = 40
+        const val MAX_NOTES = 60
     }
 
     /** Milliseconds from the start of the page to a named step (the OCR queue, decoding), for finding where time goes. */
@@ -62,6 +65,16 @@ internal class PageMetrics(private val now: () -> Long) {
             sent.indices.joinToString("") { "\n    $it: ${one(sent[it])}  =>  ${one(received.getOrNull(it).orEmpty())}" }
     }
 
+    /** The last thing the eraser did at one place (erased, or why it skipped), keyed by the place. */
+    fun eraser(note: String) {
+        if (eraserNotes.size < MAX_NOTES) eraserNotes[note.substringBefore(' ')] = note
+    }
+
+    /** Where one block's translation was placed and at what size; the latest draw of each block wins. */
+    fun layout(order: Int, note: String) {
+        if (layoutNotes.size < MAX_NOTES || order in layoutNotes) layoutNotes[order] = note
+    }
+
     fun request() {
         mark("first_request")
         requests++
@@ -84,6 +97,8 @@ internal class PageMetrics(private val now: () -> Long) {
             "page_done_ms=${now() - started} requests=$requests partial_redraws=$redraws " +
             "translated=$translated/$total heap_mb=$usedMemoryMb native_mb=$nativeMemoryMb" +
             (if (exchanges.isEmpty()) "" else "\nsent_received:\n" + exchanges.joinToString("\n") { "  $it" }) +
+            (if (eraserNotes.isEmpty()) "" else "\neraser:\n" + eraserNotes.values.joinToString("\n") { "  $it" }) +
+            (if (layoutNotes.isEmpty()) "" else "\nlayout:\n" + layoutNotes.values.joinToString("\n") { "  $it" }) +
             (if (rejections.isEmpty()) "" else "\nrejected_by_gate:\n" + rejections.joinToString("\n") { "  $it" })
 }
 // KMK <--

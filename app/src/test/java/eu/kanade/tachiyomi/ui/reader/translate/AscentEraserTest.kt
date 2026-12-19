@@ -297,5 +297,24 @@ class AscentEraserTest {
         result[13 * 60 + 16] shouldBe false
         result[33 * 60 + 53] shouldBe true
     }
+
+    @Test
+    fun erasesTheGlowAroundLetteringOnAOneColouredGround() {
+        val glow = Color.rgb(20, 20, 30)
+        // White lettering on black with a faint halo about six pixels deep, as a glowing title has.
+        val pixels = patch { x, y ->
+            when {
+                x in 40 until 60 && y in 28 until 32 -> Color.WHITE
+                x in 34 until 66 && y in 22 until 38 -> glow
+                else -> Color.BLACK
+            }
+        }
+
+        val restored = AscentEraser.inpaint(pixels, 100, 60, lettering(), 20)!!
+
+        for ((x, y) in listOf(50 to 30, 36 to 30, 50 to 24, 63 to 36)) {
+            (AscentEraser.colourDistance(restored[y * 100 + x], Color.BLACK) < 12) shouldBe true
+        }
+    }
 }
 // KMK <--

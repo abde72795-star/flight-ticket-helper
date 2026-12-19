@@ -1618,6 +1618,7 @@ object PageTranslationService {
                             priority = priority,
                             analysedPage = analysedPage,
                             publishStatus = publishStatus,
+                            metrics = metrics, // KMK
                         ) && renderSuccessful
                     }
                     ensureVisiblePage(publishStatus, priority)
@@ -1661,6 +1662,7 @@ object PageTranslationService {
         priority: () -> Int,
         analysedPage: CaptionRegion.Page?,
         publishStatus: Boolean,
+        metrics: PageMetrics? = null, // KMK
     ): Boolean {
         if (blocks.isEmpty()) return true
         ensureVisiblePage(publishStatus, priority)
@@ -1680,10 +1682,11 @@ object PageTranslationService {
                     cleanBackground.erase(modelPatches, page, area) { missing ->
                         runBlocking { renderGate.yieldTo(priority) }
                         ensureVisiblePage(publishStatus, priority)
-                        AscentEraser.erase(page, missing, texts, outlines)
+                        AscentEraser.erase(page, missing, texts, outlines) { metrics?.eraser(it) } // KMK
                     }
                 },
                 onModelFailed = { modelFailed = true },
+                onLayout = { order, note -> metrics?.layout(order, note) }, // KMK
             )
             return !modelFailed
         } finally {
