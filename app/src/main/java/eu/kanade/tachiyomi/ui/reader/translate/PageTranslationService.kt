@@ -1004,6 +1004,28 @@ object PageTranslationService {
                         }
                         complete = translatedBlocks.all { it.translated.isNotBlank() }
                     } else {
+                        // KMK -->
+                        // A page saved half-translated shows what it already has at once, on a throwaway copy:
+                        // the full reading below still redraws everything, but the reader is not left waiting for it.
+                        if (cachedPartial != null && publishStatus && !accurateRetranslate && !forceRetranslate) {
+                            val saved = cachedPartial.filter { it.translated.isNotBlank() }.map {
+                                TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.corners)
+                            }
+                            if (saved.isNotEmpty()) {
+                                report(job, Status.Working(running.value, Status.Stage.RENDERING))
+                                val early = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+                                try {
+                                    val ready = pageAnalysis?.takeIf { it.isCompleted }?.let { runCatching { it.getCompleted() }.getOrNull() }
+                                    renderBlocksInto(early, saved, style, target, imageHash, priority, ready, publishStatus)
+                                    ensureVisiblePage(publishStatus, priority)
+                                    metrics.mark("saved_drawn")
+                                    onPartialImage(encode(early))
+                                } finally {
+                                    early.recycle()
+                                }
+                            }
+                        }
+                        // KMK <--
                         report(job, Status.Working(running.value, Status.Stage.OCR)) // KMK
                         // OCR uses its own recognition dictionary setting; translation source is a separate gate.
                         // KMK -->

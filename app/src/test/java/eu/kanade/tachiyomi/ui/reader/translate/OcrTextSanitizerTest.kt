@@ -45,5 +45,15 @@ class OcrTextSanitizerTest {
         OcrTextSanitizer.clean("WELCOME COMRADE") shouldBe "WELCOME COMRADE"
         OcrTextSanitizer.clean("A COMIC") shouldBe "A COMIC"
     }
+
+    @Test
+    fun misreadSiteSuffixesAreDropped() {
+        OcrTextSanitizer.clean("IMANGA.CON") shouldBe ""
+        OcrTextSanitizer.clean("QIMANGA.GOM") shouldBe ""
+        OcrTextSanitizer.clean("QIMANGA.CORN") shouldBe ""
+        OcrTextSanitizer.clean("HELLO\nIMANGA.CON") shouldBe "HELLO"
+        OcrTextSanitizer.clean("I CON") shouldBe "I CON"
+        OcrTextSanitizer.clean("ICON. GOMEZ") shouldBe "ICON. GOMEZ"
+    }
     // KMK <--
 }
