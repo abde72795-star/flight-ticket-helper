@@ -47,10 +47,6 @@ internal object TextEraser {
         return total > 0 && close >= total * FLAT_SHARE
     }
 
-
-
-
-
     // KMK -->
     /**
      * Flat bubble: repaints the OCR outline with the bubble colour, except the bubble's own border when
