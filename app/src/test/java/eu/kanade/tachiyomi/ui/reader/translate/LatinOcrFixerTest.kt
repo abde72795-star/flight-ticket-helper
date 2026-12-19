@@ -55,5 +55,14 @@ class LatinOcrFixerTest {
         LatinOcrFixer.isWord("recently", words) shouldBe true
         LatinOcrFixer.isWord("xylmn", words) shouldBe false
     }
+
+    @Test
+    fun `digits misread for a word are repaired from the words around them`() {
+        val more = words + setOf("so", "she", "fine", "think", "am")
+        LatinOcrFixer.fixWith("...50 SHE'S FINE.", more) shouldBe "...SO SHE'S FINE."
+        LatinOcrFixer.fixWith("1 THINK SO.", more) shouldBe "I THINK SO."
+        LatinOcrFixer.fixWith("1HE TIME", more) shouldBe "THE TIME"
+        LatinOcrFixer.fixWith("50 PEOPLE CAME", more) shouldBe "50 PEOPLE CAME"
+    }
 }
 // KMK <--

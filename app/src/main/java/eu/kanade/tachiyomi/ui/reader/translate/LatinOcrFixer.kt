@@ -27,9 +27,13 @@ internal object LatinOcrFixer {
         '9' to "SG",
         '5' to "S",
         '0' to "O",
-        '1' to "IL",
+        '1' to "ILT", // KMK
         '4' to "A",
         '/' to "I",
+        '8' to "B", // KMK
+        '6' to "G", // KMK
+        '2' to "Z", // KMK
+        '7' to "T", // KMK
     )
 
     /**
@@ -70,7 +74,7 @@ internal object LatinOcrFixer {
     }
 
     internal fun fixWith(text: String, dictionary: Set<String>): String =
-        TOKEN.replace(text) { match -> fixToken(match.value, dictionary) }
+        TOKEN.replace(LookalikeText.fix(text)) { match -> fixToken(match.value, dictionary) } // KMK
 
     private val TOKEN = Regex("[A-Za-z0-9/]+")
     private val WORD = Regex("[A-Za-z]+")

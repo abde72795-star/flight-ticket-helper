@@ -2263,7 +2263,7 @@ object PageTranslationService {
     private fun filterOcr(bitmap: Bitmap, items: List<TextBlock>): List<TextBlock> =
         OcrPostProcessor.filterOcr(
             bitmap = bitmap,
-            items = items,
+            items = GlyphShapeReader.fix(bitmap, items), // KMK: 0/O, 5/S and 1/I/T settled by the glyph shapes
             confidenceThresholdPercent = if (preferences.ocrQualityFiltersEnabled().get()) preferences.ocrConfidenceThreshold().get() else 0,
             backgroundSensitivity = if (preferences.ocrQualityFiltersEnabled().get()) preferences.ocrBackgroundSensitivity().get() else 0,
             qualityFiltersEnabled = preferences.ocrQualityFiltersEnabled().get(),
