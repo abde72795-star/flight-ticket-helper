@@ -71,6 +71,8 @@ object PageRenderer {
     private const val ARABIC_OVER_SOURCE = 1.1f // KMK
     private const val ARABIC_LEGIBLE_PX = 12f // KMK
     private const val ARABIC_HARD_MIN_SHARE = 0.8f // KMK
+    private const val FREE_TEXT_OVER_SOURCE = 1.05f // KMK
+    private const val BUBBLE_TEXT_OVER_SOURCE = 1.6f // KMK
     // KMK <--
     private const val INK_DISTANCE = 120
     private const val MIN_INK_SAMPLES = 8
@@ -703,7 +705,16 @@ object PageRenderer {
         // KMK: the floor follows the size of the text being replaced (a little larger, for clarity), so a
         // long translation shrinks to stay in its balloon instead of growing out of it.
         val readableFloor = if (rtl) arabicFloorFor(sourceEm, canvas.width) else MIN_TEXT_PX
-        paint.textSize = max(size, readableFloor)
+        // KMK -->
+        // Lettering outside a bubble (sound effects, titles, labels) never comes out much larger than the
+        // original, however much empty art surrounds it; text in a bubble may use the page-wide size.
+        val ceiling = if (rtl && sourceEm > 0f) {
+            max(readableFloor, sourceEm * (if (silhouette == null) FREE_TEXT_OVER_SOURCE else BUBBLE_TEXT_OVER_SOURCE))
+        } else {
+            Float.MAX_VALUE
+        }
+        paint.textSize = kotlin.math.min(max(size, readableFloor), ceiling)
+        // KMK <--
         if (style.shadowEnabled) {
             val radius = max(1f, paint.textSize * style.shadowRadius)
             paint.setShadowLayer(radius, radius / 2f, radius / 2f, withOpacity(style.shadowColor, style.opacity))
@@ -731,6 +742,14 @@ object PageRenderer {
         // KMK -->
         // At the readable floor the Arabic still does not fit the original place: the room grows around
         // the centre of the original text instead of the letters shrinking.
+        if (rtl && silhouette != null && (layout.height > height || paint.measureText(longestWord) > width)) {
+            // In a bubble the letters shrink a little first, so the text stays inside its outline.
+            val bubbleMinimum = max(MIN_TEXT_PX + 2f, readableFloor * ARABIC_HARD_MIN_SHARE)
+            while ((layout.height > height || paint.measureText(longestWord) > width) && paint.textSize > bubbleMinimum) {
+                paint.textSize = max(bubbleMinimum, paint.textSize - 1f)
+                layout = buildLayout(text, paint, layoutWidth, style, targetLanguage)
+            }
+        }
         if (rtl && (layout.height > height || paint.measureText(longestWord) > width)) {
             val grown = growAround(area, text, paint, style, targetLanguage, canvas.width, canvas.height)
             inner = Rect(grown).apply { inset(PADDING_PX / 2, PADDING_PX / 2) }

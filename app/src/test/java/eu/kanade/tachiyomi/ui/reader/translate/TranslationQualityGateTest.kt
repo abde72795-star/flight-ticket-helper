@@ -64,4 +64,14 @@ class TranslationQualityGateTest {
         TranslationQualityGate.usable("Sasuke", "Sasuke", "ar", "en") shouldBe false
         TranslationQualityGate.usable("hello", "", "ar", "en") shouldBe false
     }
+
+    // KMK -->
+    @Test
+    fun `amounts and units do not count as untranslated letters`() {
+        TranslationQualityGate.inspect("ENHANCE ABILITY 10p", "تعزيز القدرة 10p", "ar", "en").accepted shouldBe true
+        TranslationQualityGate.inspect("RANGE +1 20 G", "المدى +1 20 G", "ar", "en").accepted shouldBe true
+        TranslationQualityGate.inspect("COLLECTION", "COLLECTION", "ar", "en").accepted shouldBe false
+        TranslationQualityGate.inspect("GRAB 10p", "grab 10p", "ar", "en").accepted shouldBe false
+    }
+    // KMK <--
 }

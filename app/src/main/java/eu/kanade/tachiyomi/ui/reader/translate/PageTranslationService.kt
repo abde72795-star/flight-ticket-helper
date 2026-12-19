@@ -2115,6 +2115,13 @@ object PageTranslationService {
                                 ) {
                                     chosen
                                 } else {
+                                    // KMK -->
+                                    metrics?.rejected(
+                                        requestTexts[localIndex],
+                                        chosen,
+                                        TranslationQualityGate.inspect(requestTexts[localIndex], chosen, target, source).reason,
+                                    )
+                                    // KMK <--
                                     ""
                                 }
                             }

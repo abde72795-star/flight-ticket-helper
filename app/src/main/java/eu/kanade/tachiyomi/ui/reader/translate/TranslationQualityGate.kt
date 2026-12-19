@@ -28,7 +28,9 @@ internal object TranslationQualityGate {
             }
         }
 
-        val codePoints = translated.codePoints().toArray()
+        // KMK -->
+        val codePoints = withoutUnits(translated).codePoints().toArray()
+        // KMK <--
         val arabic = codePoints.count { ScriptDetector.isArabicCodePoint(it) }
         val nonArabicLetters = codePoints.count { cp ->
             Character.isLetter(cp) && !ScriptDetector.isArabicCodePoint(cp)
@@ -57,7 +59,7 @@ internal object TranslationQualityGate {
         val verdict = inspect(original, translated, target, source)
         if (verdict.accepted) return true
         if (verdict.reason != NON_ARABIC_REMAIN) return false
-        val letters = translated.codePoints().toArray().filter { Character.isLetter(it) }
+        val letters = withoutUnits(translated).codePoints().toArray().filter { Character.isLetter(it) }
         val arabic = letters.count { ScriptDetector.isArabicCodePoint(it) }
         return letters.isNotEmpty() && arabic * 100 / letters.size >= USABLE_ARABIC_SHARE
     }
@@ -72,6 +74,13 @@ internal object TranslationQualityGate {
             else -> first
         }
     }
+
+    // KMK -->
+    /** Amounts and units ("10p", "20 G", "x2") are not words: their letters never count as untranslated text. */
+    internal fun withoutUnits(value: String): String = UNIT_TOKEN.replace(value, " ")
+
+    private val UNIT_TOKEN = Regex("""(?<![\p{L}\p{N}])(?:\d+(?:[.,]\d+)?\s?[A-Za-z]{1,2}|[xX×]\d+)(?![\p{L}\p{N}])""")
+    // KMK <--
 
     private fun normalize(value: String): String = value
         .lowercase(java.util.Locale.ROOT)

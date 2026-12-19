@@ -15,6 +15,8 @@ internal class PageMetrics(private val now: () -> Long) {
     private var handovers = 0
     private var handoverWait = 0L
 
+    private val rejections = ArrayList<String>()
+
     private val marks = LinkedHashMap<String, Long>()
 
     private companion object {
@@ -43,6 +45,13 @@ internal class PageMetrics(private val now: () -> Long) {
         handoverWait += waitedMs
     }
 
+    /** A block left untranslated by the quality gate, with its source text and the gate's reason. */
+    fun rejected(source: String, translated: String, reason: String) {
+        if (rejections.size < MAX_SLICE_TIMES) {
+            rejections += "\"${source.take(40).replace('\n', ' ')}\" -> \"${translated.take(40).replace('\n', ' ')}\" ($reason)"
+        }
+    }
+
     fun request() {
         mark("first_request")
         requests++
@@ -63,6 +72,7 @@ internal class PageMetrics(private val now: () -> Long) {
             "slice_done_at_ms=${sliceTimes.joinToString(",", "[", "]")} handovers=$handovers handover_wait_ms=$handoverWait " +
             "first_batch_drawn_ms=$firstDraw " +
             "page_done_ms=${now() - started} requests=$requests partial_redraws=$redraws " +
-            "translated=$translated/$total heap_mb=$usedMemoryMb native_mb=$nativeMemoryMb"
+            "translated=$translated/$total heap_mb=$usedMemoryMb native_mb=$nativeMemoryMb" +
+            (if (rejections.isEmpty()) "" else "\nrejected_by_gate:\n" + rejections.joinToString("\n") { "  $it" })
 }
 // KMK <--
