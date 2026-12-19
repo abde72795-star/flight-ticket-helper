@@ -16,6 +16,7 @@ internal class PageMetrics(private val now: () -> Long) {
     private var handoverWait = 0L
 
     private val rejections = ArrayList<String>()
+    private val exchanges = ArrayList<String>()
 
     private val marks = LinkedHashMap<String, Long>()
 
@@ -52,6 +53,15 @@ internal class PageMetrics(private val now: () -> Long) {
         }
     }
 
+    /** What one translation request carried and what the model answered, to tell OCR faults from translator faults. */
+    fun exchange(batch: Int, sent: List<String>, received: List<String>, withImage: Boolean, context: List<String>) {
+        if (exchanges.size >= MAX_SLICE_TIMES) return
+        fun one(text: String) = text.take(60).replace('\n', ' ')
+        exchanges += "batch=$batch image=$withImage context=${context.size}" +
+            context.take(3).joinToString("") { "\n    ctx: ${one(it)}" } +
+            sent.indices.joinToString("") { "\n    $it: ${one(sent[it])}  =>  ${one(received.getOrNull(it).orEmpty())}" }
+    }
+
     fun request() {
         mark("first_request")
         requests++
@@ -73,6 +83,7 @@ internal class PageMetrics(private val now: () -> Long) {
             "first_batch_drawn_ms=$firstDraw " +
             "page_done_ms=${now() - started} requests=$requests partial_redraws=$redraws " +
             "translated=$translated/$total heap_mb=$usedMemoryMb native_mb=$nativeMemoryMb" +
+            (if (exchanges.isEmpty()) "" else "\nsent_received:\n" + exchanges.joinToString("\n") { "  $it" }) +
             (if (rejections.isEmpty()) "" else "\nrejected_by_gate:\n" + rejections.joinToString("\n") { "  $it" })
 }
 // KMK <--

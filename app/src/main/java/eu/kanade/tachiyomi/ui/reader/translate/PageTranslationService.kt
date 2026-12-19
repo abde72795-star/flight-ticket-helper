@@ -2082,6 +2082,9 @@ object PageTranslationService {
                 usedVision = usedVision || first.usedVision
                 if (first.profileName.isNotBlank()) profileName = first.profileName
                 acceptedTexts = List(parts.size) { index -> first.texts.getOrNull(index).orEmpty() }
+                // KMK -->
+                metrics?.exchange(batchIndex, requestTexts, first.texts, image != null, context.map { "${it.source} => ${it.translation}" })
+                // KMK <--
 
                 val failed = parts.indices.filter { index ->
                     !TranslationQualityGate.inspect(parts[index].text, acceptedTexts[index], target, source).accepted
