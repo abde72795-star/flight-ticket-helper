@@ -479,6 +479,8 @@ class WebtoonPageHolder(
                     seriesId = currentPage.chapter.chapter.manga_id,
                     visibleArea = visibleArea,
                     pageRef = PageRef(currentPage.chapter.chapter.id ?: -1L, currentPage.index), // KMK
+                    // KMK: a tall page is read from where the reader is looking and follows them as they scroll.
+                    focus = { withUIContext { frame.visibleImageFractions() } },
                     onPartialImage = { partialBytes ->
                         if (
                             generation == imageGeneration &&

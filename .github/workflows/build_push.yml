@@ -5,6 +5,7 @@ on:
       - exp/ai-tools
       - feature/tachiyomi-r10778
       - claude/balloon-field-ascent
+      - claude/viewport-first-exp
     paths:
       - '**'
       - '!**.md'

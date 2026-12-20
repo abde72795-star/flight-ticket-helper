@@ -32,6 +32,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -712,11 +713,14 @@ object PageTranslationService {
         // KMK: on a retranslate, the part of the page on screen as fractions of the image; null means all of it.
         visibleArea: RectF? = null,
         pageRef: PageRef? = null, // KMK
+        // KMK: where the reader is looking, as fractions of the image; a tall page is read from there first.
+        focus: (suspend () -> RectF?)? = null,
         priority: () -> Int = { 0 },
     ): ByteArray? = translateBytes(
         bytes,
         publishStatus = true,
         pageRef = pageRef, // KMK
+        focus = focus, // KMK
         forceRetranslate = forceRetranslate,
         seriesId = seriesId,
         onPartialImage = onPartialImage,
@@ -734,6 +738,7 @@ object PageTranslationService {
         scan: Scan? = null,
         visibleArea: RectF? = null,
         pageRef: PageRef? = null, // KMK
+        focus: (suspend () -> RectF?)? = null, // KMK
     ): ByteArray? {
         // KMK -->
         val job = if (publishStatus) {
@@ -745,7 +750,9 @@ object PageTranslationService {
         // KMK <--
         try {
             // KMK: the page's identity travels in the coroutine context so translation can keep chapter context.
-            return withContext(pageRef ?: kotlin.coroutines.EmptyCoroutineContext) {
+            val pageContext = (pageRef ?: kotlin.coroutines.EmptyCoroutineContext) +
+                (focus?.let { PageFocus(it) } ?: kotlin.coroutines.EmptyCoroutineContext)
+            return withContext(pageContext) {
                 withIOContext {
                     run(bytes, publishStatus, forceRetranslate, seriesId, priority, scan, onPartialImage, visibleArea, job)
                 }
@@ -2505,18 +2512,18 @@ object PageTranslationService {
         betweenRegions: suspend () -> Unit,
         onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
     ): Pair<List<TextBlock>, Int>? = coroutineScope {
-        val ahead = arrayOfNulls<Deferred<List<Rect>?>>(1)
+        val ahead = HashMap<Int, Deferred<List<Rect>?>>()
         try {
             readRegions(this, ahead, bitmap, source, level, engine, sureThreshold, betweenRegions, onSliceCompleted)
         } finally {
-            ahead[0]?.cancel()
+            ahead.values.forEach { it.cancel() }
         }
     }
 
     // KMK: the locator finds the lettering of the next strip while the engine reads the regions of this one.
     private suspend fun readRegions(
         scope: CoroutineScope,
-        ahead: Array<Deferred<List<Rect>?>?>,
+        ahead: MutableMap<Int, Deferred<List<Rect>?>>,
         bitmap: Bitmap,
         source: String,
         level: Int,
@@ -2535,20 +2542,37 @@ object PageTranslationService {
                 if (strip !== bitmap) strip.recycle()
             }
         }
-        ahead[0] = scope.async { locateStrip(0) }
+        // The strips are read where the reader is looking first, then downwards, then what is above; without a focus
+        // from the top down, as before.
+        val stripCount = StripOrder.count(bitmap.height, STRIP_HEIGHT, STRIP_OVERLAP)
+        val done = BooleanArray(stripCount)
+        val focus = currentCoroutineContext()[PageFocus]
+        suspend fun nextStrip(except: Int): Int {
+            val area = try {
+                focus?.area?.invoke()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                null
+            }
+            val from = area?.let { StripOrder.stripAt((it.top * bitmap.height).toInt(), STRIP_HEIGHT, stripCount) } ?: 0
+            return StripOrder.next(done, except, from)
+        }
         val pending = ArrayList<Rect>()
         val candidates = ArrayList<Rect>() // KMK: every box the locator found, kept to see which stayed unread
         val lines = ArrayList<TextBlock>()
         var regionCount = 0
         var detectedAnyBox = false
-        var y = 0
+        var index = nextStrip(-1)
 
-        while (y < bitmap.height) {
-            val last = y + STRIP_HEIGHT + STRIP_OVERLAP >= bitmap.height
+        while (index >= 0) {
+            val current = index
+            val y = current * STRIP_HEIGHT
+            val last = current == stripCount - 1
             val stripHeight = if (last) bitmap.height - y else STRIP_HEIGHT + STRIP_OVERLAP
-            val detected = ahead[0]?.await() ?: return null
-            val nextTop = y + STRIP_HEIGHT
-            ahead[0] = if (last) null else scope.async { locateStrip(nextTop) }
+            val detected = (ahead.remove(current) ?: scope.async { locateStrip(current) }).await() ?: return null
+            val upcoming = nextStrip(current)
+            if (upcoming >= 0 && upcoming !in ahead) ahead[upcoming] = scope.async { locateStrip(upcoming) }
 
             val keepFrom = if (y > 0) STRIP_OVERLAP / 2 else 0
             val keepTo = if (last) stripHeight else stripHeight - STRIP_OVERLAP / 2
@@ -2570,11 +2594,13 @@ object PageTranslationService {
             } else {
                 (y + STRIP_HEIGHT + STRIP_OVERLAP / 2).coerceAtMost(bitmap.height)
             }
-            val stableBefore = if (last) bitmap.height else safeDownTo - REGION_SETTLE_GUARD
+            // The regions at the bottom wait for the next strip, unless that one is already read or none is left.
+            val flush = last || upcoming < 0 || (current + 1 < stripCount && done[current + 1])
+            val stableBefore = if (flush) bitmap.height else safeDownTo - REGION_SETTLE_GUARD
 
             while (pending.isNotEmpty()) {
                 val candidate = RegionPlanner.regions(pending, bitmap.width, bitmap.height)
-                    .firstOrNull { last || it.bottom <= stableBefore } ?: break
+                    .firstOrNull { flush || it.bottom <= stableBefore } ?: break
                 if (regionCount >= MAX_READ_REGIONS) return null
 
                 val base = Bitmap.createBitmap(
@@ -2626,10 +2652,25 @@ object PageTranslationService {
                 betweenRegions()
             }
 
-            onSliceCompleted(PaddleOcrMath.orderBlocks(lines), safeDownTo, false, false)
-            if (last) break
+            done[current] = true
+            val readDownTo = if (done.all { it }) {
+                bitmap.height
+            } else {
+                done.indices.filter { done[it] }.maxOf { strip ->
+                    if (strip == stripCount - 1) {
+                        bitmap.height
+                    } else {
+                        (strip * STRIP_HEIGHT + STRIP_HEIGHT + STRIP_OVERLAP / 2).coerceAtMost(bitmap.height)
+                    }
+                }
+            }
+            val trusted = lines.filter {
+                StripOrder.settled(it.box.top, it.box.bottom, it.box.centerY(), done, STRIP_HEIGHT, REGION_SETTLE_GUARD)
+            }
+            onSliceCompleted(PaddleOcrMath.orderBlocks(trusted), readDownTo, false, false)
+            if (upcoming < 0) break
             betweenRegions()
-            y += STRIP_HEIGHT
+            index = nextStrip(-1)
         }
 
         if (!detectedAnyBox || regionCount == 0) return null

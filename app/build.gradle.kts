@@ -85,6 +85,10 @@ android {
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // KMK -->
+        manifestPlaceholders["appLabel"] = "Shinpo"
+        // KMK <--
     }
 
     // KMK -->
@@ -144,10 +148,12 @@ android {
 
             // KMK -->
             // Separate application id so this experimental build installs next to the official Komikku
-            applicationIdSuffix = ".shinbo2" // own id + own key: installs beside every other build
+            // The viewport-first experiment: its own id (not .shinbo2), so it installs beside the earlier build.
+            applicationIdSuffix = ".shinbo3"
+            manifestPlaceholders["appLabel"] = "Shinpo VF"
             // KMK <--
 
-            versionNameSuffix = "${debug.versionNameSuffix}-benchmark"
+            versionNameSuffix = "${debug.versionNameSuffix}-benchmark-vf"
             // KMK -->
             signingConfig = signingConfigs.getByName("kodomoExperimental")
             // KMK <--
