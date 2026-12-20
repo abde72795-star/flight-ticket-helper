@@ -73,5 +73,12 @@ class LatinOcrFixerTest {
         LatinOcrFixer.dropStrayAccents("CAFÉ", words) shouldBe "CAFÉ"
         LatinOcrFixer.dropStrayAccents("ÉTÉS", words) shouldBe "ÉTÉS"
     }
+
+    @Test
+    fun `a lone small letter in a capital word is raised in capitals text`() {
+        LatinOcrFixer.capitaliseStrays("THANK YOu, MY ASS!") shouldBe "THANK YOU, MY ASS!"
+        LatinOcrFixer.capitaliseStrays("Thank you, McDonald") shouldBe "Thank you, McDonald"
+        LatinOcrFixer.capitaliseStrays("HELLO McD") shouldBe "HELLO McD"
+    }
 }
 // KMK <--

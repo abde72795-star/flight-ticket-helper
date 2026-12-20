@@ -75,7 +75,7 @@ internal object LatinOcrFixer {
 
     // KMK -->
     internal fun fixWith(text: String, dictionary: Set<String>): String =
-        TOKEN.replace(LookalikeText.fix(dropStrayAccents(text, dictionary))) { match ->
+        TOKEN.replace(LookalikeText.fix(capitaliseStrays(dropStrayAccents(text, dictionary)))) { match ->
             fixToken(match.value, dictionary)
         }
     // KMK <--
@@ -83,6 +83,20 @@ internal object LatinOcrFixer {
     // KMK -->
     private val CAPS_WORD = Regex("[A-Z\\u00C0-\\u00DD]{3,}")
     private val MARKS = Regex("\\p{Mn}+")
+    private val LETTERS = Regex("[A-Za-z]{3,}")
+
+    /** "YOu" among capitals is "YOU": a word of two or more capitals ending in one small letter, in capitals text. */
+    internal fun capitaliseStrays(text: String): String {
+        val letters = text.filter { it in 'A'..'Z' || it in 'a'..'z' }
+        if (letters.length < 6 || letters.count { it.isUpperCase() } < letters.length * CAPS_TEXT_SHARE) return text
+        return LETTERS.replace(text) { match ->
+            val word = match.value
+            val small = word.count { it.isLowerCase() }
+            if (small == 1 && word.length - small >= 2 && word.last().isLowerCase()) word.uppercase() else word
+        }
+    }
+
+    private const val CAPS_TEXT_SHARE = 0.75f
 
     /** "DÓNE" in English lettering is "DONE": a capital word with one accent whose plain form is an English word. */
     internal fun dropStrayAccents(text: String, dictionary: Set<String>): String =
