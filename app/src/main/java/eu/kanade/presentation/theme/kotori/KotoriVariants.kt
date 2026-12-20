@@ -2,6 +2,8 @@ package eu.kanade.presentation.theme.kotori
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -17,12 +19,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlin.random.Random
 
 // KMK -->
 /**
@@ -189,5 +196,95 @@ fun Modifier.kotoriCoverFrame(variant: KotoriVariant, colour: Color): Modifier {
                 ),
             )
         }
+}
+
+/** [this] with a small pointer above its left edge, like a speech balloon; [tail] is the room it takes on top. */
+fun Shape.withTopTail(tail: Dp = 10.dp): Shape = TailedShape(this, tail)
+
+private class TailedShape(private val base: Shape, private val tail: Dp) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val tailPx = with(density) { tail.toPx() }
+        val bodySize = Size(size.width, (size.height - tailPx).coerceAtLeast(1f))
+        val body = base.createOutline(bodySize, layoutDirection, density).toPath()
+        body.translate(Offset(0f, tailPx))
+        val left = with(density) { 22.dp.toPx() }
+        val pointer = Path().apply {
+            moveTo(left, tailPx + 2f)
+            lineTo(left + with(density) { 6.dp.toPx() }, 0f)
+            lineTo(left + with(density) { 22.dp.toPx() }, tailPx + 2f)
+            close()
+        }
+        return Outline.Generic(Path.combine(PathOperation.Union, body, pointer))
+    }
+}
+
+private fun Outline.toPath(): Path = when (this) {
+    is Outline.Generic -> path
+    is Outline.Rounded -> Path().apply { addRoundRect(roundRect) }
+    is Outline.Rectangle -> Path().apply { addRect(rect) }
+}
+
+/** A source's name in a rainbow gradient. */
+@Composable
+fun KotoriGradientTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        modifier = modifier,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.titleLarge.copy(
+            fontWeight = FontWeight.Bold,
+            brush = Brush.linearGradient(
+                listOf(
+                    Color(0xFFF472B6),
+                    Color(0xFFA78BFA),
+                    Color(0xFF38BDF8),
+                    Color(0xFF4ADE80),
+                    Color(0xFFFACC15),
+                ),
+            ),
+        ),
+    )
+}
+
+private class Star(val x: Float, val y: Float, val radius: Float, val alpha: Float)
+
+private val Stars = Random(7).let { random ->
+    List(80) {
+        Star(
+            x = random.nextFloat(),
+            y = random.nextFloat(),
+            radius = 0.6f + random.nextFloat() * 1.1f,
+            alpha = 0.25f + random.nextFloat() * 0.65f,
+        )
+    }
+}
+
+/** A night sky behind a dark screen: two soft nebulae and scattered stars. Does nothing on a light theme. */
+@Composable
+fun Modifier.kotoriStarfield(): Modifier {
+    if (MaterialTheme.colorScheme.background.luminance() >= 0.5f) return this
+    val accent = LocalKotoriAccent.current
+    return drawBehind {
+        drawRect(Color(0xFF0B0816))
+        drawRect(
+            Brush.radialGradient(
+                listOf(accent.start.copy(alpha = 0.22f), Color.Transparent),
+                center = Offset(size.width * 0.15f, size.height * 0.12f),
+                radius = size.width * 0.9f,
+            ),
+        )
+        drawRect(
+            Brush.radialGradient(
+                listOf(Color(0xFF38BDF8).copy(alpha = 0.14f), Color.Transparent),
+                center = Offset(size.width * 0.9f, size.height * 0.62f),
+                radius = size.width * 0.8f,
+            ),
+        )
+        Stars.forEach {
+            val centre = Offset(it.x * size.width, it.y * size.height)
+            drawCircle(Color.White.copy(alpha = it.alpha), it.radius.dp.toPx(), centre)
+        }
+    }
 }
 // KMK <--

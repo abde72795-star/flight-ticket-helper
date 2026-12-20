@@ -124,6 +124,7 @@ fun GlobalSearchScreen(
                     sort = state.groupSort,
                     contentPadding = bottomPadding,
                     onClickItem = onClickItem,
+                    onClickFavorite = onLongClickItem,
                 )
             } else {
                 // KMK <--

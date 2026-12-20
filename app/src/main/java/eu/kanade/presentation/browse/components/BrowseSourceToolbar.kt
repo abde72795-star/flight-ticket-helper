@@ -16,6 +16,8 @@ import eu.kanade.presentation.components.AppBarTitle
 import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.presentation.components.RadioMenuItem
 import eu.kanade.presentation.components.SearchToolbar
+import eu.kanade.presentation.theme.kotori.KotoriGradientTitle
+import eu.kanade.presentation.theme.kotori.LocalKotoriVariant
 import eu.kanade.tachiyomi.source.Source
 import kotlinx.collections.immutable.persistentListOf
 import tachiyomi.domain.library.model.LibraryDisplayMode
@@ -53,7 +55,17 @@ fun BrowseSourceToolbar(
 
     SearchToolbar(
         navigateUp = navigateUp,
-        titleContent = { AppBarTitle(title) },
+        titleContent = {
+            // KMK -->
+            if (LocalKotoriVariant.current != null && title != null) {
+                KotoriGradientTitle(title)
+            } else {
+                // KMK <--
+                AppBarTitle(title)
+                // KMK -->
+            }
+            // KMK <--
+        },
         searchQuery = searchQuery,
         onChangeSearchQuery = onSearchQueryChange,
         onSearch = onSearch,

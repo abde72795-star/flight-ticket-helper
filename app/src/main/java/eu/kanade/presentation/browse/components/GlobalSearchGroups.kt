@@ -8,14 +8,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -127,6 +132,7 @@ fun GlobalSearchGroupedList(
     sort: GroupSort,
     contentPadding: PaddingValues,
     onClickItem: (Manga) -> Unit,
+    onClickFavorite: (Manga) -> Unit,
 ) {
     val entries by LastChapterTracker.entries.collectAsState()
     val lookup: (GroupEntry) -> LastChapterEntry? = {
@@ -227,6 +233,30 @@ fun GlobalSearchGroupedList(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                 )
+                            }
+                            Row {
+                                IconButton(onClick = { onClickItem(entry.manga) }, modifier = Modifier.size(36.dp)) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onClickFavorite(entry.manga) },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (entry.manga.favorite) {
+                                            Icons.Filled.Favorite
+                                        } else {
+                                            Icons.Outlined.FavoriteBorder
+                                        },
+                                        contentDescription = null,
+                                        tint = if (entry.manga.favorite) colour else LocalContentColor.current,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                         if (!coverFirst) cover()

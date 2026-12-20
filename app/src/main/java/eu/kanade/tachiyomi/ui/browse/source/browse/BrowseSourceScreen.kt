@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -48,6 +49,7 @@ import eu.kanade.presentation.components.BulkSelectionToolbar
 import eu.kanade.presentation.manga.DuplicateMangaDialog
 import eu.kanade.presentation.more.settings.screen.SettingsEhScreen
 import eu.kanade.presentation.theme.kotori.LocalKotoriVariant
+import eu.kanade.presentation.theme.kotori.kotoriStarfield
 import eu.kanade.presentation.theme.kotori.rememberRandomKotoriVariant
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.Screen
@@ -194,6 +196,10 @@ data class BrowseSourceScreen(
         // KMK <--
 
         Scaffold(
+            // KMK -->
+            modifier = Modifier.kotoriStarfield(),
+            containerColor = Color.Transparent,
+            // KMK <--
             topBar = {
                 Column(
                     modifier = Modifier

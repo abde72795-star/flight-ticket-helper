@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -27,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import eu.kanade.presentation.theme.kotori.LocalKotoriAccent
 import eu.kanade.presentation.theme.kotori.LocalKotoriVariant
+import eu.kanade.presentation.theme.kotori.withTopTail
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import androidx.compose.material3.DropdownMenu as ComposeDropdownMenu
@@ -61,14 +64,19 @@ fun DropdownMenu(
         scrollState = scrollState,
         properties = properties,
         // KMK -->
-        shape = variant?.menuShape() ?: MenuDefaults.shape,
+        shape = variant?.menuShape()?.withTopTail() ?: MenuDefaults.shape,
         containerColor = if (variant != null) Color(0xF01B1633) else MenuDefaults.containerColor,
         border = variant?.let {
             val rim = listOf(accent.light, accent.start.copy(alpha = 0.4f), accent.end)
             BorderStroke(1.2.dp, Brush.linearGradient(rim))
         },
         // KMK <--
-        content = content,
+        content = {
+            // KMK -->
+            if (variant != null) Spacer(Modifier.height(10.dp))
+            // KMK <--
+            content()
+        },
     )
 }
 
