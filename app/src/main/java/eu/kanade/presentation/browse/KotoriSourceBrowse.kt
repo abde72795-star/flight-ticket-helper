@@ -66,7 +66,7 @@ fun KotoriFeedPill(
                         .background(Color(0x0FFFFFFF))
                         // KMK -->
                         .border(1.dp, Color(0x1CFFFFFF), shape)
-                        // KMK <--
+                    // KMK <--
                 },
             )
             .clickable(

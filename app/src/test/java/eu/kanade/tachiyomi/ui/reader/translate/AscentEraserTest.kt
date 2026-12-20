@@ -347,7 +347,11 @@ class AscentEraserTest {
             }
         }
         for (index in pixels.indices) {
-            if (stroke[index]) pixels[index] = Color.rgb(5, 5, 10) else if (edge[index]) pixels[index] = Color.rgb(235, 240, 250)
+            if (stroke[index]) {
+                pixels[index] = Color.rgb(5, 5, 10)
+            } else if (edge[index]) {
+                pixels[index] = Color.rgb(235, 240, 250)
+            }
         }
         // The edges are anti-aliased, as a scan's are.
         val sharp = pixels.copyOf()
