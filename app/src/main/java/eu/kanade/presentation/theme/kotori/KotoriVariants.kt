@@ -43,8 +43,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import kotlin.random.Random
 import tachiyomi.presentation.core.components.BadgeGroup
+import kotlin.random.Random
 
 // KMK -->
 /**

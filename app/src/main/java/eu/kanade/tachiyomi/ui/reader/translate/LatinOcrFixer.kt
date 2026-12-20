@@ -73,12 +73,12 @@ internal object LatinOcrFixer {
         return fixWith(text, dictionary)
     }
 
+    // KMK -->
     internal fun fixWith(text: String, dictionary: Set<String>): String =
-        // KMK -->
         TOKEN.replace(LookalikeText.fix(dropStrayAccents(text, dictionary))) { match ->
             fixToken(match.value, dictionary)
         }
-        // KMK <--
+    // KMK <--
 
     // KMK -->
     private val CAPS_WORD = Regex("[A-Z\\u00C0-\\u00DD]{3,}")
