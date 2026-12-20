@@ -16,10 +16,10 @@ class PageContextTest {
     @Test
     fun `a short page borrows the nearest earlier lines of its chapter`() {
         val context = PageContext()
-        context.record(PageRef(1, 0), listOf("A".repeat(60) to "a1", "B".repeat(60) to "b1"))
+        context.record(PageRef(1, 0), listOf("A".repeat(60) to "a1", "B".repeat(250) to "b1"))
         context.record(PageRef(1, 1), listOf("C".repeat(30) to "c1"))
         val picked = context.select(PageRef(1, 2), listOf("D".repeat(40)))
-        // 40 own + 30 + 60 reaches 100: the nearest two lines, in reading order
+        // 40 own + 30 + 250 passes the 240 wanted: the nearest two lines, in reading order, the older one left out
         picked.map { it.translation } shouldBe listOf("b1", "c1")
     }
 
