@@ -1162,6 +1162,11 @@ object PageTranslationService {
                                         },
                                         language = closerLanguage,
                                         maxPixels = maxOcrRegionPixels,
+                                        timeMs = if (accurateRetranslate) {
+                                            Long.MAX_VALUE
+                                        } else {
+                                            CLOSER_LOOK_MS[readLevel.coerceIn(0, 2)]
+                                        },
                                     )
                                     lines = closer.refine(bitmap, lines, yieldGate)
                                     closerLookReport = closer.entries.map { it.asReportLine() }
@@ -2499,7 +2504,38 @@ object PageTranslationService {
         sureThreshold: Float = 0.97f,
         betweenRegions: suspend () -> Unit,
         onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
+    ): Pair<List<TextBlock>, Int>? = coroutineScope {
+        val ahead = arrayOfNulls<Deferred<List<Rect>?>>(1)
+        try {
+            readRegions(this, ahead, bitmap, source, level, engine, sureThreshold, betweenRegions, onSliceCompleted)
+        } finally {
+            ahead[0]?.cancel()
+        }
+    }
+
+    // KMK: the locator finds the lettering of the next strip while the engine reads the regions of this one.
+    private suspend fun readRegions(
+        scope: CoroutineScope,
+        ahead: Array<Deferred<List<Rect>?>?>,
+        bitmap: Bitmap,
+        source: String,
+        level: Int,
+        engine: OcrEngine,
+        sureThreshold: Float,
+        betweenRegions: suspend () -> Unit,
+        onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit,
     ): Pair<List<TextBlock>, Int>? {
+        suspend fun locateStrip(top: Int): List<Rect>? {
+            val isLast = top + STRIP_HEIGHT + STRIP_OVERLAP >= bitmap.height
+            val height = if (isLast) bitmap.height - top else STRIP_HEIGHT + STRIP_OVERLAP
+            val strip = if (top == 0 && isLast) bitmap else Bitmap.createBitmap(bitmap, 0, top, bitmap.width, height)
+            return try {
+                paddleOcr.locate(strip, source)
+            } finally {
+                if (strip !== bitmap) strip.recycle()
+            }
+        }
+        ahead[0] = scope.async { locateStrip(0) }
         val pending = ArrayList<Rect>()
         val candidates = ArrayList<Rect>() // KMK: every box the locator found, kept to see which stayed unread
         val lines = ArrayList<TextBlock>()
@@ -2510,12 +2546,9 @@ object PageTranslationService {
         while (y < bitmap.height) {
             val last = y + STRIP_HEIGHT + STRIP_OVERLAP >= bitmap.height
             val stripHeight = if (last) bitmap.height - y else STRIP_HEIGHT + STRIP_OVERLAP
-            val strip = if (y == 0 && last) bitmap else Bitmap.createBitmap(bitmap, 0, y, bitmap.width, stripHeight)
-            val detected = try {
-                paddleOcr.locate(strip, source)
-            } finally {
-                if (strip !== bitmap) strip.recycle()
-            } ?: return null
+            val detected = ahead[0]?.await() ?: return null
+            val nextTop = y + STRIP_HEIGHT
+            ahead[0] = if (last) null else scope.async { locateStrip(nextTop) }
 
             val keepFrom = if (y > 0) STRIP_OVERLAP / 2 else 0
             val keepTo = if (last) stripHeight else stripHeight - STRIP_OVERLAP / 2
@@ -2935,6 +2968,7 @@ object PageTranslationService {
     private const val LOSSLESS_MAX_PIXELS = 12_000_000L // KMK
 
     private const val OCR_LEVEL_FAST = 0 // KMK
+    private val CLOSER_LOOK_MS = longArrayOf(0L, 1_500L, 2_500L) // KMK: balanced and careful, per page
     private const val MAX_EARLY_PIXELS = 16_000_000L // KMK: a second page bitmap of at most 64 MiB
     private const val OCR_LEVEL_ACCURATE = 2 // KMK
     private const val IDLE_RELEASE_STEP_MS = 10_000L // KMK

@@ -331,6 +331,8 @@ internal class CloserLook(
     private val language: String,
     private val maxPixels: Long,
     private val maxRegions: Int = MAX_REGIONS,
+    // KMK: the time the second looks may take in all; the lines left over keep their first reading.
+    private val timeMs: Long = Long.MAX_VALUE,
 ) {
     val entries = ArrayList<CloserLookEntry>()
 
@@ -341,6 +343,7 @@ internal class CloserLook(
         // the ones the first had no room for and any a first reading left in doubt for a new reason.
         val asked = HashSet<Rect>()
         var readNow = 0
+        val began = SystemClock.elapsedRealtime()
         repeat(ROUNDS) {
             val doubtful = result.mapNotNull { line ->
                 if (line.box in asked) return@mapNotNull null
@@ -349,6 +352,7 @@ internal class CloserLook(
             if (doubtful.isEmpty()) return@repeat
             for (item in doubtful) {
                 val (line, reasons) = item
+                if (SystemClock.elapsedRealtime() - began > timeMs) return@repeat
                 asked += Rect(line.box)
                 if (readNow++ > 0) betweenRegions()
                 val started = SystemClock.elapsedRealtime()
