@@ -1,16 +1,22 @@
 package eu.kanade.presentation.theme.kotori
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -21,9 +27,16 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -31,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.random.Random
+import tachiyomi.presentation.core.components.BadgeGroup
 
 // KMK -->
 /**
@@ -149,19 +163,38 @@ val LocalKotoriVariant = staticCompositionLocalOf<KotoriVariant?> { null }
 @Composable
 fun rememberRandomKotoriVariant(): KotoriVariant = rememberSaveable { KotoriVariant.entries.random() }
 
+/** The element a cover's glow belongs to; each one draws its own flourish around the frame. */
+private enum class Aura { Electric, Flame, Wisp, Sparkle, Bubbles, Ice }
+
+private class Neon(val colour: Color, val aura: Aura)
+
 /** Neon colours handed out to covers by their id, so the same cover always glows the same colour. */
 private val GlowPalette = listOf(
-    Color(0xFF38BDF8),
-    Color(0xFFF472B6),
-    Color(0xFFA78BFA),
-    Color(0xFFFB923C),
-    Color(0xFF4ADE80),
-    Color(0xFFF87171),
-    Color(0xFFFACC15),
-    Color(0xFF2DD4BF),
+    Neon(Color(0xFF38BDF8), Aura.Electric),
+    Neon(Color(0xFFF472B6), Aura.Sparkle),
+    Neon(Color(0xFFA78BFA), Aura.Wisp),
+    Neon(Color(0xFFFB923C), Aura.Flame),
+    Neon(Color(0xFF4ADE80), Aura.Bubbles),
+    Neon(Color(0xFFF87171), Aura.Flame),
+    Neon(Color(0xFFFACC15), Aura.Sparkle),
+    Neon(Color(0xFF2DD4BF), Aura.Ice),
+    Neon(Color(0xFF60A5FA), Aura.Electric),
+    Neon(Color(0xFFC084FC), Aura.Wisp),
+    Neon(Color(0xFF22D3EE), Aura.Ice),
+    Neon(Color(0xFFA3E635), Aura.Bubbles),
 )
 
-fun kotoriGlowColour(seed: Long): Color = GlowPalette[(seed xor (seed ushr 32)).toInt().mod(GlowPalette.size)]
+private fun neonFor(seed: Long): Neon = GlowPalette[(seed xor (seed ushr 32)).toInt().mod(GlowPalette.size)]
+
+fun kotoriGlowColour(seed: Long): Color = neonFor(seed).colour
+
+/** The colour next to [colour] on the wheel, so a rim can shift from one hue into a neighbour. */
+private fun neighbour(colour: Color): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(colour.toArgb(), hsv)
+    hsv[0] = (hsv[0] + 40f) % 360f
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
 
 private val GlowLayers = listOf(16f to 0.07f, 10f to 0.12f, 5f to 0.22f)
 
@@ -180,23 +213,233 @@ fun Modifier.kotoriRim(shape: Shape, colour: Color, width: Dp = 1.5.dp): Modifie
     shape = shape,
 )
 
-/** Frames a cover in the shape of [variant] with a neon rim, a halo and a glossy highlight. */
-fun Modifier.kotoriCoverFrame(variant: KotoriVariant, colour: Color): Modifier {
+private fun DrawScope.sparkle(centre: Offset, radius: Float, colour: Color) {
+    val waist = radius * 0.28f
+    val path = Path().apply {
+        moveTo(centre.x, centre.y - radius)
+        lineTo(centre.x + waist, centre.y - waist)
+        lineTo(centre.x + radius, centre.y)
+        lineTo(centre.x + waist, centre.y + waist)
+        lineTo(centre.x, centre.y + radius)
+        lineTo(centre.x - waist, centre.y + waist)
+        lineTo(centre.x - radius, centre.y)
+        lineTo(centre.x - waist, centre.y - waist)
+        close()
+    }
+    drawPath(path, colour)
+}
+
+/** Flourishes just outside the frame, placed by [seed] so a cover always looks the same. */
+private fun DrawScope.drawAura(aura: Aura, colour: Color, seed: Long) {
+    val random = Random(seed)
+    val w = size.width
+    val h = size.height
+    val unit = 1.dp.toPx()
+    val bright = lerp(colour, Color.White, 0.55f)
+    when (aura) {
+        Aura.Electric -> repeat(3) { i ->
+            val left = random.nextBoolean()
+            val dir = if (left) -1f else 1f
+            var x = if (left) 0f else w
+            var y = h * (0.12f + 0.28f * i + random.nextFloat() * 0.08f)
+            val bolt = Path().apply {
+                moveTo(x, y)
+                repeat(4) { step ->
+                    x += dir * (3f + random.nextFloat() * 4f) * unit
+                    y += (4f + random.nextFloat() * 6f) * unit * (if (step % 2 == 0) 1f else -0.4f)
+                    lineTo(x, y)
+                }
+            }
+            drawPath(bolt, colour.copy(alpha = 0.35f), style = Stroke(width = 5f * unit, join = StrokeJoin.Round))
+            drawPath(bolt, bright, style = Stroke(width = 1.5f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        Aura.Flame -> repeat(6) { i ->
+            val left = i % 2 == 0
+            val d = if (left) -1f else 1f
+            val x = if (left) 0f else w
+            val y = h * (0.4f + 0.12f * (i / 2) + random.nextFloat() * 0.05f)
+            val tip = (9f + random.nextFloat() * 8f) * unit
+            val flame = Path().apply {
+                moveTo(x, y)
+                cubicTo(
+                    x + d * tip * 0.2f,
+                    y - tip * 0.3f,
+                    x + d * tip * 0.9f,
+                    y - tip * 0.5f,
+                    x + d * tip * 0.5f,
+                    y - tip * 1.3f,
+                )
+                cubicTo(x + d * tip * 0.1f, y - tip * 0.7f, x - d * tip * 0.1f, y - tip * 0.4f, x, y + tip * 0.2f)
+                close()
+            }
+            drawPath(flame, colour.copy(alpha = 0.55f))
+            drawPath(flame, bright.copy(alpha = 0.7f), style = Stroke(width = unit))
+        }
+        Aura.Wisp -> repeat(3) { i ->
+            val left = i % 2 == 0
+            val d = if (left) -1f else 1f
+            val x = if (left) 0f else w
+            val y = h * (0.18f + 0.26f * i)
+            val wisp = Path().apply {
+                moveTo(x, y)
+                cubicTo(
+                    x + d * 10f * unit,
+                    y + h * 0.08f,
+                    x - d * 2f * unit,
+                    y + h * 0.16f,
+                    x + d * 8f * unit,
+                    y + h * 0.26f,
+                )
+            }
+            drawPath(wisp, colour.copy(alpha = 0.5f), style = Stroke(width = 2.5f * unit, cap = StrokeCap.Round))
+            drawPath(wisp, bright.copy(alpha = 0.8f), style = Stroke(width = 0.8f * unit, cap = StrokeCap.Round))
+        }
+        Aura.Sparkle -> repeat(4) { i ->
+            val x = if (i % 2 == 0) -2f * unit else w + 2f * unit
+            val y = h * (0.1f + 0.26f * i + random.nextFloat() * 0.1f)
+            sparkle(Offset(x, y), (3f + random.nextFloat() * 3f) * unit, bright)
+        }
+        Aura.Bubbles -> repeat(5) { i ->
+            val jitter = random.nextFloat() * 6f * unit
+            val x = if (i % 2 == 0) jitter - 4f * unit else w + jitter - 2f * unit
+            val y = h * (0.1f + 0.18f * i + random.nextFloat() * 0.08f)
+            val radius = (2f + random.nextFloat() * 2.5f) * unit
+            drawCircle(bright.copy(alpha = 0.75f), radius, Offset(x, y), style = Stroke(width = unit))
+        }
+        Aura.Ice -> repeat(4) { i ->
+            val x = if (i % 2 == 0) -2f * unit else w + 2f * unit
+            val y = h * (0.15f + 0.22f * i + random.nextFloat() * 0.06f)
+            val r = (3f + random.nextFloat() * 3f) * unit
+            val shard = Path().apply {
+                moveTo(x, y - r * 1.6f)
+                lineTo(x + r, y)
+                lineTo(x, y + r * 1.6f)
+                lineTo(x - r, y)
+                close()
+            }
+            drawPath(shard, colour.copy(alpha = 0.5f))
+            drawPath(shard, bright, style = Stroke(width = unit))
+        }
+    }
+}
+
+/**
+ * Frames a cover in the shape of [variant]: a two-hue neon rim, an inner bevel, a halo with the flourishes of its
+ * colour's element, a glossy highlight, and the touches that belong to the variant itself.
+ */
+fun Modifier.kotoriCoverFrame(variant: KotoriVariant, colour: Color, seed: Long = 0L): Modifier {
     val shape = variant.frameShape
+    val neon = GlowPalette.firstOrNull { it.colour == colour }
+    val second = neighbour(colour)
     return this
+        .drawBehind {
+            if (neon != null) drawAura(neon.aura, colour, seed)
+            val unit = 1.dp.toPx()
+            if (variant == KotoriVariant.Droplet || variant == KotoriVariant.Gem) {
+                rotate(-16f) {
+                    drawOval(
+                        color = second.copy(alpha = 0.75f),
+                        topLeft = Offset(-size.width * 0.05f, size.height * 0.41f),
+                        size = Size(size.width * 1.1f, size.height * 0.18f),
+                        style = Stroke(width = 1.4f * unit),
+                    )
+                }
+            }
+            if (variant == KotoriVariant.Arch) {
+                val radius = size.width * 0.06f
+                val medallion = Offset(size.width / 2f, radius + 2f * unit)
+                drawCircle(second, radius, medallion)
+                drawCircle(Color.White.copy(alpha = 0.85f), radius, medallion, style = Stroke(width = unit))
+            }
+        }
         .kotoriOutlineGlow(shape, colour)
         .clip(shape)
-        .kotoriRim(shape, colour, 2.dp)
-        .drawWithContent {
-            drawContent()
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.22f), Color.Transparent),
-                    start = Offset.Zero,
-                    end = Offset(size.width * 0.6f, size.height * 0.45f),
-                ),
+        .border(
+            width = 2.dp,
+            brush = Brush.linearGradient(listOf(colour, second, colour)),
+            shape = shape,
+        )
+        .drawWithCache {
+            val frame = variant.framePath(size.width, size.height)
+            val unit = 1.dp.toPx()
+            val gloss = Brush.linearGradient(
+                colors = listOf(Color.White.copy(alpha = 0.24f), Color.Transparent),
+                start = Offset.Zero,
+                end = Offset(size.width * 0.6f, size.height * 0.45f),
             )
+            onDrawWithContent {
+                drawContent()
+                drawRect(brush = gloss)
+                scale(0.92f) {
+                    drawPath(frame, colour.copy(alpha = 0.55f), style = Stroke(width = unit))
+                }
+                when (variant) {
+                    KotoriVariant.Glass -> {
+                        val ring = Stroke(width = unit)
+                        val big = Offset(size.width * 0.14f, size.height * 0.9f)
+                        val small = Offset(size.width * 0.24f, size.height * 0.95f)
+                        drawCircle(Color.White.copy(alpha = 0.55f), size.width * 0.04f, big, style = ring)
+                        drawCircle(Color.White.copy(alpha = 0.45f), size.width * 0.025f, small, style = ring)
+                    }
+                    KotoriVariant.Gem, KotoriVariant.Arch -> {
+                        val spot = Offset(size.width * 0.82f, size.height * 0.1f)
+                        sparkle(spot, 4f * unit, Color.White.copy(alpha = 0.9f))
+                    }
+                    else -> Unit
+                }
+            }
         }
+}
+
+/** How the number on a cover is held: its container shape, set by [KotoriVariant]. */
+internal fun KotoriVariant.badgeShape(): Shape = when (this) {
+    KotoriVariant.Droplet -> RoundedCornerShape(9.dp)
+    KotoriVariant.Gem -> ChamferShape(5.dp, diagonal = false)
+    KotoriVariant.Arch -> RoundedCornerShape(percent = 50)
+    KotoriVariant.Cyber -> ChamferShape(5.dp, diagonal = true)
+    KotoriVariant.Glass -> RoundedCornerShape(6.dp)
+}
+
+/**
+ * The cover badges (chapter count, in library) in the look of the screen's variant: solid pastel with dark numbers on
+ * Droplet and Glass, dark glass with white numbers and a coloured rim on the others. Plain [BadgeGroup] elsewhere.
+ */
+@Composable
+fun KotoriBadgeGroup(colour: Color, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    val variant = LocalKotoriVariant.current
+    if (variant == null) {
+        BadgeGroup(modifier = modifier, content = content)
+        return
+    }
+    val shape = variant.badgeShape()
+    val solid = variant == KotoriVariant.Droplet || variant == KotoriVariant.Glass
+    val text = if (solid) Color(0xFF241447) else Color.White
+    val container = if (solid) {
+        Brush.verticalGradient(listOf(lerp(colour, Color.White, 0.75f), lerp(colour, Color.White, 0.45f)))
+    } else {
+        Brush.verticalGradient(listOf(colour.copy(alpha = 0.6f), Color(0xDD0B0816)))
+    }
+    val scheme = MaterialTheme.colorScheme
+    MaterialTheme(
+        colorScheme = scheme.copy(
+            secondary = Color.Transparent,
+            onSecondary = text,
+            tertiary = Color.Transparent,
+            onTertiary = text,
+        ),
+    ) {
+        Row(
+            modifier = modifier
+                .kotoriOutlineGlow(shape, colour)
+                .clip(shape)
+                .background(container)
+                .kotoriRim(shape, if (solid) Color.White.copy(alpha = 0.8f) else colour, 1.dp)
+                .height(20.dp)
+                .padding(horizontal = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
 }
 
 /** [this] with a small pointer above its left edge, like a speech balloon; [tail] is the room it takes on top. */

@@ -35,4 +35,29 @@ class ScriptVoteTest {
         repeat(2) { ScriptVote.record(101L, Script.KOREAN) }
         ScriptVote.settled(101L) shouldBe Script.KOREAN
     }
+
+    // KMK -->
+    @Test
+    fun `latin settles too so later slices skip the other recognisers`() {
+        repeat(3) { ScriptVote.record(7L, Script.LATIN) }
+        ScriptVote.settled(7L) shouldBe Script.LATIN
+    }
+
+    @Test
+    fun `blank slices probe after four then after eight then sixteen`() {
+        repeat(3) { ScriptVote.record(7L, Script.LATIN) }
+        List(4) { ScriptVote.noteBlank(7L) } shouldBe listOf(false, false, false, true)
+        List(8) { ScriptVote.noteBlank(7L) } shouldBe List(7) { false } + true
+        List(16) { ScriptVote.noteBlank(7L) } shouldBe List(15) { false } + true
+        List(16) { ScriptVote.noteBlank(7L) } shouldBe List(15) { false } + true
+    }
+
+    @Test
+    fun `text found starts the probe schedule over`() {
+        repeat(3) { ScriptVote.record(7L, Script.LATIN) }
+        List(4) { ScriptVote.noteBlank(7L) }.last() shouldBe true
+        ScriptVote.noteText(7L)
+        List(4) { ScriptVote.noteBlank(7L) } shouldBe listOf(false, false, false, true)
+    }
+    // KMK <--
 }

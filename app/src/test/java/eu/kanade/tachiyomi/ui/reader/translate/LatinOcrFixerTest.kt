@@ -12,7 +12,7 @@ class LatinOcrFixerTest {
         "escape", "access", "early", "people", "million", "approach", "everyone", "happy", "same", "game",
         "seem", "also", "is", "it", "website", "despite", "everything", "was", "once", "now", "who", "like",
         "statistic", "myself", "transition", "its", "the", "of", "raw", "price", "recent", "they", "many", "from",
-        "pas", "timey",
+        "pas", "timey", "done",
     )
 
     private fun fix(text: String) = LatinOcrFixer.fixWith(text, words)
@@ -63,6 +63,15 @@ class LatinOcrFixerTest {
         LatinOcrFixer.fixWith("1 THINK SO.", more) shouldBe "I THINK SO."
         LatinOcrFixer.fixWith("1HE TIME", more) shouldBe "THE TIME"
         LatinOcrFixer.fixWith("50 PEOPLE CAME", more) shouldBe "50 PEOPLE CAME"
+    }
+
+    @Test
+    fun `one stray accent on an English capital word is dropped`() {
+        fix("WE ARE DÓNE") shouldBe "WE ARE DONE"
+        fix("THE GAMÉ") shouldBe "THE GAME"
+        // two accents, or a plain form that is no English word, stay as they are
+        LatinOcrFixer.dropStrayAccents("CAFÉ", words) shouldBe "CAFÉ"
+        LatinOcrFixer.dropStrayAccents("ÉTÉS", words) shouldBe "ÉTÉS"
     }
 }
 // KMK <--

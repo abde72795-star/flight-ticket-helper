@@ -27,7 +27,8 @@ class PageContext(private val maxChapters: Int = MAX_CHAPTERS) {
     /** Keeps what [pairs] (source to translation) say for [ref]; a source already kept for that page is replaced. */
     @Synchronized
     fun record(ref: PageRef, pairs: List<Pair<String, String>>) {
-        val kept = pairs.filter { it.first.isNotBlank() && it.second.isNotBlank() }
+        // KMK: scanlator credits (story, art, team) say nothing about the dialogue and mislead the next prompt.
+        val kept = pairs.filter { it.first.isNotBlank() && it.second.isNotBlank() && !looksLikeCredit(it.first) }
         if (kept.isEmpty()) return
         val entries = chapters.remove(ref.chapterId) ?: ArrayList()
         chapters[ref.chapterId] = entries // most recently used chapter last
@@ -97,6 +98,21 @@ class PageContext(private val maxChapters: Int = MAX_CHAPTERS) {
         private const val MAX_ENTRIES = 300
 
         val shared = PageContext()
+
+        // KMK -->
+        private val CREDIT_WORDS = Regex(
+            "\\b(story|art|author|original|translat\\w*|scan\\w*|team|credits?|proofread\\w*|editor|" +
+                "typeset\\w*|clean\\w*)\\b",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** A short line of scanlator credits ("STORY RA ART MOMOSE"): two credit words, or a clearly credit one. */
+        internal fun looksLikeCredit(text: String): Boolean {
+            if (text.length > 80) return false
+            val words = CREDIT_WORDS.findAll(text).map { it.value.lowercase() }.toSet()
+            return words.size >= 2 || words.any { it.startsWith("credit") || it.startsWith("translat") }
+        }
+        // KMK <--
     }
 }
 // KMK <--

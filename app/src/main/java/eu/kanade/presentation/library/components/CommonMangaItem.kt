@@ -45,6 +45,7 @@ import eu.kanade.presentation.components.ReadProgressPill
 import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.presentation.manga.components.MangaCoverHide
 import eu.kanade.presentation.manga.components.RatioSwitchToPanorama
+import eu.kanade.presentation.theme.kotori.KotoriBadgeGroup
 import eu.kanade.presentation.theme.kotori.KotoriShapes
 import eu.kanade.presentation.theme.kotori.LocalKotoriVariant
 import eu.kanade.presentation.theme.kotori.kotoriCoverFrame
@@ -377,7 +378,7 @@ private fun MangaGridCover(
                 modifier = Modifier
                     .matchParentSize()
                     .padding(4.dp)
-                    .kotoriCoverFrame(variant, kotoriGlowColour(frameSeed)),
+                    .kotoriCoverFrame(variant, kotoriGlowColour(frameSeed), frameSeed),
             ) {
                 cover()
             }
@@ -394,8 +395,14 @@ private fun MangaGridCover(
             )
         }
         // KMK <--
+        // KMK -->
+        val badgeColour = kotoriGlowColour(frameSeed)
+        // KMK <--
         if (badgesStart != null) {
-            BadgeGroup(
+            // KMK -->
+            KotoriBadgeGroup(
+                colour = badgeColour,
+                // KMK <--
                 modifier = Modifier
                     .padding(4.dp)
                     .align(Alignment.TopStart),
@@ -404,7 +411,10 @@ private fun MangaGridCover(
         }
 
         if (badgesEnd != null) {
-            BadgeGroup(
+            // KMK -->
+            KotoriBadgeGroup(
+                colour = badgeColour,
+                // KMK <--
                 modifier = Modifier
                     .padding(4.dp)
                     .align(Alignment.TopEnd),

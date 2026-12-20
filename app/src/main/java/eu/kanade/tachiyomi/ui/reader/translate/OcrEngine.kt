@@ -134,13 +134,15 @@ class MlKitOcrEngine : OcrEngine {
             val settled = ScriptVote.settled(voteKey)
             if (settled != null) {
                 // The page script settled on earlier pages; this reading must bear it out, or the vote is held again.
+                // A slice with little or no text is not evidence against it: only a run of blank slices is probed.
                 val reading = ask(settled)
-                if (reading.size >= ScriptVote.MIN_LINES) {
+                val evidence = reading.sumOf { r -> r.block.text.count { ScriptVote.counts(it, settled) } }
+                if (reading.size >= ScriptVote.MIN_LINES || evidence >= ScriptVote.slightEvidence(settled)) {
                     ScriptVote.record(voteKey, settled)
-                } else {
-                    ScriptVote.forget(voteKey)
+                    ScriptVote.noteText(voteKey)
+                } else if (ScriptVote.noteBlank(voteKey)) {
                     candidates.clear()
-                    vote(voteKey) { ask(it) }
+                    vote(voteKey, keepOnMiss = true) { ask(it) }
                 }
             } else {
                 vote(voteKey) { ask(it) }
@@ -161,7 +163,11 @@ class MlKitOcrEngine : OcrEngine {
 
     // KMK -->
     /** Latin first; then the Japanese, Chinese and Korean packs one by one, only while the evidence points there. */
-    private suspend fun vote(seriesId: Long?, ask: suspend (Script) -> List<ScriptReading>) {
+    private suspend fun vote(
+        seriesId: Long?,
+        keepOnMiss: Boolean = false,
+        ask: suspend (Script) -> List<ScriptReading>,
+    ) {
         val latin = ask(Script.LATIN)
         val latinLetters = latin.sumOf { r -> r.block.text.count { ScriptVote.isLatinLetter(it) } }
         if (latinLetters >= ScriptVote.LATIN_EVIDENCE) {
@@ -183,7 +189,11 @@ class MlKitOcrEngine : OcrEngine {
         }
         val korean = ask(Script.KOREAN)
         val hangul = korean.sumOf { r -> r.block.text.count { ScriptVote.isHangul(it) } }
-        if (hangul >= ScriptVote.CJK_EVIDENCE) ScriptVote.record(seriesId, Script.KOREAN) else ScriptVote.forget(seriesId)
+        if (hangul >= ScriptVote.CJK_EVIDENCE) {
+            ScriptVote.record(seriesId, Script.KOREAN)
+        } else if (!keepOnMiss) {
+            ScriptVote.forget(seriesId)
+        }
     }
     // KMK <--
 
@@ -259,13 +269,56 @@ internal object ScriptVote {
     const val MIN_LINES = 3
     private const val SETTLE_AFTER = 3
 
-    private data class State(var lastScript: Script? = null, var streak: Int = 0)
+    private const val PROBE_FIRST = 4
+    private const val PROBE_MAX = 16
+
+    private data class State(
+        var lastScript: Script? = null,
+        var streak: Int = 0,
+        var blanks: Int = 0,
+        var probeAt: Int = PROBE_FIRST,
+    )
     private val states = LinkedHashMap<Long?, State>()
 
-    /** The script to read with after three agreeing pages in this manga; null while still voting. */
+    /** The script to read with after three agreeing pages in this manga (Latin too); null while still voting. */
     @Synchronized
     fun settled(seriesId: Long? = null): Script? =
-        states[seriesId]?.let { it.lastScript?.takeIf { script -> it.streak >= SETTLE_AFTER && script != Script.LATIN } }
+        states[seriesId]?.takeIf { it.streak >= SETTLE_AFTER }?.lastScript
+
+    /** A slice with text in the settled script: the blank-slice count starts over. */
+    @Synchronized
+    fun noteText(seriesId: Long?) {
+        states[seriesId]?.let {
+            it.blanks = 0
+            it.probeAt = PROBE_FIRST
+        }
+    }
+
+    /**
+     * A slice read nothing in the settled script. True when it is time to probe the other recognisers: after four
+     * blank slices in a row, then after 8 and 16 if the probes find nothing either.
+     */
+    @Synchronized
+    fun noteBlank(seriesId: Long?): Boolean {
+        val state = states[seriesId] ?: return true
+        state.blanks++
+        if (state.blanks < state.probeAt) return false
+        state.blanks = 0
+        state.probeAt = minOf(state.probeAt * 2, PROBE_MAX)
+        return true
+    }
+
+    /** Whether [c] is a letter of [script] that a short reading can be judged by. */
+    fun counts(c: Char, script: Script): Boolean = when (script) {
+        Script.LATIN -> isLatinLetter(c)
+        Script.JAPANESE -> isKana(c) || isHan(c)
+        Script.CHINESE -> isHan(c)
+        Script.KOREAN -> isHangul(c)
+        else -> false
+    }
+
+    /** How many letters of the settled script make a short slice count as text in it. */
+    fun slightEvidence(script: Script): Int = if (script == Script.LATIN) 3 else 1
 
     @Synchronized
     fun record(seriesId: Long?, script: Script) {

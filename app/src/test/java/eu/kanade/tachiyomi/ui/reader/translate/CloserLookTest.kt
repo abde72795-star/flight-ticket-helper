@@ -138,5 +138,15 @@ class CloserLookTest {
         DoubtedReading.isDoubted(line("10", 0.99f), "auto") shouldBe true
         DoubtedReading.isDoubted(line("2026", 0.99f), "auto") shouldBe false
     }
+
+    @Test
+    fun `short unsure marks of mixed capitals are stray, real words are not`() {
+        OcrResultResolver.isStrayMarks(line("TBGSso", 0.28f)) shouldBe true
+        OcrResultResolver.isStrayMarks(line("TBGSso", 0.60f)) shouldBe false
+        OcrResultResolver.isStrayMarks(line("Hello", 0.28f)) shouldBe false
+        OcrResultResolver.isStrayMarks(line("DONE", 0.28f)) shouldBe false
+        OcrResultResolver.isStrayMarks(line("I'VE NEVER", 0.28f)) shouldBe false
+        OcrResultResolver.isStrayMarks(line("TBGSso", null)) shouldBe false
+    }
 }
 // KMK <--

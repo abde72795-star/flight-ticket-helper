@@ -216,7 +216,7 @@ internal object TextRegionExtractor {
     }
 }
 
-internal enum class CloserLookDecision { KEPT, AGREED, TAKEN }
+internal enum class CloserLookDecision { KEPT, AGREED, TAKEN, DROPPED }
 
 /** Whether PP-OCR's second reading is taken, as Ascent decides it. */
 internal object OcrResultResolver {
@@ -246,6 +246,24 @@ internal object OcrResultResolver {
     }
 
     private fun plain(text: String) = text.filterNot { it.isWhitespace() }
+
+    /** Under this confidence a short word of mixed-up capitals is taken for marks, not lettering. */
+    const val STRAY_CONFIDENCE = 0.35f
+
+    /**
+     * A short, unsure Latin reading such as "TBGSso": capitals and small letters thrown together. When the closer look
+     * finds nothing there either it is dropped, so it cannot be glued onto the dialogue next to it.
+     */
+    fun isStrayMarks(line: TextBlock): Boolean {
+        val confidence = line.confidence ?: return false
+        if (!confidence.isFinite() || confidence >= STRAY_CONFIDENCE) return false
+        val text = line.text.trim()
+        if (text.any { it.isWhitespace() } || text.length > 8) return false
+        if (text.any { !ScriptVote.isLatinLetter(it) }) return false
+        val upper = text.count { it.isUpperCase() }
+        val lower = text.count { it.isLowerCase() }
+        return lower > 0 && upper >= 2 && !(upper == 1 && text.first().isUpperCase())
+    }
 
     /** A Japanese second reading is also taken when it is clearly surer than the first and says nearly the same. */
     const val JAPANESE_GAIN = 0.15f
@@ -335,6 +353,7 @@ internal class CloserLook(
                 if (readNow++ > 0) betweenRegions()
                 val started = SystemClock.elapsedRealtime()
                 var crop: TextCrop? = null
+                var dropped = false
                 val entry: CloserLookEntry = try {
                     val area = TextRegionExtractor.area(line, boxes, page.width, page.height) ?: continue
                     crop = TextRegionExtractor.extract(page, area, line.box, maxPixels)
@@ -365,11 +384,15 @@ internal class CloserLook(
                             }
                         } else if (decision == CloserLookDecision.AGREED) {
                             result[at] = line.copy(confidence = max(line.confidence ?: 0f, confidence))
+                        } else if (read.isEmpty() && OcrResultResolver.isStrayMarks(line)) {
+                            result.removeAt(at)
+                            dropped = true
                         }
                     }
                     CloserLookEntry(
                         primaryId, line.text, line.confidence, line.box, reasons, secondary.id,
-                        text, confidence, decision, SystemClock.elapsedRealtime() - started,
+                        text, confidence, if (dropped) CloserLookDecision.DROPPED else decision,
+                        SystemClock.elapsedRealtime() - started,
                     )
                 } catch (error: CancellationException) {
                     throw error

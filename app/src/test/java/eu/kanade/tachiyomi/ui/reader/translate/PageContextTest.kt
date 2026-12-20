@@ -79,4 +79,15 @@ class PageContextTest {
         user.startsWith("CONTEXT") shouldBe true
         user.contains("TRANSLATE: ") shouldBe true
     }
+
+    // KMK -->
+    @Test
+    fun `scanlator credits are not kept as context`() {
+        val context = PageContext()
+        context.record(PageRef(1, 0), listOf("STORY RA ART MOMOSE" to "credits", "Hello there my friend" to "hi"))
+        context.select(PageRef(1, 1), listOf("x")).map { it.translation } shouldBe listOf("hi")
+        PageContext.looksLikeCredit("Translated by Some Team") shouldBe true
+        PageContext.looksLikeCredit("The art of war") shouldBe false
+    }
+    // KMK <--
 }

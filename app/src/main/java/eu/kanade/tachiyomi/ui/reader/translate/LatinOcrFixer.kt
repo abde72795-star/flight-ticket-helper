@@ -74,7 +74,26 @@ internal object LatinOcrFixer {
     }
 
     internal fun fixWith(text: String, dictionary: Set<String>): String =
-        TOKEN.replace(LookalikeText.fix(text)) { match -> fixToken(match.value, dictionary) } // KMK
+        // KMK -->
+        TOKEN.replace(LookalikeText.fix(dropStrayAccents(text, dictionary))) { match ->
+            fixToken(match.value, dictionary)
+        }
+        // KMK <--
+
+    // KMK -->
+    private val CAPS_WORD = Regex("[A-Z\\u00C0-\\u00DD]{3,}")
+    private val MARKS = Regex("\\p{Mn}+")
+
+    /** "DÓNE" in English lettering is "DONE": a capital word with one accent whose plain form is an English word. */
+    internal fun dropStrayAccents(text: String, dictionary: Set<String>): String =
+        CAPS_WORD.replace(text) { match ->
+            val word = match.value
+            val decomposed = java.text.Normalizer.normalize(word, java.text.Normalizer.Form.NFD)
+            val plain = decomposed.replace(MARKS, "")
+            val accents = word.count { it.code > 0x7F }
+            if (accents == 1 && plain.all { it in 'A'..'Z' } && isWord(plain.lowercase(), dictionary)) plain else word
+        }
+    // KMK <--
 
     private val TOKEN = Regex("[A-Za-z0-9/]+")
     private val WORD = Regex("[A-Za-z]+")
