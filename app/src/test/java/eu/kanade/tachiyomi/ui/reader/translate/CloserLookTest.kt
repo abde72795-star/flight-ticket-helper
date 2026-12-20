@@ -148,5 +148,27 @@ class CloserLookTest {
         OcrResultResolver.isStrayMarks(line("I'VE NEVER", 0.28f)) shouldBe false
         OcrResultResolver.isStrayMarks(line("TBGSso", null)) shouldBe false
     }
+
+    @Test
+    fun `an unsure token of letters with a digit among them is noise, a surer or plain one is not`() {
+        OcrResultResolver.isStrayMarks(line("HESAEADG3", 0.24f)) shouldBe true
+        OcrResultResolver.isUnsureDigitNoise(line("HESAEADG3", 0.24f)) shouldBe true
+        OcrResultResolver.isUnsureDigitNoise(line("HESAEADG3", 0.80f)) shouldBe false
+        OcrResultResolver.isUnsureDigitNoise(line("HESAEADG3", null)) shouldBe false
+        OcrResultResolver.isUnsureDigitNoise(line("DONE", 0.24f)) shouldBe false
+        OcrResultResolver.isUnsureDigitNoise(line("R2D2", 0.24f)) shouldBe false
+        OcrResultResolver.isUnsureDigitNoise(line("500", 0.24f)) shouldBe false
+        OcrResultResolver.isUnsureDigitNoise(line("I HAVE 3", 0.24f)) shouldBe false
+    }
+
+    @Test
+    fun `a line that is only a web address is a watermark, dialogue naming a site is not`() {
+        OcrResultResolver.isWebAddress("QIMANHWL.COM") shouldBe true
+        OcrResultResolver.isWebAddress(" www.example-scans.net/read ") shouldBe true
+        OcrResultResolver.isWebAddress("VISIT QIMANHWL.COM") shouldBe false
+        OcrResultResolver.isWebAddress("THAT.IS ALL") shouldBe false
+        OcrResultResolver.isWebAddress("OKAY.") shouldBe false
+        OcrResultResolver.isWebAddress("3.5") shouldBe false
+    }
 }
 // KMK <--

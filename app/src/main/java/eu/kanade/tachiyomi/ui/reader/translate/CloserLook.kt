@@ -258,12 +258,39 @@ internal object OcrResultResolver {
         val confidence = line.confidence ?: return false
         if (!confidence.isFinite() || confidence >= STRAY_CONFIDENCE) return false
         val text = line.text.trim()
+        if (isDigitNoise(text)) return true // KMK
         if (text.any { it.isWhitespace() } || text.length > 8) return false
         if (text.any { !ScriptVote.isLatinLetter(it) }) return false
         val upper = text.count { it.isUpperCase() }
         val lower = text.count { it.isLowerCase() }
         return lower > 0 && upper >= 2 && !(upper == 1 && text.first().isUpperCase())
     }
+
+    // KMK -->
+    /** "HESAEADG3": one unsure token of three or more letters with a digit among them is noise, not lettering. */
+    fun isDigitNoise(text: String): Boolean {
+        if (text.length !in DIGIT_NOISE_LENGTHS) return false
+        if (text.any { !ScriptVote.isLatinLetter(it) && !it.isDigit() }) return false
+        return text.count { it.isDigit() } in 1..2 && text.count(ScriptVote::isLatinLetter) >= 3
+    }
+
+    private val DIGIT_NOISE_LENGTHS = 4..12
+
+    private const val TOP_DOMAINS = "com|net|org|co|io|me|cc|xyz|top|site|club|info|app|tv|to|ly|fm|vip"
+    private val WEB_ADDRESS = Regex(
+        "(https?://)?(www\\.)?[a-z0-9-]{2,}(\\.[a-z0-9-]{2,})*\\.($TOP_DOMAINS)(/\\S*)?",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** A site watermark ("QIMANHWL.COM"): the whole line is one web address, no dialogue, and is left as it is. */
+    fun isWebAddress(text: String): Boolean = text.trim().let { it.length <= 64 && WEB_ADDRESS.matches(it) }
+
+    /** Whether [line] is unsure digit noise, which is dropped even when no second look was made. */
+    fun isUnsureDigitNoise(line: TextBlock): Boolean {
+        val confidence = line.confidence ?: return false
+        return confidence.isFinite() && confidence < STRAY_CONFIDENCE && isDigitNoise(line.text.trim())
+    }
+    // KMK <--
 
     /** A Japanese second reading is also taken when it is clearly surer than the first and says nearly the same. */
     const val JAPANESE_GAIN = 0.15f

@@ -4,6 +4,7 @@ package eu.kanade.tachiyomi.ui.reader.translate
 import android.app.Application
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import kotlin.math.max
 
 /**
  * Repairs the letters OCR confuses in the all-caps lettering of scanlation notes and comics
@@ -68,16 +69,35 @@ internal object LatinOcrFixer {
         val dictionary = words
         if (dictionary.isEmpty()) return text
         // Only text that is already mostly English is repaired, so other Latin languages are left alone.
-        val longWords = WORD.findAll(text).map { it.value.lowercase() }.filter { it.length >= 3 }.toList()
-        if (longWords.isEmpty() || longWords.count { isWord(it, dictionary) } < longWords.size * ENGLISH_SHARE) return text
+        // KMK -->
+        if (!looksEnglish(text, dictionary)) return text
+        // KMK <--
         return fixWith(text, dictionary)
     }
 
     // KMK -->
-    internal fun fixWith(text: String, dictionary: Set<String>): String =
-        TOKEN.replace(LookalikeText.fix(capitaliseStrays(dropStrayAccents(text, dictionary)))) { match ->
-            fixToken(match.value, dictionary)
-        }
+    private val ENGLISH_ANCHORS = setOf("the", "and", "you", "are", "that", "this", "with", "have", "your", "what")
+    private const val ANCHORED_SHARE = 0.2f
+
+    /**
+     * Mostly English words, or at least a fifth of them with a plain English function word among them: a line
+     * with several misreadings ("THE AR TIFACT EWTIRE") would otherwise fail the share and never be mended.
+     */
+    internal fun looksEnglish(text: String, dictionary: Set<String>): Boolean {
+        val longWords = WORD.findAll(text).map { it.value.lowercase() }.filter { it.length >= 3 }.toList()
+        if (longWords.isEmpty()) return false
+        val known = longWords.count { isWord(it, dictionary) }
+        if (known >= longWords.size * ENGLISH_SHARE) return true
+        return known >= longWords.size * ANCHORED_SHARE && longWords.any { it in ENGLISH_ANCHORS }
+    }
+    // KMK <--
+
+    // KMK -->
+    internal fun fixWith(text: String, dictionary: Set<String>): String {
+        val plain = LookalikeText.fix(capitaliseStrays(dropStrayAccents(text, dictionary)))
+        val lookalikes = TOKEN.replace(plain) { match -> fixToken(match.value, dictionary) }
+        return repairSpelling(lookalikes, dictionary)
+    }
     // KMK <--
 
     // KMK -->
@@ -107,6 +127,151 @@ internal object LatinOcrFixer {
             val accents = word.count { it.code > 0x7F }
             if (accents == 1 && plain.all { it in 'A'..'Z' } && isWord(plain.lowercase(), dictionary)) plain else word
         }
+    // KMK <--
+
+    // KMK -->
+    private val CAPS_TOKEN = Regex("[A-Z]+")
+    private val CONTRACTED_VE = setOf("MIGHT", "COULD", "WOULD", "SHOULD", "MUST")
+    private const val MIN_JOINED = 5
+    private const val MIN_SPLIT = 7
+    private const val SPLIT_RANK = 6_000
+    private const val MIN_RESPELL = 5
+    private const val MIN_RESPELL_EDIT = 6
+    private const val DOMINANCE = 4
+
+    /**
+     * Mends what ML Kit gets wrong in capitals lettering: a word cut in two ("AR TIFACT"), two words run
+     * together ("ACTUALLYIS", "MIGHTVE") and a letter dropped, added or swapped ("TRYNG", "EWTIRE"). Names are
+     * protected: a word is only changed when it is not English and exactly one English word is a single edit away
+     * (or, for several, one is far more common than the rest), and short words are left alone.
+     */
+    internal fun repairSpelling(text: String, dictionary: Set<String>): String {
+        if (dictionary.isEmpty()) return text
+        val letters = text.filter { it in 'A'..'Z' || it in 'a'..'z' }
+        if (letters.length < 6 || letters.count { it.isUpperCase() } < letters.length * CAPS_TEXT_SHARE) return text
+        val ranks = ranksOf(dictionary)
+        val joined = joinBrokenWords(text, dictionary)
+        return CAPS_TOKEN.replace(joined) { match ->
+            val before = joined.getOrNull(match.range.first - 1)
+            val after = joined.getOrNull(match.range.last + 1)
+            // "N-NAMJOO", "DON'T", "KIM2": parts of names and contractions are not words to mend.
+            val part = before in JOINERS || after in JOINERS || before?.isLetterOrDigit() == true ||
+                after?.isDigit() == true
+            if (part) match.value else mendWord(match.value, dictionary, ranks)
+        }
+    }
+
+    private val JOINERS = setOf('-', '\'', '\u2019', '/')
+
+    /** "AR TIFACT" is "ARTIFACT": two neighbours of which one is no word and whose join is one. */
+    private fun joinBrokenWords(text: String, dictionary: Set<String>): String {
+        val tokens = CAPS_TOKEN.findAll(text).toList()
+        if (tokens.size < 2) return text
+        val out = StringBuilder()
+        var cursor = 0
+        var index = 0
+        while (index < tokens.size) {
+            val first = tokens[index]
+            val second = tokens.getOrNull(index + 1)
+            if (second != null && second.range.first == first.range.last + 2 && text[first.range.last + 1] == ' ') {
+                val joined = first.value + second.value
+                val before = text.getOrNull(first.range.first - 1)
+                val after = text.getOrNull(second.range.last + 1)
+                val plain = before !in JOINERS && after !in JOINERS && before?.isLetterOrDigit() != true
+                if (plain && shouldJoin(first.value, second.value, joined, dictionary)) {
+                    out.append(text, cursor, first.range.first).append(joined)
+                    cursor = second.range.last + 1
+                    index += 2
+                    continue
+                }
+            }
+            index++
+        }
+        return out.append(text, cursor, text.length).toString()
+    }
+
+    private fun shouldJoin(first: String, second: String, joined: String, dictionary: Set<String>): Boolean =
+        first.length >= 2 && second.length >= 2 && joined.length >= MIN_JOINED &&
+            isWord(joined.lowercase(), dictionary) &&
+            (!isWord(first.lowercase(), dictionary) || !isWord(second.lowercase(), dictionary))
+
+    private fun mendWord(word: String, dictionary: Set<String>, ranks: Map<String, Int>): String {
+        val lower = word.lowercase()
+        if (word.length < MIN_RESPELL || isWord(lower, dictionary) || isKnownForm(lower, dictionary)) return word
+        contraction(word)?.let { return it }
+        splitRunOn(word, dictionary, ranks)?.let { return it }
+        return respell(word, dictionary, ranks) ?: word
+    }
+
+    /** "MIGHTVE" is "MIGHT'VE". */
+    private fun contraction(word: String): String? =
+        word.takeIf { it.endsWith("VE") && it.dropLast(2) in CONTRACTED_VE }?.let { it.dropLast(2) + "'VE" }
+
+    /** "ACTUALLYIS" is "ACTUALLY IS": two common words, the join of which is not one. */
+    private fun splitRunOn(word: String, dictionary: Set<String>, ranks: Map<String, Int>): String? {
+        if (word.length < MIN_SPLIT) return null
+        var best: String? = null
+        var bestRank = SPLIT_RANK
+        for (cut in 2..word.length - 2) {
+            val head = word.substring(0, cut).lowercase()
+            val tail = word.substring(cut).lowercase()
+            if (!isWord(head, dictionary) || !isWord(tail, dictionary)) continue
+            val rank = max(rankOf(head, ranks) ?: continue, rankOf(tail, ranks) ?: continue)
+            if (rank < bestRank) {
+                bestRank = rank
+                best = word.substring(0, cut) + " " + word.substring(cut)
+            }
+        }
+        return best
+    }
+
+    /** The one English word a single dropped, added, wrong or swapped letter away, if there is just one. */
+    private fun respell(word: String, dictionary: Set<String>, ranks: Map<String, Int>): String? {
+        val lower = word.lowercase()
+        val found = LinkedHashSet<String>()
+        fun consider(candidate: String) {
+            if (candidate.length >= 4 && (isWord(candidate, dictionary) || isKnownForm(candidate, dictionary))) {
+                found += candidate
+            }
+        }
+        for (at in 0..lower.length) {
+            for (letter in 'a'..'z') consider(lower.substring(0, at) + letter + lower.substring(at))
+        }
+        if (lower.length >= MIN_RESPELL_EDIT) {
+            for (at in lower.indices) {
+                consider(lower.removeRange(at, at + 1))
+                for (letter in 'a'..'z') {
+                    if (letter != lower[at]) consider(lower.substring(0, at) + letter + lower.substring(at + 1))
+                }
+            }
+            for (at in 0 until lower.length - 1) {
+                if (lower[at] != lower[at + 1]) {
+                    consider(lower.substring(0, at) + lower[at + 1] + lower[at] + lower.substring(at + 2))
+                }
+            }
+        }
+        val ordered = found.sortedBy { rankOf(it, ranks) ?: Int.MAX_VALUE }
+        val best = ordered.firstOrNull() ?: return null
+        val second = ordered.getOrNull(1)
+        val sure = second == null ||
+            ((rankOf(best, ranks) ?: Int.MAX_VALUE).toLong() * DOMINANCE <= (rankOf(second, ranks) ?: Int.MAX_VALUE))
+        return best.uppercase().takeIf { sure }
+    }
+
+    /** A regular form the word list has no entry for: "GRABBED" from grab, "BIGGER" from big, "NICER" from nice. */
+    private fun isKnownForm(word: String, dictionary: Set<String>): Boolean {
+        if (word.length < 5) return false
+        fun has(stem: String) = stem.length >= 3 && stem in dictionary
+        fun doubled(stem: String) = stem.length >= 4 && stem.last() == stem[stem.length - 2] && has(stem.dropLast(1))
+        return when {
+            word.endsWith("ed") -> doubled(word.dropLast(2))
+            word.endsWith("ing") -> doubled(word.dropLast(3))
+            word.endsWith("est") -> has(word.dropLast(3)) || has(word.dropLast(2)) || doubled(word.dropLast(3))
+            word.endsWith("ers") -> has(word.dropLast(3)) || has(word.dropLast(2)) || doubled(word.dropLast(3))
+            word.endsWith("er") -> has(word.dropLast(2)) || has(word.dropLast(1)) || doubled(word.dropLast(2))
+            else -> false
+        }
+    }
     // KMK <--
 
     private val TOKEN = Regex("[A-Za-z0-9/]+")

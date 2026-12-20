@@ -434,6 +434,25 @@ class PaddleOcrMathTest {
     }
 
     @Test
+    fun `stacked lines whose boxes overlap a little are one sentence, not one row`() {
+        fun lines() = listOf(
+            TextBlock(android.graphics.Rect(60, 6279, 204, 6298), "SHEN BAIIS THE"),
+            TextBlock(android.graphics.Rect(38, 6288, 213, 6323), "REAL THREAT HERE"),
+        )
+        // the detector may place the two in different balloons: tight stacking still joins them
+        val apart = PaddleOcrMath.mergeLines(lines(), joinStacked = true, sameSpeechRegion = { _, _ -> false })
+        apart.map { it.text } shouldBe listOf("SHEN BAIIS THE\nREAL THREAT HERE")
+        val together = PaddleOcrMath.mergeLines(lines()) { _, _ -> true }
+        together.map { it.text } shouldBe listOf("SHEN BAIIS THE\nREAL THREAT HERE")
+        // fragments side by side on one baseline are still one row
+        val row = listOf(
+            TextBlock(android.graphics.Rect(10, 10, 48, 30), "Hello"),
+            TextBlock(android.graphics.Rect(58, 14, 98, 36), "world"),
+        )
+        PaddleOcrMath.mergeLines(row).map { it.text } shouldBe listOf("Hello world")
+    }
+
+    @Test
     fun splitsTwoCloselyStackedLinesWhenTheDetectorComponentHasANarrowValley() {
         val hits = intArrayOf(100, 100, 100, 8, 100, 100, 100)
         val left = IntArray(hits.size) { 10 }

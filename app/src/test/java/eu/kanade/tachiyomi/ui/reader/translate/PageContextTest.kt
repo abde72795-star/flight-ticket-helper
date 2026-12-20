@@ -8,6 +8,10 @@ class PageContextTest {
 
     private val long = "x".repeat(120)
 
+    /** [length] characters of short words, so the line is not mistaken for run-on garbage. */
+    private fun words(length: Int, letter: Char) =
+        String(CharArray(length) { if (it % 5 == 4 && it < length - 1) ' ' else letter })
+
     @Test
     fun `the first page of a chapter has no context and is not held back`() {
         PageContext().select(PageRef(1, 0), listOf("Hello")).shouldBeEmpty()
@@ -16,9 +20,9 @@ class PageContextTest {
     @Test
     fun `a short page borrows the nearest earlier lines of its chapter`() {
         val context = PageContext()
-        context.record(PageRef(1, 0), listOf("A".repeat(60) to "a1", "B".repeat(250) to "b1"))
-        context.record(PageRef(1, 1), listOf("C".repeat(30) to "c1"))
-        val picked = context.select(PageRef(1, 2), listOf("D".repeat(40)))
+        context.record(PageRef(1, 0), listOf(words(60, 'A') to "a1", words(250, 'B') to "b1"))
+        context.record(PageRef(1, 1), listOf(words(30, 'C') to "c1"))
+        val picked = context.select(PageRef(1, 2), listOf(words(40, 'D')))
         // 40 own + 30 + 250 passes the 240 wanted: the nearest two lines, in reading order, the older one left out
         picked.map { it.translation } shouldBe listOf("b1", "c1")
     }

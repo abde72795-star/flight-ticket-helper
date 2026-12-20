@@ -686,11 +686,29 @@ object PaddleOcrMath {
     }
 
     private fun sameHorizontalRow(first: TextBlock, second: TextBlock): Boolean {
+        if (isPartlyOverlappedStack(first, second)) return false // KMK
         val overlap = min(first.box.bottom, second.box.bottom) - max(first.box.top, second.box.top)
         val minHeight = min(first.box.height(), second.box.height()).coerceAtLeast(1)
         return overlap.toFloat() / minHeight >= 0.35f ||
             abs(first.box.centerY() - second.box.centerY()) <= max(8, (minHeight * 0.35f).toInt())
     }
+
+    // KMK -->
+    /**
+     * Two lines over each other that share most of the narrower one's width, whose boxes touch or overlap a little
+     * and whose centres are apart ("SHEN BAIIS THE" above "REAL THREAT HERE", 10 px of overlap) are a stack of lines,
+     * never fragments of one row: the overlap of a tall box with a short one must not count as one baseline.
+     */
+    private fun isPartlyOverlappedStack(first: TextBlock, second: TextBlock): Boolean {
+        val minHeight = min(first.box.height(), second.box.height()).coerceAtLeast(1)
+        val minWidth = min(first.box.width(), second.box.width()).coerceAtLeast(1)
+        val shared = min(first.box.right, second.box.right) - max(first.box.left, second.box.left)
+        if (shared < minWidth * 0.5f) return false
+        val overlap = min(first.box.bottom, second.box.bottom) - max(first.box.top, second.box.top)
+        if (overlap > minHeight * 0.8f) return false
+        return abs(first.box.centerY() - second.box.centerY()) > minHeight * 0.25f
+    }
+    // KMK <--
 
     private fun belongsWithinSpeechGroup(group: List<TextBlock>, candidate: TextBlock): Boolean {
         if (group.isEmpty()) return false

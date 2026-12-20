@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader.translate
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.SystemClock
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
@@ -66,6 +67,22 @@ interface UncoveredOcrEngine : OcrEngine {
 /** Associates script voting with one manga/series so parallel titles cannot contaminate each other. */
 class ScriptVoteScope(val seriesId: Long?) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ScriptVoteScope>
+
+    // KMK -->
+    private val spent = LinkedHashMap<Script, LongArray>()
+
+    /** One recogniser run of [script] took [ms]: the first run of a pack also loads its model. */
+    @Synchronized
+    fun spend(script: Script, ms: Long) {
+        val entry = spent.getOrPut(script) { LongArray(2) }
+        entry[0]++
+        entry[1] += ms
+    }
+
+    /** "LATIN:5x/4200ms,JAPANESE:1x/2100ms", or empty when no ML Kit pack was asked on this page. */
+    @Synchronized
+    fun summary(): String = spent.entries.joinToString(",") { "${it.key}:${it.value[0]}x/${it.value[1]}ms" }
+    // KMK <--
 }
 
 /**
@@ -114,8 +131,14 @@ class MlKitOcrEngine : OcrEngine {
         val failures = ArrayList<Throwable>()
         // KMK -->
         // A missing optional ML Kit script module must not discard successful results from the other recognisers.
+        val voteScope = currentCoroutineContext()[ScriptVoteScope]
         suspend fun ask(script: Script): List<ScriptReading> = try {
-            read(bitmap, script).map { ScriptReading(script, it) }.also { candidates += it }
+            val askedAt = SystemClock.elapsedRealtime()
+            try {
+                read(bitmap, script).map { ScriptReading(script, it) }.also { candidates += it }
+            } finally {
+                voteScope?.spend(script, SystemClock.elapsedRealtime() - askedAt)
+            }
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -125,7 +148,7 @@ class MlKitOcrEngine : OcrEngine {
             failures += error
             emptyList()
         }
-        val voteKey = currentCoroutineContext()[ScriptVoteScope]?.seriesId
+        val voteKey = voteScope?.seriesId
         val known = ScriptVote.scriptFor(sourceLanguage)
         if (known != null) {
             ask(known)

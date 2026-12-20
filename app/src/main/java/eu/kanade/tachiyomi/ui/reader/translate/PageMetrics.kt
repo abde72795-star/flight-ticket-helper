@@ -21,6 +21,7 @@ internal class PageMetrics(private val now: () -> Long) {
     private val layoutNotes = LinkedHashMap<Int, String>()
 
     private val marks = LinkedHashMap<String, Long>()
+    private val notes = LinkedHashMap<String, String>() // KMK
 
     private companion object {
         const val MAX_SLICE_TIMES = 40
@@ -30,6 +31,11 @@ internal class PageMetrics(private val now: () -> Long) {
     /** Milliseconds from the start of the page to a named step (the OCR queue, decoding), for finding where time goes. */
     fun mark(name: String) {
         marks.getOrPut(name) { now() - started }
+    }
+
+    /** A named fact of the page (blocks the early translation covered, time per OCR script); the first one wins. */
+    fun note(name: String, value: Any) {
+        notes.getOrPut(name) { value.toString() }
     }
 
     /** OCR of the whole page has finished. */
@@ -91,7 +97,9 @@ internal class PageMetrics(private val now: () -> Long) {
     }
 
     fun report(translated: Int, total: Int, usedMemoryMb: Long, nativeMemoryMb: Long): String =
-        "== TIMING ==\n" + marks.entries.joinToString("") { "${it.key}_at_ms=${it.value} " } + "ocr_first_slice_ms=$firstSlice ocr_slices=$slices ocr_done_ms=$readDone first_translation_ms=$firstTranslation " +
+        "== TIMING ==\n" + marks.entries.joinToString("") { "${it.key}_at_ms=${it.value} " } +
+            notes.entries.joinToString("") { "${it.key}=${it.value} " } +
+            "ocr_first_slice_ms=$firstSlice ocr_slices=$slices ocr_done_ms=$readDone first_translation_ms=$firstTranslation " +
             "slice_done_at_ms=${sliceTimes.joinToString(",", "[", "]")} handovers=$handovers handover_wait_ms=$handoverWait " +
             "first_batch_drawn_ms=$firstDraw " +
             "page_done_ms=${now() - started} requests=$requests partial_redraws=$redraws " +

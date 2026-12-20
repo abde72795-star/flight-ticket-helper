@@ -1088,7 +1088,8 @@ object PageTranslationService {
                             } else {
                                 null
                             }
-                            val read = withContext(autoDiagnostics + modelDiagnostics + DetectionLevel(readLevel) + ScriptVoteScope(seriesId)) {
+                            val voteScope = ScriptVoteScope(seriesId) // KMK
+                            val read = withContext(autoDiagnostics + modelDiagnostics + DetectionLevel(readLevel) + voteScope) {
                                 // KMK
                                 // Region-first: a quick detector finds where lettering is, then each region is cropped,
                                 // enlarged and read alone, as a hand-drawn selection is. The whole-page pass is kept for
@@ -1215,8 +1216,11 @@ object PageTranslationService {
                                 gateHeld = false
                                 gate.release()
                             }
+                            metrics.mark("read_closed") // KMK: until ocr_done the page waits for early translations
                             translating?.join()
                             metrics.read()
+                            // KMK: which ML Kit packs were asked, how often and for how long (the vote loads CJK packs)
+                            voteScope.summary().takeIf { it.isNotEmpty() }?.let { metrics.note("mlkit_script", it) }
                             read
                         }
                         // KMK <--
@@ -1254,6 +1258,7 @@ object PageTranslationService {
                         }
                         // KMK <--
                         val sentenceBlocks = groupLines(bitmap, recognisedLines) // KMK
+                        metrics.mark("grouped") // KMK
                         // KMK -->
                         if (diagnose) {
                             val report = "$rawReport== GROUPED (${sentenceBlocks.size}) ==\n${describeBlocks(sentenceBlocks)}"
@@ -1391,6 +1396,8 @@ object PageTranslationService {
                             batchesSent = early.batches
                             usedVision = early.usedVision
                             profileName = early.profileName
+                            // KMK: blocks of the final grouping that the early translation already covered
+                            metrics.note("early_matched", "${earlyIndexes.size}/${blocks.size}_of_${early.texts.size}")
                             val drawing = early.surface
                             if (drawing != null && earlyIndexes.size == early.texts.size) {
                                 surface = drawing
@@ -1601,6 +1608,7 @@ object PageTranslationService {
                         )
                     }
                     report(job, Status.Working(running.value, Status.Stage.RENDERING)) // KMK
+                    metrics.mark("final_render_start") // KMK: translations are in; what follows is drawing and encoding
                     if (gateHeld) {
                         gateHeld = false
                         gate.release()
@@ -1640,7 +1648,9 @@ object PageTranslationService {
                         ) && renderSuccessful
                     }
                     ensureVisiblePage(publishStatus, priority)
+                    metrics.mark("final_rendered") // KMK
                     val out = encode(surface ?: bitmap)
+                    metrics.mark("encoded") // KMK
                     if (complete && renderSuccessful) {
                         cache.put(pageKey, out)
                         readyPages[readyKey] = pageKey // KMK
@@ -1723,7 +1733,12 @@ object PageTranslationService {
 
     // KMK -->
     /** Joins OCR lines into texts, in reading order. */
-    private fun groupLines(bitmap: Bitmap, lines: List<TextBlock>): List<TextBlock> {
+    private fun groupLines(bitmap: Bitmap, readLines: List<TextBlock>): List<TextBlock> {
+        // Unsure letters-and-digits noise ("HESAEADG3") never becomes a block of its own or joins the dialogue,
+        // and a site's watermark ("QIMANHWL.COM") is neither translated nor painted over.
+        val lines = readLines.filterNot {
+            OcrResultResolver.isUnsureDigitNoise(it) || OcrResultResolver.isWebAddress(it.text)
+        }
         // Reading order follows the OCR content, never the selected translation language.
         val pageBubbleSession = BubbleRegionDetector.session(bitmap, maxOcrRegionPixels)
         val detectionCache = HashMap<String, BubbleRegionDetector.Detection>()

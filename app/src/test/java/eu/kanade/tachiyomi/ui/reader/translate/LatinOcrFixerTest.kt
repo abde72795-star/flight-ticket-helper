@@ -80,5 +80,47 @@ class LatinOcrFixerTest {
         LatinOcrFixer.capitaliseStrays("Thank you, McDonald") shouldBe "Thank you, McDonald"
         LatinOcrFixer.capitaliseStrays("HELLO McD") shouldBe "HELLO McD"
     }
+
+    private val spelling: Set<String> = linkedSetOf(
+        "we", "are", "the", "is", "of", "to", "in", "it", "do", "not", "you", "and", "that", "this", "with", "have",
+        "artifact", "further", "entire", "trying", "try", "remake", "remaking", "actually", "might", "attention",
+        "welcome", "march", "marco", "grab", "big", "real", "threat", "done", "here", "hello", "world", "answer",
+        "fur", "again", "now", "more", "any", "one", "anyone",
+    )
+
+    private fun mend(text: String) = LatinOcrFixer.fixWith(text, spelling)
+
+    @Test
+    fun `a word cut in two is joined and two words run together are split`() {
+        mend("THE AR TIFACT IS HERE") shouldBe "THE ARTIFACT IS HERE"
+        mend("FUR THER MORE") shouldBe "FURTHER MORE"
+        mend("ACTUALLYIS THAT SO") shouldBe "ACTUALLY IS THAT SO"
+        mend("WE MIGHTVE DONE IT") shouldBe "WE MIGHT'VE DONE IT"
+        // two real words stay two words, even when their join is a word too
+        mend("ANY ONE HERE NOW") shouldBe "ANY ONE HERE NOW"
+    }
+
+    @Test
+    fun `one dropped, added or wrong letter is repaired when a single English word fits`() {
+        mend("THE EWTIRE WORLD") shouldBe "THE ENTIRE WORLD"
+        mend("WE ARE TRYNG AGAIN") shouldBe "WE ARE TRYING AGAIN"
+        mend("REMAKNG THE ARTIFACT") shouldBe "REMAKING THE ARTIFACT"
+        mend("PAY ATTENTICON NOW") shouldBe "PAY ATTENTION NOW"
+    }
+
+    @Test
+    fun `names, forms of known words and mixed case are not respelled`() {
+        mend("HELLO MARCO") shouldBe "HELLO MARCO"
+        mend("THE N-NAMJOO IS HERE") shouldBe "THE N-NAMJOO IS HERE"
+        mend("WE GRABBED IT") shouldBe "WE GRABBED IT"
+        mend("an artifact is here") shouldBe "an artifact is here"
+        mend("WE ARE HERE FOR NAMJOO") shouldBe "WE ARE HERE FOR NAMJOO"
+    }
+
+    @Test
+    fun `a line with several misreadings still counts as English through its plain words`() {
+        LatinOcrFixer.looksEnglish("THE AR TIFACT EWTIRE", spelling) shouldBe true
+        LatinOcrFixer.looksEnglish("ESTA ES LA CASA", spelling) shouldBe false
+    }
 }
 // KMK <--
