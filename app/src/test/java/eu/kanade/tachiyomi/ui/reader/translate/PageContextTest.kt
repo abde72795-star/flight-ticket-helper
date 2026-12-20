@@ -76,8 +76,8 @@ class PageContextTest {
     @Test
     fun `the prompt carries context only when there is some`() {
         val options = PromptOptions("en", "ar", StyleTemplate.CUSTOM, "", "", false)
-        LlmPrompt.system(options).contains("CONTEXT") shouldBe false
-        LlmPrompt.system(options.copy(withContext = true)).contains("CONTEXT") shouldBe true
+        LlmPrompt.system(options).contains("The user message may also hold CONTEXT:") shouldBe false
+        LlmPrompt.system(options.copy(withContext = true)).contains("The user message may also hold CONTEXT:") shouldBe true
         LlmPrompt.user(listOf("Hi"), emptyList()) shouldBe LlmPrompt.user(listOf("Hi"))
         val user = LlmPrompt.user(listOf("Hi"), listOf("Hello" to "مرحبا"))
         user.startsWith("CONTEXT") shouldBe true
