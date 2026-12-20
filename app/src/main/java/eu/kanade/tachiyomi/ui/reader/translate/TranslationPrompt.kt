@@ -52,7 +52,7 @@ object LlmPrompt {
         // KMK -->
         if (options.target.substringBefore('-') == "ar") {
             append("A name or word preceded by its own first sound (N-NAMJOO, W-WAIT) is a stammer: transliterate the whole name in Arabic script and keep the stammer as a repeated first letter. ")
-            append("Choose the grammatical gender of a speaker only from evidence: pronouns in the text, CONTEXT, or the attached image. With no evidence, use a gender-neutral wording or the masculine form; never guess feminine. ")
+            append("Choose the grammatical gender of a speaker only from evidence: pronouns or forms of address in the text, or the attached image. With no evidence, use a gender-neutral wording or the masculine form; never guess feminine. ")
         }
         // KMK <--
         if (options.qualityRetry) {
