@@ -47,7 +47,7 @@ class PageContext(private val maxChapters: Int = MAX_CHAPTERS) {
     fun select(ref: PageRef, texts: List<String>, targetChars: Int = TARGET_CHARS): List<ContextLine> {
         val own = texts.sumOf { it.length }
         // A page with plenty of text still gets the nearest lines before it: names and who speaks carry over.
-        val wanted = maxOf(targetChars, own + MIN_EXTRA_CHARS)
+        val wanted = if (own >= targetChars) own + MIN_EXTRA_CHARS else targetChars
         val entries = chapters[ref.chapterId] ?: return emptyList()
         val ownSet = texts.toSet()
         val usable = entries.filter { !(it.index == ref.index && it.source in ownSet) }
