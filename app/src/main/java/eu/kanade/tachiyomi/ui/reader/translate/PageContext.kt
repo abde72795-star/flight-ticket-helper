@@ -28,7 +28,10 @@ class PageContext(private val maxChapters: Int = MAX_CHAPTERS) {
     @Synchronized
     fun record(ref: PageRef, pairs: List<Pair<String, String>>) {
         // KMK: scanlator credits (story, art, team) say nothing about the dialogue and mislead the next prompt.
-        val kept = pairs.filter { it.first.isNotBlank() && it.second.isNotBlank() && !looksLikeCredit(it.first) }
+        val kept = pairs.filter {
+            it.first.isNotBlank() && it.second.isNotBlank() &&
+                !looksLikeCredit(it.first) && !looksUnreliable(it.first, it.second)
+        }
         if (kept.isEmpty()) return
         val entries = chapters.remove(ref.chapterId) ?: ArrayList()
         chapters[ref.chapterId] = entries // most recently used chapter last
@@ -105,6 +108,14 @@ class PageContext(private val maxChapters: Int = MAX_CHAPTERS) {
                 "typeset\\w*|clean\\w*)\\b",
             RegexOption.IGNORE_CASE,
         )
+
+        /** A reading that ran its words together, or came back untranslated: it would mislead the next prompt. */
+        internal fun looksUnreliable(source: String, translation: String): Boolean {
+            if (source.trim().equals(translation.trim(), ignoreCase = true)) return true
+            return RUN_ON.containsMatchIn(source)
+        }
+
+        private val RUN_ON = Regex("[A-Za-z]{22,}")
 
         /** A short line of scanlator credits ("STORY RA ART MOMOSE"): two credit words, or a clearly credit one. */
         internal fun looksLikeCredit(text: String): Boolean {

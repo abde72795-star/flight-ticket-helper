@@ -89,5 +89,14 @@ class PageContextTest {
         PageContext.looksLikeCredit("Translated by Some Team") shouldBe true
         PageContext.looksLikeCredit("The art of war") shouldBe false
     }
+
+    @Test
+    fun `run-on readings and untranslated lines are not kept as context`() {
+        PageContext.looksUnreliable("ARE LEAVING. I CAN'T STAYARELEAVIYOURSPOILSYOURSPOILS", "x") shouldBe true
+        PageContext.looksUnreliable("KAOCK", "KAOCK") shouldBe true
+        PageContext.looksUnreliable("MM", "mm") shouldBe true
+        PageContext.looksUnreliable("KNOCK", "طرق") shouldBe false
+        PageContext.looksUnreliable("I NEED TO MOVE.", "عليّ أن أتحرك.") shouldBe false
+    }
     // KMK <--
 }

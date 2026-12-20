@@ -1209,6 +1209,12 @@ object PageTranslationService {
                             // The page is read: finish the batch in flight, start no other early one.
                             early.readingDone = true
                             readings.close()
+                            // KMK: the reading is over, so the next page may be read while this one's translations
+                            // finish; waiting for them with the permit held kept every other page waiting.
+                            if (gateHeld) {
+                                gateHeld = false
+                                gate.release()
+                            }
                             translating?.join()
                             metrics.read()
                             read
