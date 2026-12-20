@@ -46,7 +46,10 @@ import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.presentation.manga.components.MangaCoverHide
 import eu.kanade.presentation.manga.components.RatioSwitchToPanorama
 import eu.kanade.presentation.theme.kotori.KotoriShapes
+import eu.kanade.presentation.theme.kotori.LocalKotoriVariant
+import eu.kanade.presentation.theme.kotori.kotoriCoverFrame
 import eu.kanade.presentation.theme.kotori.kotoriGlass
+import eu.kanade.presentation.theme.kotori.kotoriGlowColour
 import exh.debug.DebugToggles
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.BadgeGroup
@@ -135,6 +138,7 @@ fun MangaCompactGridItem(
             badgesEnd = coverBadgeEnd,
             // KMK -->
             readProgress = readProgress,
+            frameSeed = coverData.mangaId,
             // KMK <--
             content = {
                 if (title != null) {
@@ -311,6 +315,7 @@ fun MangaComfortableGridItem(
                 badgesEnd = coverBadgeEnd,
                 // KMK -->
                 readProgress = readProgress,
+                frameSeed = coverData.mangaId,
                 // KMK <--
                 content = {
                     if (onClickContinueReading != null) {
@@ -352,13 +357,32 @@ private fun MangaGridCover(
     readProgress: Float? = null,
     // KMK <--
     content: @Composable (BoxScope.() -> Unit)? = null,
+    // KMK -->
+    frameSeed: Long = 0L,
+    // KMK <--
 ) {
     Box(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(ratio),
     ) {
-        cover()
+        // KMK -->
+        val variant = LocalKotoriVariant.current
+        if (variant == null) {
+            // KMK <--
+            cover()
+            // KMK -->
+        } else {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(4.dp)
+                    .kotoriCoverFrame(variant, kotoriGlowColour(frameSeed)),
+            ) {
+                cover()
+            }
+        }
+        // KMK <--
         content?.invoke(this)
         // KMK -->
         if (readProgress != null) {

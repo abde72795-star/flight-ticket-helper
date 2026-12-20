@@ -17,6 +17,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -46,6 +47,8 @@ import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.components.BulkSelectionToolbar
 import eu.kanade.presentation.manga.DuplicateMangaDialog
 import eu.kanade.presentation.more.settings.screen.SettingsEhScreen
+import eu.kanade.presentation.theme.kotori.LocalKotoriVariant
+import eu.kanade.presentation.theme.kotori.rememberRandomKotoriVariant
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.source.ConfigurableSource
@@ -100,6 +103,17 @@ data class BrowseSourceScreen(
 
     @Composable
     override fun Content() {
+        // KMK -->
+        // A new look for covers, chips and menus every time a source is entered; nothing to switch on.
+        val variant = rememberRandomKotoriVariant()
+        CompositionLocalProvider(LocalKotoriVariant provides variant) {
+            BrowseSourceBody()
+        }
+    }
+
+    @Composable
+    private fun BrowseSourceBody() {
+        // KMK <--
         if (!ifSourcesLoaded()) {
             LoadingScreen()
             return

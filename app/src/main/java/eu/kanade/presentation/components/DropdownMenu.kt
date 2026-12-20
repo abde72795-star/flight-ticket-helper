@@ -1,5 +1,6 @@
 package eu.kanade.presentation.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
@@ -12,15 +13,20 @@ import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
+import eu.kanade.presentation.theme.kotori.LocalKotoriAccent
+import eu.kanade.presentation.theme.kotori.LocalKotoriVariant
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import androidx.compose.material3.DropdownMenu as ComposeDropdownMenu
@@ -43,6 +49,10 @@ fun DropdownMenu(
     properties: PopupProperties = PopupProperties(focusable = true),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // KMK -->
+    val variant = LocalKotoriVariant.current
+    val accent = LocalKotoriAccent.current
+    // KMK <--
     ComposeDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
@@ -50,6 +60,14 @@ fun DropdownMenu(
         offset = offset,
         scrollState = scrollState,
         properties = properties,
+        // KMK -->
+        shape = variant?.menuShape() ?: MenuDefaults.shape,
+        containerColor = if (variant != null) Color(0xF01B1633) else MenuDefaults.containerColor,
+        border = variant?.let {
+            val rim = listOf(accent.light, accent.start.copy(alpha = 0.4f), accent.end)
+            BorderStroke(1.2.dp, Brush.linearGradient(rim))
+        },
+        // KMK <--
         content = content,
     )
 }

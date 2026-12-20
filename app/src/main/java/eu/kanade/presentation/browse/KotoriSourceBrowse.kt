@@ -28,6 +28,8 @@ import eu.kanade.presentation.theme.kotori.BeVietnamProFamily
 import eu.kanade.presentation.theme.kotori.KotoriColors
 import eu.kanade.presentation.theme.kotori.KotoriShapes
 import eu.kanade.presentation.theme.kotori.LocalKotoriAccent
+import eu.kanade.presentation.theme.kotori.LocalKotoriVariant
+import eu.kanade.presentation.theme.kotori.kotoriOutlineGlow
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 
 /**
@@ -46,16 +48,25 @@ fun KotoriFeedPill(
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalKotoriAccent.current
+    // KMK -->
+    val variant = LocalKotoriVariant.current
+    val shape = variant?.chipShape() ?: KotoriShapes.pill
+    // KMK <--
     Row(
         modifier = modifier
-            .clip(KotoriShapes.pill)
+            // KMK -->
+            .then(if (variant != null && selected) Modifier.kotoriOutlineGlow(shape, accent.start) else Modifier)
+            // KMK <--
+            .clip(shape)
             .then(
                 if (selected) {
                     Modifier.background(accent.gradient)
                 } else {
                     Modifier
                         .background(Color(0x0FFFFFFF))
-                        .border(1.dp, Color(0x1CFFFFFF), KotoriShapes.pill)
+                        // KMK -->
+                        .border(1.dp, Color(0x1CFFFFFF), shape)
+                        // KMK <--
                 },
             )
             .clickable(
@@ -96,9 +107,16 @@ fun KotoriFilterFab(
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalKotoriAccent.current
+    // KMK -->
+    val variant = LocalKotoriVariant.current
+    val shape = variant?.chipShape() ?: KotoriShapes.cta
+    // KMK <--
     Row(
         modifier = modifier
-            .clip(KotoriShapes.cta)
+            // KMK -->
+            .then(if (variant != null) Modifier.kotoriOutlineGlow(shape, accent.ctaEnd) else Modifier)
+            // KMK <--
+            .clip(shape)
             .background(accent.ctaGradient)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
