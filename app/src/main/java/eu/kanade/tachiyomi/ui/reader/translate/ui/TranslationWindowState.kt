@@ -85,13 +85,35 @@ object TranslationWindowState {
     @Synchronized
     fun requestRetry(chapterId: Long, pageIndex: Int, includeVisible: Boolean = false) {
         val request = RetryRequest(++nextRetryId, chapterId, pageIndex)
-        retryRequests.update { it + request }
+        // KMK -->
+        // A new press replaces every earlier request, whose page work is stopped (see the page holders),
+        // instead of queueing behind it: the button starts again from nothing.
+        retryRequests.value = listOf(request)
+        primaryRetrySuccess.clear()
+        visibleRetrySuccess.clear()
+        // KMK <--
         primaryRetrySuccess[request.id] = true
         visibleRetrySuccess[request.id] = true
         retrying.value = true
         retryCompleted.value = false
         if (includeVisible) visibleRetryRequests.tryEmit(VisibleRetryRequest(request.id, chapterId, pageIndex))
     }
+
+    // KMK -->
+    /**
+     * Drops every pending retranslation and stops the scanner: the page holders stop their work when their
+     * request leaves [retryRequests]. Called when the reader closes and when a retranslation takes too long.
+     */
+    @Synchronized
+    fun cancelRetries() {
+        retryRequests.value = emptyList()
+        activeVisibleRetryTasks.clear()
+        primaryRetrySuccess.clear()
+        visibleRetrySuccess.clear()
+        retrying.value = false
+        retryCompleted.value = false
+    }
+    // KMK <--
 
     @Synchronized
     fun beginVisibleRetry(requestId: Long, chapterId: Long, pageIndex: Int): Boolean {

@@ -30,7 +30,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.dropWhile
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -139,9 +138,12 @@ class PagerPageHolder(
                 .map { requests ->
                     requests.firstOrNull { it.chapterId == page.chapter.chapter.id && it.pageIndex == page.index }
                 }
-                .filterNotNull()
-                .distinctUntilChangedBy { it.id }
-                .collectLatest { request ->
+                // KMK -->
+                // A request that leaves the list (replaced, cancelled, reader closed) arrives as null and stops the work.
+                .distinctUntilChangedBy { it?.id }
+                .collectLatest { pending ->
+                    val request = pending ?: return@collectLatest
+                    // KMK <--
                     var success = false
                     var completed = false
                     try {

@@ -392,6 +392,9 @@ private val TRANSLATE_DONE_COLOUR = Color(0xFF35D07F)
 private val TRANSLATE_FAILED_COLOUR = Color(0xFFFF4D5A)
 private val RETRY_SCAN_COLOUR = Color(0xFFFF2BD6)
 
+// KMK: longest a page retranslation may run before the button stops it.
+private const val RETRY_TIMEOUT_MS = 120_000L
+
 /**
  * A small light scanner that runs inside a tool icon, only while the tool is working: a bright line with a fading
  * trail travels over the glyph, downwards or upwards, then starts again.
@@ -526,6 +529,16 @@ private fun TranslationRetryButton(currentPage: Int) {
     var menuExpanded by remember { mutableStateOf(false) }
     // The scanner runs only for a retranslation this button was pressed for, never for the automatic reading.
     val scanning = retrying
+    // KMK -->
+    // The scanner never runs on forever: a retranslation that is still going after this long is stopped.
+    val latestRetry by TranslationWindowState.retryRequests.collectAsState()
+    LaunchedEffect(retrying, latestRetry.lastOrNull()?.id) {
+        if (retrying) {
+            delay(RETRY_TIMEOUT_MS)
+            TranslationWindowState.cancelRetries()
+        }
+    }
+    // KMK <--
     LaunchedEffect(retryCompleted) {
         if (retryCompleted) {
             delay(1_000)
