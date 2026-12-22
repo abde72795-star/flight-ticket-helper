@@ -152,7 +152,12 @@ class TranslationLookahead(
             }
         }
 
-        repeat(WINDOW_PAGES) {
+        // KMK -->
+        // Two pages at once overlap the OCR of the next page with the network wait of the previous one.
+        // PageTranslationService still allows only two background pages (prefetchPermit) and one OCR at a time.
+        val workers = if (Runtime.getRuntime().maxMemory() >= TWO_WORKERS_MIN_HEAP_BYTES) WINDOW_PAGES else 1
+        // KMK <--
+        repeat(workers) {
             launch(Dispatchers.IO) {
                 for (target in work) {
                     currentCoroutineContext().ensureActive()
@@ -241,7 +246,11 @@ class TranslationLookahead(
     private companion object {
         const val LOAD_TIMEOUT_MS = 20_000L
         const val QUICK_PAGES = 2
-        const val WINDOW_PAGES = 1
+        // KMK: was 1.
+        const val WINDOW_PAGES = 2
+
+        /** A device with less heap than this keeps reading one page ahead at a time. */
+        const val TWO_WORKERS_MIN_HEAP_BYTES = 384L * 1024 * 1024
 
         // KMK: pages of the next chapter read ahead once the current chapter's pages are done.
         const val NEXT_CHAPTER_PAGES = 4

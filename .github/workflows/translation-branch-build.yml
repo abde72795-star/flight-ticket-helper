@@ -23,6 +23,7 @@ on:
       - claude/balloon-field-ascent
       - claude/viewport-first-exp
       - claude/ascent-speed-logic
+      - claude/ascent-speed-logic-2
       - ascent/checkmate-ocr-routing
       - ascent/checkmate-ocr-completion
     paths:
