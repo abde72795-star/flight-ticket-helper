@@ -474,6 +474,7 @@ object PageTranslationService {
         cache.clear()
         blocksCache.clear()
         noTextPages.clear()
+        logoMemory.clear() // KMK
     }
 
     private val mlKitOcr by lazy { MlKitOcrEngine() }
@@ -649,6 +650,9 @@ object PageTranslationService {
     // Background pages share one permit, as before; a second one is kept for the page in front of the reader
     // (priority 0), so it never waits behind a slow request made for a page ahead.
     private val translationGate = PriorityGate(permits = 2, urgentUpTo = 0)
+
+    /** Spellings of a site's logo seen so far, dropped before translation. */
+    private val logoMemory = LogoNoise.Memory()
     // KMK <--
     /** One restoration/render pass at a time; OCR may continue on a different page bitmap. */
     private val renderGate = PriorityGate()
@@ -1743,6 +1747,10 @@ object PageTranslationService {
         // and a site's watermark ("QIMANHWL.COM") is neither translated nor painted over.
         val lines = readLines.filterNot {
             OcrResultResolver.isUnsureDigitNoise(it) || OcrResultResolver.isWebAddress(it.text)
+        }.let { kept ->
+            // The stamped logo of a scan site ("ELFTOON", ".com") would cost a translation request per spelling.
+            val logo = LogoNoise.noise(kept.map { it.text to it.confidence }, logoMemory)
+            if (logo.isEmpty()) kept else kept.filterIndexed { index, _ -> index !in logo }
         }
         // Reading order follows the OCR content, never the selected translation language.
         val pageBubbleSession = BubbleRegionDetector.session(bitmap, maxOcrRegionPixels)

@@ -56,6 +56,9 @@ object PageRenderer {
 
     private const val PADDING_PX = 4
     private const val MIN_TEXT_PX = 9f
+
+    // KMK: shadows up to this blur radius (pixels) are drawn as an offset copy of the text, not a blurred layer.
+    private const val HARD_SHADOW_MAX_PX = 4f
     private const val MIN_READABLE_SHARE = 0.024f // KMK
     private const val ARABIC_READABLE_SHARE = 0.032f // KMK
     private const val TITLE_RATIO = 2.2f // KMK
@@ -726,10 +729,15 @@ object PageRenderer {
         }
         paint.textSize = kotlin.math.min(max(size, readableFloor), ceiling)
         // KMK <--
-        if (style.shadowEnabled) {
+        // KMK -->
+        // A small shadow is a second, offset copy of the text (see below): a blurred shadow layer makes the CPU
+        // canvas draw every glyph as a blurred path, which is much slower. Larger radii keep the soft blur.
+        val hardShadow = style.shadowEnabled && max(1f, paint.textSize * style.shadowRadius) <= HARD_SHADOW_MAX_PX
+        if (style.shadowEnabled && !hardShadow) {
             val radius = max(1f, paint.textSize * style.shadowRadius)
             paint.setShadowLayer(radius, radius / 2f, radius / 2f, withOpacity(style.shadowColor, style.opacity))
         }
+        // KMK <--
         // The translation is fitted to the detected bubble itself, not to OCR's original
         // line box. Keep the layout within the bubble and reduce oversized text if needed.
         var layoutWidth = width // KMK
@@ -788,6 +796,16 @@ object PageRenderer {
         val grownRoom = inner.width() > area.width() || inner.height() > area.height()
         if (style.constrainTextToBubble && silhouette != null && !grownRoom) canvas.clipPath(silhouette) else canvas.clipRect(inner.left, inner.top, inner.right, inner.bottom)
         canvas.translate(left, top)
+        // KMK -->
+        if (hardShadow) {
+            val offset = max(1f, paint.textSize * style.shadowRadius) / 2f
+            val shadow = TextPaint(paint).apply { this.color = withOpacity(style.shadowColor, style.opacity) }
+            canvas.save()
+            canvas.translate(offset, offset)
+            buildLayout(text, shadow, layoutWidth, style, targetLanguage).draw(canvas)
+            canvas.restore()
+        }
+        // KMK <--
         if (style.strokeEnabled) {
             // Outline keeps the text readable when the erased bubble fill is imperfect.
             val strokeColor = style.strokeColor ?: outlineFor(color) // KMK

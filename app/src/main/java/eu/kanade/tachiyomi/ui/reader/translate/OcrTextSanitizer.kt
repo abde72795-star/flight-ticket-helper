@@ -14,9 +14,9 @@ internal object OcrTextSanitizer {
     /** The word "com" on its own (not "come", "comic", "welcom"): everything before it on that line is a site name. */
     private val comWord = Regex("""(?i)^.*(?<![\p{L}\p{N}])com(?![\p{L}\p{N}])[\s.,;:!?/]*""")
 
-    /** A site name whose ".com" was misread (".con", ".gom", ".corn", ".c0m"): the dot keeps ordinary words safe. */
+    /** A site name whose ".com" or ".org" was misread (".con", ".gom", ".corn", ".c0m", ".ORe"): the dot keeps ordinary words safe. */
     private val misreadCom = Regex(
-        """(?i)^.*(?<![\p{L}\p{N}])[\p{L}\p{N}-]{3,}\.(?:con|gom|corn|c0m)(?![\p{L}\p{N}])[\s.,;:!?/]*""",
+        """(?i)^.*(?<![\p{L}\p{N}])[\p{L}\p{N}-]{3,}\.(?:con|gom|corn|c0m|or[ge])(?![\p{L}\p{N}])[\s.,;:!?/]*""",
     )
     // KMK <--
 
