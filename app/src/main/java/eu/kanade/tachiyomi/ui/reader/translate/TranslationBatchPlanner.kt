@@ -23,8 +23,10 @@ internal data class TranslationBatch(val parts: List<TranslationPart>)
 internal object TranslationBatchPlanner {
     // KMK -->
     // The first batch holds up to 400 characters, every later one up to 700. A page with little text still goes out at once.
-    // Default sizes; [configure] scales them from the "batch size" slider (the first batch is 4/7 of a full one).
+    // Default sizes; [configure] scales them from the "batch size" slider (the first batch is 4/7 of a full one,
+    // at most [MAX_FIRST_BATCH_CHARS]).
     const val MAX_CHARS = 700
+    const val MAX_FIRST_BATCH_CHARS = 600
     const val MIN_CONFIGURED_CHARS = 300
     const val MAX_CONFIGURED_CHARS = 3500
 
@@ -47,7 +49,9 @@ internal object TranslationBatchPlanner {
     /** Character limit of the batch with this zero-based number within its page. */
     fun limitFor(batchNumber: Int): Int {
         val full = fullBatchChars
-        return if (batchNumber <= 0) full * 4 / 7 else full
+        // The first batch stays small however large the others are: the first bubble appears early, and the rest
+        // of the page goes in one request.
+        return if (batchNumber <= 0) minOf(full * 4 / 7, MAX_FIRST_BATCH_CHARS) else full
     }
 
     /** Most texts in one batch: 40 at the default size, more when batches are larger. */

@@ -84,7 +84,7 @@ class TranslationBatchPlannerTest {
         val usual = TranslationBatchPlanner.plan(texts).size
         TranslationBatchPlanner.configure(1400)
         try {
-            TranslationBatchPlanner.limitFor(0) shouldBe 800
+            TranslationBatchPlanner.limitFor(0) shouldBe 600
             TranslationBatchPlanner.limitFor(1) shouldBe 1400
             val batches = TranslationBatchPlanner.plan(texts)
             (batches.size < usual) shouldBe true
@@ -95,6 +95,19 @@ class TranslationBatchPlannerTest {
             TranslationBatchPlanner.configure(TranslationBatchPlanner.MAX_CHARS)
         }
         TranslationBatchPlanner.limitFor(0) shouldBe 400
+    }
+
+    @Test
+    fun `the first batch stays small when the others are large`() {
+        TranslationBatchPlanner.configure(3500)
+        try {
+            TranslationBatchPlanner.limitFor(0) shouldBe TranslationBatchPlanner.MAX_FIRST_BATCH_CHARS
+            TranslationBatchPlanner.limitFor(1) shouldBe 3500
+            val batches = TranslationBatchPlanner.plan(List(12) { "z".repeat(200) })
+            batches.size shouldBe 2
+        } finally {
+            TranslationBatchPlanner.configure(TranslationBatchPlanner.MAX_CHARS)
+        }
     }
 
     @Test

@@ -2127,12 +2127,22 @@ object PageTranslationService {
                 val pageRef = kotlin.coroutines.coroutineContext[PageRef]
                 val context = pageRef?.let { PageContext.shared.select(it, requestTexts) }.orEmpty()
                 // KMK <--
+                val askedAt = SystemClock.elapsedRealtime() // KMK
                 val first = translator.translate(TranslateRequest(requestTexts, source, target, image, context = context)) // KMK
+                val askedMs = SystemClock.elapsedRealtime() - askedAt // KMK
                 usedVision = usedVision || first.usedVision
                 if (first.profileName.isNotBlank()) profileName = first.profileName
                 acceptedTexts = List(parts.size) { index -> first.texts.getOrNull(index).orEmpty() }
                 // KMK -->
-                metrics?.exchange(batchIndex, requestTexts, first.texts, image != null, context.map { "${it.source} => ${it.translation}" })
+                metrics?.exchange(
+                    batchIndex,
+                    requestTexts,
+                    first.texts,
+                    image != null,
+                    context.map { "${it.source} => ${it.translation}" },
+                    engine = first.profileName,
+                    elapsedMs = askedMs,
+                )
                 // KMK <--
 
                 val failed = parts.indices.filter { index ->
@@ -2141,6 +2151,7 @@ object PageTranslationService {
                 if (failed.isNotEmpty()) {
                     try {
                         metrics?.request()
+                        val retryAt = SystemClock.elapsedRealtime() // KMK
                         val retry = translator.retryLowQuality(
                             TranslateRequest(
                                 texts = failed.map { requestTexts[it] },
@@ -2150,6 +2161,7 @@ object PageTranslationService {
                                 qualityRetry = true,
                             ),
                         )
+                        metrics?.qualityRetry(retry.profileName, SystemClock.elapsedRealtime() - retryAt, failed.size) // KMK
                         if (retry.profileName.isNotBlank()) profileName = retry.profileName
                         failed.forEachIndexed { retryIndex, localIndex ->
                             val original = acceptedTexts[localIndex]

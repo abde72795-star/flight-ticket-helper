@@ -539,7 +539,7 @@ private fun PopupPower() {
                 }
             }
             Text(
-                "الدفعات: ${batchChars * 4 / 7} حرف، ثم $batchChars (الافتراضي 700). الأكبر أقل طلبات لكن قد يلصق الجمل أو يضعف الدقة. التغيير يعيد الترجمة بالحجم الجديد.",
+                "الدفعات: ${minOf(batchChars * 4 / 7, TranslationBatchPlanner.MAX_FIRST_BATCH_CHARS)} حرف، ثم $batchChars (الافتراضي 700). الأكبر أقل طلبات لكن قد يلصق الجمل أو يضعف الدقة. التغيير يعيد الترجمة بالحجم الجديد.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp,
             )

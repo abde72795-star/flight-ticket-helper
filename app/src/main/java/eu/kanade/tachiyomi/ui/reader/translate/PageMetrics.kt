@@ -63,13 +63,30 @@ internal class PageMetrics(private val now: () -> Long) {
     }
 
     /** What one translation request carried and what the model answered, to tell OCR faults from translator faults. */
-    fun exchange(batch: Int, sent: List<String>, received: List<String>, withImage: Boolean, context: List<String>) {
+    fun exchange(
+        batch: Int,
+        sent: List<String>,
+        received: List<String>,
+        withImage: Boolean,
+        context: List<String>,
+        engine: String = "", // KMK
+        elapsedMs: Long = -1L, // KMK
+    ) {
         if (exchanges.size >= MAX_SLICE_TIMES) return
         fun one(text: String) = text.take(60).replace('\n', ' ')
         exchanges += "batch=$batch image=$withImage context=${context.size}" +
+            (if (engine.isNotBlank()) " engine=$engine" else "") + // KMK
+            (if (elapsedMs >= 0L) " ms=$elapsedMs" else "") + // KMK
             context.take(3).joinToString("") { "\n    ctx: ${one(it)}" } +
             sent.indices.joinToString("") { "\n    $it: ${one(sent[it])}  =>  ${one(received.getOrNull(it).orEmpty())}" }
     }
+
+    // KMK -->
+    /** A second request for lines the first answer did not translate: it goes to another provider and costs time. */
+    fun qualityRetry(engine: String, elapsedMs: Long, texts: Int) {
+        if (exchanges.size < MAX_SLICE_TIMES) exchanges += "quality_retry engine=$engine ms=$elapsedMs texts=$texts"
+    }
+    // KMK <--
 
     /** The last thing the eraser did at one place (erased, or why it skipped), keyed by the place. */
     fun eraser(note: String) {

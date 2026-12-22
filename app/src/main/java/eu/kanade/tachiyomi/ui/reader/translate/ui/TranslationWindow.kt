@@ -262,7 +262,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
 
             // KMK -->
             Text(
-                "Batch size: ${batchChars * 4 / 7}, then $batchChars characters (default 700)",
+                "Batch size: ${minOf(batchChars * 4 / 7, TranslationBatchPlanner.MAX_FIRST_BATCH_CHARS)}, then $batchChars characters (default 700)",
                 color = Color.White,
                 fontSize = 13.sp,
             )
