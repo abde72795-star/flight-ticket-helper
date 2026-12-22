@@ -133,7 +133,14 @@ class TranslationLookahead(
                         if (state !is ReaderChapter.State.Loaded) return@launch
                     }
                     if (next.state is ReaderChapter.State.Loaded) {
-                        load(next, 0, inNext = true)?.let { work.send(it) }
+                        // KMK -->
+                        // A few pages, not only the first: the reader should not wait at page 2 of the new chapter.
+                        for (index in 0 until NEXT_CHAPTER_PAGES) {
+                            currentCoroutineContext().ensureActive()
+                            visible.first { it }
+                            load(next, index, inNext = true)?.let { work.send(it) }
+                        }
+                        // KMK <--
                     }
                 }
             } catch (error: CancellationException) {
@@ -235,6 +242,9 @@ class TranslationLookahead(
         const val LOAD_TIMEOUT_MS = 20_000L
         const val QUICK_PAGES = 2
         const val WINDOW_PAGES = 1
+
+        // KMK: pages of the next chapter read ahead once the current chapter's pages are done.
+        const val NEXT_CHAPTER_PAGES = 4
         const val CHAPTER_LOAD_TIMEOUT_MS = 45_000L
         const val QUICK_LEVEL = 0
         const val ACCURATE_LEVEL = 2

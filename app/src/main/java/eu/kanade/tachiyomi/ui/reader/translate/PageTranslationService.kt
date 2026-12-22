@@ -645,7 +645,11 @@ object PageTranslationService {
      */
     private val gate = PriorityGate()
     /** Translation calls are serialised and priority-ordered so an old chapter cannot flood providers. */
-    private val translationGate = PriorityGate()
+    // KMK -->
+    // Background pages share one permit, as before; a second one is kept for the page in front of the reader
+    // (priority 0), so it never waits behind a slow request made for a page ahead.
+    private val translationGate = PriorityGate(permits = 2, urgentUpTo = 0)
+    // KMK <--
     /** One restoration/render pass at a time; OCR may continue on a different page bitmap. */
     private val renderGate = PriorityGate()
     /** Two pages ahead, so the next one is read while the previous waits for its translation. */

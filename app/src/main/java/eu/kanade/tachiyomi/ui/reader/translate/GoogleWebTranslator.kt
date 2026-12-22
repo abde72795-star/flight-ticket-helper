@@ -458,7 +458,15 @@ class GoogleWebTranslator(private val client: OkHttpClient) {
 
     private class MarkerLostException : Exception()
 
-    private suspend fun translateOne(text: String, source: String, target: String): String {
+    // KMK -->
+    /** A stalled or dropped connection costs about a second, not the socket timeout: see [HedgedCall]. */
+    private val hedge = HedgedCall()
+
+    private suspend fun translateOne(text: String, source: String, target: String): String =
+        hedge.run { fetchOne(text, source, target) }
+    // KMK <--
+
+    private suspend fun fetchOne(text: String, source: String, target: String): String {
         val request = Request.Builder().url(buildUrl(text, source, target)).build()
         val response = try {
             client.newCall(request).await()

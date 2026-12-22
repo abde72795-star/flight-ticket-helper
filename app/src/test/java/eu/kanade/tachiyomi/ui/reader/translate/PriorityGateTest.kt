@@ -67,5 +67,51 @@ class PriorityGateTest {
         gate.acquire { 1 }
         gate.release()
     }
+
+    // KMK -->
+    @Test
+    fun aReservedPermitLetsTheVisiblePageSkipBackgroundWork() = runBlocking {
+        val gate = PriorityGate(permits = 2, urgentUpTo = 0)
+        gate.acquire { 3 } // a background page is translating
+        val second = async { gate.acquire { 4 }.let { true } }
+        delay(50)
+        second.isCompleted shouldBe false // a second background page may not take the reserved permit
+        gate.acquire { 0 } // the visible page goes straight in
+        gate.release()
+        delay(50)
+        second.isCompleted shouldBe false
+        gate.release() // the first background page is done: the queued one continues
+        second.await() shouldBe true
+        gate.release()
+    }
+
+    @Test
+    fun withoutAnUrgentLimitPermitsAreSharedByEveryone() = runBlocking {
+        val gate = PriorityGate(permits = 2)
+        gate.acquire { 3 }
+        gate.acquire { 4 }
+        val third = async { gate.acquire { 0 }.let { true } }
+        delay(50)
+        third.isCompleted shouldBe false
+        gate.release()
+        third.await() shouldBe true
+        gate.release()
+        gate.release()
+    }
+
+    @Test
+    fun theNearestEligibleWaiterGetsAFreedPermit() = runBlocking {
+        val gate = PriorityGate(permits = 2, urgentUpTo = 0)
+        val order = mutableListOf<String>()
+        gate.acquire { 3 }
+        val far = launch { gate.acquire { 9 }; order += "far"; gate.release() }
+        val near = launch { gate.acquire { 2 }; order += "near"; gate.release() }
+        delay(50)
+        gate.release()
+        far.join()
+        near.join()
+        order shouldBe listOf("near", "far")
+    }
+    // KMK <--
 }
 // KMK <--
