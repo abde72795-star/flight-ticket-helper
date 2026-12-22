@@ -49,5 +49,21 @@ class LogoNoiseTest {
     fun `lines without a confidence are kept`() {
         noise(listOf("ELFTOON" to null)) shouldBe emptySet()
     }
+
+    @Test
+    fun `only a line in the page margin can be a logo`() {
+        val lines = listOf("ELFTOON" to 0.49f, "ELFTOON" to 0.49f)
+        LogoNoise.noise(lines, LogoNoise.Memory()) { it == 0 } shouldBe setOf(0)
+        LogoNoise.noise(lines, LogoNoise.Memory()) { false } shouldBe emptySet()
+    }
+
+    @Test
+    fun `margin is measured from the nearest page edge`() {
+        // 800 x 9495 page: margin is 120 px.
+        LogoNoise.inMargin(20, 4000, 200, 4040, 800, 9495) shouldBe true // left edge
+        LogoNoise.inMargin(600, 4000, 790, 4040, 800, 9495) shouldBe true // right edge
+        LogoNoise.inMargin(300, 30, 500, 80, 800, 9495) shouldBe true // top edge
+        LogoNoise.inMargin(300, 4000, 500, 4040, 800, 9495) shouldBe false // middle
+    }
 }
 // KMK <--

@@ -1749,7 +1749,11 @@ object PageTranslationService {
             OcrResultResolver.isUnsureDigitNoise(it) || OcrResultResolver.isWebAddress(it.text)
         }.let { kept ->
             // The stamped logo of a scan site ("ELFTOON", ".com") would cost a translation request per spelling.
-            val logo = LogoNoise.noise(kept.map { it.text to it.confidence }, logoMemory)
+            // Only in the page margin: a logo is never in the middle of the art.
+            val logo = LogoNoise.noise(kept.map { it.text to it.confidence }, logoMemory) { index ->
+                val box = kept[index].box
+                LogoNoise.inMargin(box.left, box.top, box.right, box.bottom, bitmap.width, bitmap.height)
+            }
             if (logo.isEmpty()) kept else kept.filterIndexed { index, _ -> index !in logo }
         }
         // Reading order follows the OCR content, never the selected translation language.

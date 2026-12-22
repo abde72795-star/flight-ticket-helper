@@ -8,7 +8,7 @@ package eu.kanade.tachiyomi.ui.reader.translate
  *
  * A short, unsure line is logo noise when it is nearly the name of a known logo, nearly what an earlier page
  * showed to be a logo, or when it belongs to a group of at least [MIN_CLUSTER] similar short unsure lines on
- * the same page.
+ * the same page. Only lines in the page margin can be logos ([inMargin]); dialogue in the middle is never touched.
  */
 internal object LogoNoise {
     const val MAX_CONFIDENCE = 0.7f
@@ -17,6 +17,8 @@ internal object LogoNoise {
     const val MIN_CLUSTER = 3
     const val SAME_LOGO = 0.66f
     const val REMEMBERED = 0.75f
+    /** Share of the page's shorter side, from each edge, that counts as margin. */
+    const val MARGIN_SHARE = 0.15f
     private const val MEMORY_SIZE = 64
     private val seeds = listOf("ELFTOON")
 
@@ -64,11 +66,22 @@ internal object LogoNoise {
         fun clear() = keys.clear()
     }
 
-    /** Indexes of the [lines] (text, confidence) that are logo noise. */
-    fun noise(lines: List<Pair<String, Float?>>, memory: Memory): Set<Int> {
+    /** Whether a box lies within [MARGIN_SHARE] of the shorter page side from any page edge. */
+    fun inMargin(left: Int, top: Int, right: Int, bottom: Int, pageWidth: Int, pageHeight: Int): Boolean {
+        val margin = MARGIN_SHARE * minOf(pageWidth, pageHeight)
+        return minOf(left, top, pageWidth - right, pageHeight - bottom) <= margin
+    }
+
+    /** Indexes of the [lines] (text, confidence) that are logo noise; only lines for which [eligible] is true can be. */
+    fun noise(
+        lines: List<Pair<String, Float?>>,
+        memory: Memory,
+        eligible: (Int) -> Boolean = { true },
+    ): Set<Int> {
         val candidates = ArrayList<Int>()
         val keys = HashMap<Int, String>()
         lines.forEachIndexed { index, (text, confidence) ->
+            if (!eligible(index)) return@forEachIndexed
             if (confidence == null || !confidence.isFinite() || confidence >= MAX_CONFIDENCE) return@forEachIndexed
             val key = key(text)
             if (key.length !in MIN_KEY..MAX_KEY) return@forEachIndexed
