@@ -73,6 +73,11 @@ class TranslationPreferences(
 
     /** Delay between consecutive translation batches, independent from batch size. */
     fun translationSpeed() = preferenceStore.getInt("pref_page_translation_speed", 1)
+
+    // KMK -->
+    /** Characters in a full translation batch; 700 is the long-standing default (first batch 400). */
+    fun batchChars() = preferenceStore.getInt("pref_page_translation_batch_chars", TranslationBatchPlanner.MAX_CHARS)
+    // KMK <--
     // KMK -->
     /** Shows the advanced OCR controls; off by default, switched by a hidden gesture in the power settings. */
     fun ocrAdvancedUnlocked() = preferenceStore.getBoolean(Preference.appStateKey("page_translation_ocr_advanced_unlocked"), false)
@@ -137,6 +142,7 @@ class TranslationPreferences(
         styleTemplate().changes(),
         customStyle().changes(),
         epoch().changes(),
+        batchChars().changes(), // KMK
         extra,
     ) { values -> values.toList() }.debounce(RELOAD_DEBOUNCE_MS)
 

@@ -49,6 +49,7 @@ import eu.kanade.tachiyomi.ui.reader.translate.OcrScheduleMode
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
 import eu.kanade.tachiyomi.ui.reader.translate.StyleTemplate
 import eu.kanade.tachiyomi.ui.reader.translate.TextStylePreferences
+import eu.kanade.tachiyomi.ui.reader.translate.TranslationBatchPlanner
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationEngine
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationLanguages
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationPreferences
@@ -95,6 +96,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
     val popupBorderColor by prefs.popupBorderColor().collectAsState()
     val popupBorderOpacity by prefs.popupBorderOpacity().collectAsState()
     val speed by prefs.translationSpeed().collectAsState()
+    val batchChars by prefs.batchChars().collectAsState() // KMK
     val vision by prefs.visionEnabled().collectAsState()
     val defaultFont by style.defaultFontId().collectAsState()
     val profiles by store.profilesFlow().collectAsState(store.profiles())
@@ -258,7 +260,19 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
 
             val online = engine != TranslationEngine.AI.id
 
-            Text("Batches: 400, then 700, then 1500 characters", color = Color.White, fontSize = 13.sp) // KMK
+            // KMK -->
+            Text(
+                "Batch size: ${batchChars * 4 / 7}, then $batchChars characters (default 700)",
+                color = Color.White,
+                fontSize = 13.sp,
+            )
+            Slider(
+                value = batchChars.toFloat(),
+                onValueChange = { prefs.batchChars().set((it / 100f).roundToInt() * 100) },
+                valueRange = TranslationBatchPlanner.MIN_CONFIGURED_CHARS.toFloat()..TranslationBatchPlanner.MAX_CONFIGURED_CHARS.toFloat(),
+                steps = 31,
+            )
+            // KMK <--
             val speedLevel = speed.coerceIn(0, 2)
             val speedLabels = listOf("Fastest · one quick pass", "Balanced · quick pass, then a second look", "Accurate · re-reads unsure lines larger") // KMK
             Text("Reading level: ${speedLabels[speedLevel]}", color = Color.White, fontSize = 13.sp)

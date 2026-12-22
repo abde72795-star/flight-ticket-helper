@@ -74,6 +74,7 @@ import eu.kanade.tachiyomi.ui.reader.translate.OcrScheduleMode
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
 import eu.kanade.tachiyomi.ui.reader.translate.StyleTemplate
 import eu.kanade.tachiyomi.ui.reader.translate.TextStylePreferences
+import eu.kanade.tachiyomi.ui.reader.translate.TranslationBatchPlanner
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationEngine
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationLanguages
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationPreferences
@@ -485,6 +486,7 @@ private fun PopupPower() {
     val prefs = remember { Injekt.get<TranslationPreferences>() }
     val engine by prefs.engine().collectAsState()
     val speed by prefs.translationSpeed().collectAsState()
+    val batchChars by prefs.batchChars().collectAsState() // KMK
     val style by prefs.styleTemplate().collectAsState()
     val customStyle by prefs.customStyle().collectAsState()
     val cacheMb by prefs.cacheMaxMb().collectAsState()
@@ -525,12 +527,23 @@ private fun PopupPower() {
                     }, valueRange = 0f..2f, steps = 1)
                 }
             }
-            // KMK
+            // KMK -->
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                PopupControl("حجم الدفعة", "$batchChars حرف") {
+                    PlanetSlider(
+                        batchChars.toFloat(),
+                        { prefs.batchChars().set((it / 100f).roundToInt() * 100) },
+                        valueRange = TranslationBatchPlanner.MIN_CONFIGURED_CHARS.toFloat()..TranslationBatchPlanner.MAX_CONFIGURED_CHARS.toFloat(),
+                        steps = 31,
+                    )
+                }
+            }
             Text(
-                "الدفعات: 400 حرف، ثم 700، ثم 1500",
+                "الدفعات: ${batchChars * 4 / 7} حرف، ثم $batchChars (الافتراضي 700). الأكبر أقل طلبات لكن قد يلصق الجمل أو يضعف الدقة. التغيير يعيد الترجمة بالحجم الجديد.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp,
             )
+            // KMK <--
             Text(speedHints[speed.coerceIn(0, 2)], color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp) // KMK
             Text("الفاصل بين الدفعات: " + listOf("0 ms", "180 ms", "500 ms")[speed.coerceIn(0, 2)], color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }

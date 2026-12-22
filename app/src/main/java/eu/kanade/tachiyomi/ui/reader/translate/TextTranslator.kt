@@ -61,7 +61,9 @@ class TextTranslator(
     }
 
     fun signature(): String {
-        if (online()) return "${effectiveEngine()}|e${preferences.epoch().get()}"
+        // KMK: pages translated with another batch size are cached apart; the default size keeps the old keys.
+        val batch = preferences.batchChars().get().takeIf { it != TranslationBatchPlanner.MAX_CHARS }?.let { "|b$it" }.orEmpty()
+        if (online()) return "${effectiveEngine()}|e${preferences.epoch().get()}$batch"
         val profile = store.defaultProfile() ?: return "none"
         // The reader sends OCR text only; page images are never attached to translation requests.
         val vision = false
@@ -70,7 +72,7 @@ class TextTranslator(
         val prompt = LlmPrompt.system(options(profile, dummy, vision))
         val identity = listOf(profile.id, profile.kind, profile.effectiveBaseUrl, model, vision, prompt.hashCode())
         return identity.joinToString("|") +
-            "|e${preferences.epoch().get()}"
+            "|e${preferences.epoch().get()}" + batch
     }
 
     private fun online() = effectiveEngine() != TranslationEngine.AI.id

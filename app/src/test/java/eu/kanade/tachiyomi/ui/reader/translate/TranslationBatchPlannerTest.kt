@@ -76,4 +76,37 @@ class TranslationBatchPlannerTest {
         parts.all { it.partCount == parts.size } shouldBe true
         parts.joinToString(" ") { it.text } shouldBe original
     }
+
+    // KMK -->
+    @Test
+    fun `a larger configured size scales every batch and sends fewer of them`() {
+        val texts = List(10) { "y".repeat(200) }
+        val usual = TranslationBatchPlanner.plan(texts).size
+        TranslationBatchPlanner.configure(1400)
+        try {
+            TranslationBatchPlanner.limitFor(0) shouldBe 800
+            TranslationBatchPlanner.limitFor(1) shouldBe 1400
+            val batches = TranslationBatchPlanner.plan(texts)
+            (batches.size < usual) shouldBe true
+            batches.forEachIndexed { index, batch ->
+                (batch.parts.sumOf { it.text.length } <= TranslationBatchPlanner.limitFor(index)) shouldBe true
+            }
+        } finally {
+            TranslationBatchPlanner.configure(TranslationBatchPlanner.MAX_CHARS)
+        }
+        TranslationBatchPlanner.limitFor(0) shouldBe 400
+    }
+
+    @Test
+    fun `the configured size stays within its bounds`() {
+        try {
+            TranslationBatchPlanner.configure(1)
+            TranslationBatchPlanner.configuredChars() shouldBe TranslationBatchPlanner.MIN_CONFIGURED_CHARS
+            TranslationBatchPlanner.configure(1_000_000)
+            TranslationBatchPlanner.configuredChars() shouldBe TranslationBatchPlanner.MAX_CONFIGURED_CHARS
+        } finally {
+            TranslationBatchPlanner.configure(TranslationBatchPlanner.MAX_CHARS)
+        }
+    }
+    // KMK <--
 }

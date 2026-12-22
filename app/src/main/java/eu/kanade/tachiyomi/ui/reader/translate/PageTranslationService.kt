@@ -795,6 +795,7 @@ object PageTranslationService {
         job: FrontPageStatus.Job<Status>? = null, // KMK
     ): ByteArray? {
         val metrics = PageMetrics(SystemClock::elapsedRealtime) // KMK
+        TranslationBatchPlanner.configure(preferences.batchChars().get()) // KMK: the batch-size slider
         ensureVisiblePage(publishStatus, priority)
         // KMK -->
         // Quick → accurate lookahead belongs to Auto only. Manual OCR choices remain authoritative:

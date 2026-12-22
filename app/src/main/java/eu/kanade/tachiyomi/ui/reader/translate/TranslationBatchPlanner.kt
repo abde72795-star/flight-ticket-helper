@@ -23,8 +23,20 @@ internal data class TranslationBatch(val parts: List<TranslationPart>)
 internal object TranslationBatchPlanner {
     // KMK -->
     // The first batch holds up to 400 characters, every later one up to 700. A page with little text still goes out at once.
-    private val TIER_CHARS = listOf(400, 700, 700)
+    // Default sizes; [configure] scales them from the "batch size" slider (the first batch is 4/7 of a full one).
     const val MAX_CHARS = 700
+    const val MIN_CONFIGURED_CHARS = 300
+    const val MAX_CONFIGURED_CHARS = 3500
+
+    @Volatile
+    private var fullBatchChars = MAX_CHARS
+
+    /** Sets the size of a full batch in characters; the default 700 gives the usual 400 / 700 / 700. */
+    fun configure(maxChars: Int) {
+        fullBatchChars = maxChars.coerceIn(MIN_CONFIGURED_CHARS, MAX_CONFIGURED_CHARS)
+    }
+
+    fun configuredChars(): Int = fullBatchChars
 
     /** A batch may pass its limit by this much to finish a text. */
     const val SLACK_CHARS = 0
@@ -33,7 +45,13 @@ internal object TranslationBatchPlanner {
     const val MAX_ITEMS = 40
 
     /** Character limit of the batch with this zero-based number within its page. */
-    fun limitFor(batchNumber: Int): Int = TIER_CHARS[batchNumber.coerceIn(0, TIER_CHARS.lastIndex)]
+    fun limitFor(batchNumber: Int): Int {
+        val full = fullBatchChars
+        return if (batchNumber <= 0) full * 4 / 7 else full
+    }
+
+    /** Most texts in one batch: 40 at the default size, more when batches are larger. */
+    private fun maxItems(): Int = max(MAX_ITEMS, fullBatchChars * MAX_ITEMS / MAX_CHARS)
 
     /** [startBatch] is the number of batches this page has already sent. */
     fun plan(texts: List<String>, startBatch: Int = 0): List<TranslationBatch> {
@@ -52,7 +70,7 @@ internal object TranslationBatchPlanner {
         texts.forEachIndexed { blockIndex, text ->
             var offset = 0
             while (offset < text.length) {
-                if (current.size >= MAX_ITEMS) flush()
+                if (current.size >= maxItems()) flush() // KMK
                 val limit = limitFor(startBatch + batches.size)
                 val remainingCapacity = limit - currentChars
                 val remainingLength = text.length - offset
