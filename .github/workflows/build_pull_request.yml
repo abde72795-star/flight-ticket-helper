@@ -5,6 +5,9 @@ on:
   #      - develop
   #    paths-ignore:
   #      - '**.md'
+  push:
+    branches:
+      - claude/shinpo-translation-reliability
   pull_request:
     paths:
       - '**'
