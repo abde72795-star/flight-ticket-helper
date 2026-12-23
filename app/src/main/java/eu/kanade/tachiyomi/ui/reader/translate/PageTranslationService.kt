@@ -1179,6 +1179,8 @@ object PageTranslationService {
                                         },
                                         language = closerLanguage,
                                         maxPixels = maxOcrRegionPixels,
+                                        // If the PP secondary detector finds no boxes, retry the same crop with ML Kit.
+                                        fallback = mlKitOcr,
                                         timeMs = if (accurateRetranslate) {
                                             Long.MAX_VALUE
                                         } else {

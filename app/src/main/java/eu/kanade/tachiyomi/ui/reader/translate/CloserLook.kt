@@ -360,6 +360,8 @@ internal class CloserLook(
     private val maxRegions: Int = MAX_REGIONS,
     // KMK: the time the second looks may take in all; the lines left over keep their first reading.
     private val timeMs: Long = Long.MAX_VALUE,
+    /** Retry an empty/failed secondary detector with the primary OCR on the same enlarged crop. */
+    private val fallback: OcrEngine? = null,
 ) {
     val entries = ArrayList<CloserLookEntry>()
 
@@ -392,10 +394,35 @@ internal class CloserLook(
                     // page, so only its words and confidence are used and the line keeps its own box.
                     val turned = abs(line.angle) in LEVEL_MIN..LEVEL_MAX
                     val level = if (turned) crop.levelled(line.angle) else null
+                    var usedEngine = secondary
+                    val input = level ?: crop.bitmap
+                    val rawRead = try {
+                        secondary.recognise(input, language).filter { it.text.isNotBlank() }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        emptyList()
+                    } catch (_: LinkageError) {
+                        emptyList()
+                    }
+                    val recoveredRead = if (rawRead.isNotEmpty() || fallback == null || fallback === secondary) {
+                        rawRead
+                    } else {
+                        // PP-OCR's detector can return zero boxes on a tight, enlarged line crop.
+                        // Re-read that crop with ML Kit instead of silently keeping a known-doubtful result.
+                        usedEngine = fallback
+                        try {
+                            fallback.recognise(input, language).filter { it.text.isNotBlank() }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            emptyList()
+                        } catch (_: LinkageError) {
+                            emptyList()
+                        }
+                    }
                     val read = try {
-                        secondary.recognise(level ?: crop.bitmap, language)
-                            .filter { it.text.isNotBlank() }
-                            .let { found -> if (turned) found else found.map { crop.toPage(it) } }
+                        if (turned) recoveredRead else recoveredRead.map { crop.toPage(it) }
                     } finally {
                         level?.recycle()
                     }
@@ -421,7 +448,7 @@ internal class CloserLook(
                         }
                     }
                     CloserLookEntry(
-                        primaryId, line.text, line.confidence, line.box, reasons, secondary.id,
+                        primaryId, line.text, line.confidence, line.box, reasons, usedEngine.id,
                         text, confidence, if (dropped) CloserLookDecision.DROPPED else decision,
                         SystemClock.elapsedRealtime() - started,
                     )

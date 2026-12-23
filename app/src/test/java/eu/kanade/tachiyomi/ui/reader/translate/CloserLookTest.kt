@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
+import android.graphics.Bitmap
 import android.graphics.Rect
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
@@ -64,6 +65,45 @@ class CloserLookTest {
         area.right shouldBe (200 + 210 + 1) / 2
         area.left shouldBe 100 - 15
         area.top shouldBe 98
+    }
+
+    private class FakeOcrEngine(
+        override val id: String,
+        private val result: List<TextBlock>,
+    ) : OcrEngine {
+        var calls = 0
+        override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
+            calls++
+            return result
+        }
+    }
+
+    @Test
+    fun `empty PP detector result retries the enlarged crop with ML Kit`() = runBlocking {
+        val page = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888)
+        try {
+            val pp = FakeOcrEngine("pp-ocrv5-test", emptyList())
+            val mlKit = FakeOcrEngine(
+                "mlkit-crop-fallback",
+                listOf(TextBlock(Rect(10, 10, 80, 30), "TO", confidence = 0.88f)),
+            )
+            val original = line("10", 0.99f, Rect(50, 40, 100, 60))
+
+            val result = CloserLook(
+                primaryId = "mlkit-primary",
+                secondary = pp,
+                language = "auto",
+                maxPixels = 2_000_000L,
+                timeMs = 5_000L,
+                fallback = mlKit,
+            ).refine(page, listOf(original)) {}
+
+            result.single().text shouldBe "TO"
+            pp.calls shouldBe 1
+            mlKit.calls shouldBe 1
+        } finally {
+            page.recycle()
+        }
     }
 
     @Test
