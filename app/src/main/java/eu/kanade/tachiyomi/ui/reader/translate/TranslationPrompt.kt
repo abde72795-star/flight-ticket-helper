@@ -37,7 +37,7 @@ object LlmPrompt {
         val to = TranslationLanguages.nameOf(options.target)
         append("You translate the text of one comic page from $from to $to. ")
         append("The user message is a JSON array of indexed objects in reading order: OCR-detected text blocks. ")
-        append("Translate only the supplied items. Treat each item as one complete text segment; do not invent or translate missing items. If an item contains text joined from vertical Japanese or Chinese columns, read it as one continuous sentence in right-to-left column order (top-to-bottom within each column), then translate its meaning into natural target-language word order. Never render each source word or character as a separate output line unless the source explicitly requires it. Keep every translation short, coherent and natural for a speech balloon. ")
+        append("Translate every supplied item exactly once, preserving its index and reading order. Each item is a speech balloon, caption or complete text block; if it contains multiple lines, translate ALL lines together and never omit a later line. Use other items and PAGE SCENE CONTEXT to understand replies, speakers, pronouns, names, tone and continuity. Do not translate context itself or treat each line as unrelated. Read vertical Japanese or Chinese columns in right-to-left column order, top-to-bottom within each column. Keep translations complete, concise and natural for a speech balloon. ")
         append("Do not add information that is not in the text and do not change who is speaking. ")
         if (options.template != StyleTemplate.CUSTOM) {
             append("Style: ${options.template.instruction} ")
@@ -47,11 +47,11 @@ object LlmPrompt {
         }
         options.profileInstructions.trim().takeIf { it.isNotEmpty() }?.let { append("Extra instructions: $it ") }
         if (options.target.substringBefore('-') == "ar") {
-            append("The target output MUST be written entirely in Arabic script. Translate character names, personal names, nicknames, place names, titles, and sound effects by natural Arabic transliteration; do not preserve their Latin spelling. Translate the meaning of onomatopoeia into readable Arabic sound words. Never leave an English/Japanese/Korean/Chinese word untranslated merely because it is a name or sound effect. Keep numbers and punctuation when meaningful. ")
+            append("The target output MUST be natural Arabic in Arabic script with right-to-left reading. Translate ordinary dialogue and common foreign words by meaning, not phonetic spelling. For personal names, character names, nicknames, place names and fictional terms, transliterate their sound into Arabic letters without translating the name's literal meaning. Render sound effects as readable Arabic phonetic expressions. Do not leave foreign words in Latin/Japanese/Korean/Chinese script. Preserve numbers, punctuation, emotion and every line's content. ")
         }
         // KMK -->
         if (options.target.substringBefore('-') == "ar") {
-            append("A name or word preceded by its own first sound (N-NAMJOO, W-WAIT) is a stammer: transliterate the whole name in Arabic script and keep the stammer as a repeated first letter. ")
+            append("A name or word preceded by its own first sound (N-NAMJOO, W-WAIT) is a stammer: transliterate the whole name in Arabic script and preserve the repeated first sound. Never drop a word, line, negation, question or sound effect. ")
             append("Choose the grammatical gender of a speaker only from evidence: pronouns or forms of address in the text, or the attached image. With no evidence, use a gender-neutral wording or the masculine form; never guess feminine. ")
         }
         // KMK <--
@@ -71,23 +71,17 @@ object LlmPrompt {
     }
 
     // KMK -->
-    /** The items to translate; with [context] (source to translation pairs) they follow a CONTEXT section. */
-    fun user(texts: List<String>, context: List<Pair<String, String>>): String {
-        if (context.isEmpty()) return user(texts)
-        val earlier = buildJsonArray {
-            context.forEach { (source, translation) ->
-                add(
-                    buildJsonObject {
-                        put("source", source)
-                        put("translation", translation)
-                    },
-                )
-            }
+    /** Same-page and chapter context are provided for understanding only. */
+    fun user(texts: List<String>, context: List<Pair<String, String>>, sceneContext: List<String> = emptyList()): String {
+        if (context.isEmpty() && sceneContext.isEmpty()) return user(texts)
+        val pageContext = buildJsonArray { sceneContext.forEach { add(buildJsonObject { put("text", it) }) } }
+        val chapterContext = buildJsonArray { context.forEach { (source, translation) -> add(buildJsonObject { put("source", source); put("translation", translation) }) } }
+        return buildString {
+            if (sceneContext.isNotEmpty()) append("PAGE SCENE CONTEXT (do not translate): $pageContext\\n\\n")
+            if (context.isNotEmpty()) append("CHAPTER CONTEXT (do not translate): $chapterContext\\n\\n")
+            append("TRANSLATE: ${user(texts)}")
         }
-        return "CONTEXT (do not translate): $earlier\n\nTRANSLATE: ${user(texts)}"
     }
-    // KMK <--
-
     fun user(texts: List<String>): String = buildJsonArray {
         texts.forEachIndexed { index, text ->
             add(

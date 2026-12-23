@@ -27,6 +27,15 @@ class ProgressiveReadingTest {
     }
 
     @Test
+    fun `partial batches respect 100 and 400 character send floors`() {
+        ProgressiveReading.readyCount(listOf(text(99)), 0, flushPartial = true) shouldBe 0
+        ProgressiveReading.readyCount(listOf(text(100)), 0, flushPartial = true) shouldBe 1
+        ProgressiveReading.readyCount(listOf(text(399)), 1, flushPartial = true) shouldBe 0
+        ProgressiveReading.readyCount(listOf(text(400)), 1, flushPartial = true) shouldBe 1
+        ProgressiveReading.readyCount(listOf(text(50)), 2, forceFinal = true) shouldBe 1
+    }
+
+    @Test
     fun `texts near the unread part are not settled`() {
         ProgressiveReading.settledAbove(1600, listOf(30, 32, 34)) shouldBe 1504
         ProgressiveReading.settledAbove(1600, listOf(80, 80, 80)) shouldBe 1440

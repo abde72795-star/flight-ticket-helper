@@ -74,4 +74,15 @@ class TranslationQualityGateTest {
         TranslationQualityGate.inspect("GRAB 10p", "grab 10p", "ar", "en").accepted shouldBe false
     }
     // KMK <--
+
+    @Test
+    fun `suspiciously short multi-line Arabic result is rejected as truncated`() {
+        val verdict = TranslationQualityGate.inspect(
+            "This is the first complete line\\nAnd this is the second complete line",
+            "نعم",
+            "ar",
+        )
+        verdict.accepted shouldBe false
+        verdict.reason shouldBe "possibly truncated multi-line translation"
+    }
 }

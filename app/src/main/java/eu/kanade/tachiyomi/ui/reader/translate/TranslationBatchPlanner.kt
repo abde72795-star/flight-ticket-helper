@@ -26,7 +26,9 @@ internal object TranslationBatchPlanner {
     // Default sizes; [configure] scales them from the "batch size" slider (the first batch is 4/7 of a full one,
     // at most [MAX_FIRST_BATCH_CHARS]).
     const val MAX_CHARS = 700
-    const val MAX_FIRST_BATCH_CHARS = 600
+    const val MIN_TRANSLATION_SEND_CHARS = 100
+    const val MIN_SECOND_BATCH_SEND_CHARS = 400
+    const val MAX_FIRST_BATCH_CHARS = 400
     const val MIN_CONFIGURED_CHARS = 300
     const val MAX_CONFIGURED_CHARS = 3500
 
@@ -49,9 +51,8 @@ internal object TranslationBatchPlanner {
     /** Character limit of the batch with this zero-based number within its page. */
     fun limitFor(batchNumber: Int): Int {
         val full = fullBatchChars
-        // The first batch stays small however large the others are: the first bubble appears early, and the rest
-        // of the page goes in one request.
-        return if (batchNumber <= 0) minOf(full * 4 / 7, MAX_FIRST_BATCH_CHARS) else full
+        // Alternate 400 / 700 character tiers; batch 3 restarts at 400.
+        return if (batchNumber % 2 == 0) minOf(full * 4 / 7, MAX_FIRST_BATCH_CHARS) else minOf(full, MAX_CHARS)
     }
 
     /** Most texts in one batch: 40 at the default size, more when batches are larger. */

@@ -45,6 +45,11 @@ internal object TranslationQualityGate {
         }
         if (same && original.any(Char::isLetter)) return Verdict(false, score, "unchanged source text")
         if (original.any(Char::isLetter) && arabic == 0) return Verdict(false, score, "missing Arabic script")
+        val sourceLines = original.lineSequence().count { it.isNotBlank() }
+        val sourceLetters = original.count(Char::isLetter)
+        if (sourceLines >= 2 && sourceLetters >= 30 && letters < maxOf(4, sourceLetters / 8)) {
+            return Verdict(false, score, "possibly truncated multi-line translation")
+        }
         if (nonArabicLetters > 0) return Verdict(false, score, NON_ARABIC_REMAIN)
         if (letters > 0 && arabic * 100 / letters < 60) return Verdict(false, score, "insufficient Arabic-script text")
         return Verdict(true, score, "Arabic translation")
