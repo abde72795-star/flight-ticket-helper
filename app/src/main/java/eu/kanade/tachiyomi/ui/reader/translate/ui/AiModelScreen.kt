@@ -299,7 +299,7 @@ class AiModelScreen : Screen() {
                         Text(stringResource(KMR.strings.ai_model_provider) + ": " + kind.label)
                     }
                     DropdownMenu(expanded = kindMenu, onDismissRequest = { kindMenu = false }) {
-                        AiProviderKind.entries.forEach { option ->
+                        AiProviderKind.entries.filter { it.selectable }.forEach { option ->
                             DropdownMenuItem(
                                 text = { Text(option.label) },
                                 onClick = {
