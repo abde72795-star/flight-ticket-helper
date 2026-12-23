@@ -65,5 +65,15 @@ class LogoNoiseTest {
         LogoNoise.inMargin(300, 30, 500, 80, 800, 9495) shouldBe true // top edge
         LogoNoise.inMargin(300, 4000, 500, 4040, 800, 9495) shouldBe false // middle
     }
+
+    @Test
+    fun `a site name with a misread ending is a logo in the margin`() {
+        LogoNoise.looksLikeSite("MANGAYY.ORe") shouldBe true
+        LogoNoise.looksLikeSite("QiSCANS.ORG") shouldBe true
+        LogoNoise.looksLikeSite("Wait. Now") shouldBe false
+        LogoNoise.looksLikeSite("I SEE.") shouldBe false
+        LogoNoise.noise(listOf("MANGAYY.ORe" to 0.9f, "HELLO THERE" to 0.9f), LogoNoise.Memory()) shouldBe setOf(0)
+        LogoNoise.noise(listOf("MANGAYY.ORe" to 0.9f), LogoNoise.Memory()) { false } shouldBe emptySet()
+    }
 }
 // KMK <--

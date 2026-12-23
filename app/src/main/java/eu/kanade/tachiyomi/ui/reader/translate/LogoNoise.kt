@@ -21,6 +21,14 @@ internal object LogoNoise {
     const val MARGIN_SHARE = 0.15f
     private const val MEMORY_SIZE = 64
     private val seeds = listOf("ELFTOON")
+    private val tlds = listOf("COM", "ORG", "NET", "CO", "IO", "ME", "CC", "XYZ", "SITE", "TOP")
+    private val siteName = Regex("^[\\p{L}\\d-]{3,}\\s?[.,]\\s?(\\p{L}{2,4})$")
+
+    /** A site name with a misread domain ("MANGAYY.ORe"): a name, a dot, and nearly a known domain ending. */
+    fun looksLikeSite(text: String): Boolean {
+        val ending = siteName.matchEntire(text.trim())?.groupValues?.get(1)?.uppercase() ?: return false
+        return tlds.any { it == ending || (it.length >= 3 && similarity(it, ending) >= SAME_LOGO) }
+    }
 
     /** Letters and digits only, upper case, with the digits OCR confuses for letters turned back. */
     fun key(text: String): String = buildString {
@@ -80,15 +88,19 @@ internal object LogoNoise {
     ): Set<Int> {
         val candidates = ArrayList<Int>()
         val keys = HashMap<Int, String>()
+        val found = HashSet<Int>()
         lines.forEachIndexed { index, (text, confidence) ->
             if (!eligible(index)) return@forEachIndexed
+            if (looksLikeSite(text)) {
+                found += index
+                return@forEachIndexed
+            }
             if (confidence == null || !confidence.isFinite() || confidence >= MAX_CONFIDENCE) return@forEachIndexed
             val key = key(text)
             if (key.length !in MIN_KEY..MAX_KEY) return@forEachIndexed
             candidates += index
             keys[index] = key
         }
-        val found = HashSet<Int>()
         for (index in candidates) {
             val key = keys.getValue(index)
             if (seeds.any { similarity(it, key) >= SAME_LOGO } || memory.knows(key)) found += index
@@ -110,7 +122,7 @@ internal object LogoNoise {
             }
             if (group.size >= MIN_CLUSTER) found += group
         }
-        found.forEach { memory.remember(keys.getValue(it)) }
+        found.forEach { index -> keys[index]?.let(memory::remember) }
         return found
     }
 }
