@@ -30,6 +30,23 @@ class AiProfileStore(
         "{}",
     )
 
+    init {
+        // Remove retired built-in providers and their encrypted credentials from existing installs.
+        val existing = decode(profilesPref.get())
+        val removed = existing.filter { it.kind.lowercase() in RETIRED_PROVIDER_IDS }
+        if (removed.isNotEmpty()) {
+            val removedIds = removed.mapTo(mutableSetOf()) { it.id }
+            val retained = existing.filterNot { it.id in removedIds }
+            profilesPref.set(json.encodeToString(retained))
+            removedIds.forEach(vault::remove)
+            if (defaultPref.get() in removedIds) defaultPref.set(retained.firstOrNull()?.id.orEmpty())
+            if (fallbackPref.get() in removedIds) fallbackPref.set("")
+            val currentUsage = usage()
+            val retainedUsage = currentUsage.filterKeys { it !in removedIds }
+            if (retainedUsage.size != currentUsage.size) usagePref.set(json.encodeToString(retainedUsage))
+        }
+    }
+
     fun profiles(): List<AiProfile> = decode(profilesPref.get())
 
     fun profilesFlow(): Flow<List<AiProfile>> = profilesPref.changes().map(::decode)
@@ -107,6 +124,7 @@ class AiProfileStore(
         runCatching { json.decodeFromString<List<AiProfile>>(raw) }.getOrDefault(emptyList())
 
     companion object {
+        private val RETIRED_PROVIDER_IDS = setOf("mistral", "openrouter")
         private const val CAIYUN_TOKEN_ID = "caiyun_translation_api"
         /** Cost in the user's currency, or null when the profile has no prices. */
         fun estimateCost(profile: AiProfile, usage: UsageTotals): Double? {
