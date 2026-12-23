@@ -104,8 +104,16 @@ class PriorityGateTest {
         val gate = PriorityGate(permits = 2, urgentUpTo = 0)
         val order = mutableListOf<String>()
         gate.acquire { 3 }
-        val far = launch { gate.acquire { 9 }; order += "far"; gate.release() }
-        val near = launch { gate.acquire { 2 }; order += "near"; gate.release() }
+        val far = launch {
+            gate.acquire { 9 }
+            order += "far"
+            gate.release()
+        }
+        val near = launch {
+            gate.acquire { 2 }
+            order += "near"
+            gate.release()
+        }
         delay(50)
         gate.release()
         far.join()
