@@ -33,14 +33,6 @@ enum class AiProviderKind(
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
     ),
-    OPENROUTER(
-        "openrouter",
-        "OpenRouter",
-        AiProtocol.OPENAI,
-        "https://openrouter.ai/api/v1",
-        "openai/gpt-6-luna",
-        "openai/gpt-6-luna",
-    ),
     GROQ(
         "groq",
         "Groq",
@@ -49,13 +41,21 @@ enum class AiProviderKind(
         "openai/gpt-oss-120b",
         "",
     ),
-    MISTRAL(
-        "mistral",
-        "Mistral",
+    ZAI(
+        "zai",
+        "Z.AI (GLM)",
         AiProtocol.OPENAI,
-        "https://api.mistral.ai/v1",
-        "mistral-small-latest",
-        "mistral-small-latest",
+        "https://api.z.ai/api/paas/v4",
+        "glm-4.7-flash",
+        "",
+    ),
+    NVIDIA_NIM(
+        "nvidia-nim",
+        "NVIDIA NIM",
+        AiProtocol.OPENAI,
+        "https://integrate.api.nvidia.com/v1",
+        "z-ai/glm-5.3-flash",
+        "z-ai/glm-5.3-flash",
     ),
     CUSTOM("custom", "Custom (OpenAI-compatible)", AiProtocol.OPENAI, "", "", ""),
     ;
@@ -69,7 +69,6 @@ private val RETIRED_MODELS = mapOf(
     AiProviderKind.DEEPSEEK to setOf("deepseek-chat", "deepseek-reasoner"),
     AiProviderKind.GROQ to setOf("llama-3.3-70b-versatile", "meta-llama/llama-4-scout-17b-16e-instruct"),
     AiProviderKind.CLAUDE to setOf("claude-3-5-haiku-latest", "claude-3-5-haiku-20241022"),
-    AiProviderKind.MISTRAL to setOf("pixtral-12b-2409"),
 )
 
 /**
