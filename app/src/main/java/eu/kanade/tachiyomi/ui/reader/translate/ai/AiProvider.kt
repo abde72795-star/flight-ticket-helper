@@ -14,6 +14,8 @@ enum class AiProviderKind(
     val defaultModel: String,
     /** Model used when the page image is sent too; blank means the provider has no known vision model. */
     val defaultVisionModel: String,
+    /** Hidden legacy providers remain readable so existing saved profiles are not broken. */
+    val selectable: Boolean = true,
 ) {
     DEEPSEEK("deepseek", "DeepSeek", AiProtocol.OPENAI, "https://api.deepseek.com", "deepseek-flash", ""),
     OPENAI("openai", "OpenAI", AiProtocol.OPENAI, "https://api.openai.com/v1", "gpt-6-luna", "gpt-6-luna"),
@@ -33,13 +35,15 @@ enum class AiProviderKind(
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
     ),
+    // Retain legacy IDs and endpoints for already-saved profiles, but do not offer them for new profiles.
     OPENROUTER(
         "openrouter",
-        "OpenRouter",
+        "OpenRouter (legacy)",
         AiProtocol.OPENAI,
         "https://openrouter.ai/api/v1",
         "openai/gpt-6-luna",
         "openai/gpt-6-luna",
+        selectable = false,
     ),
     GROQ(
         "groq",
@@ -51,11 +55,28 @@ enum class AiProviderKind(
     ),
     MISTRAL(
         "mistral",
-        "Mistral",
+        "Mistral (legacy)",
         AiProtocol.OPENAI,
         "https://api.mistral.ai/v1",
         "mistral-small-latest",
         "mistral-small-latest",
+        selectable = false,
+    ),
+    ZAI(
+        "zai",
+        "Z.AI / GLM",
+        AiProtocol.OPENAI,
+        "https://api.z.ai/api/paas/v4",
+        "glm-5.4",
+        "",
+    ),
+    NVIDIA_NIM(
+        "nvidia-nim",
+        "NVIDIA NIM",
+        AiProtocol.OPENAI,
+        "https://integrate.api.nvidia.com/v1",
+        "nvidia/llama-3.3-nemotron-super-49b-v1.5",
+        "",
     ),
     CUSTOM("custom", "Custom (OpenAI-compatible)", AiProtocol.OPENAI, "", "", ""),
     ;
