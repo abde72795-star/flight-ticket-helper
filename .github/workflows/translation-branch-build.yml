@@ -24,6 +24,7 @@ on:
       - claude/viewport-first-exp
       - claude/ascent-speed-logic
       - claude/ascent-speed-logic-2
+      - feature/zai-nvidia-nim-provider-cleanup
       - ascent/checkmate-ocr-routing
       - ascent/checkmate-ocr-completion
     paths:
