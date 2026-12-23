@@ -199,6 +199,17 @@ class OcrPostProcessorTest {
     }
 
     @Test
+    fun `multi-line speech blocks survive uneven background between lines`() {
+        OcrPostProcessor.isAcceptedCandidate(
+            text = "This is line one\nThis is line two",
+            left = 10, top = 10, right = 80, bottom = 70,
+            pageWidth = 100, pageHeight = 1000,
+            confidence = 0.75f, confidenceThresholdPercent = 70,
+            backgroundIsClean = { false },
+        ) shouldBe true
+    }
+
+    @Test
     fun `background filter gets stricter as sensitivity rises`() {
         val disabled = OcrPostProcessor.backgroundStdLimit(0)
         val balanced = OcrPostProcessor.backgroundStdLimit(50)

@@ -17,6 +17,8 @@ class TranslateRequest(
     // KMK -->
     /** Earlier lines of the same chapter, for understanding only; never translated or returned. Online engines ignore it. */
     val context: List<ContextLine> = emptyList(),
+    /** Nearby bubbles from the same page, for scene/dialogue context only. */
+    val sceneContext: List<String> = emptyList(),
     // KMK <--
 )
 
@@ -65,8 +67,8 @@ class TextTranslator(
         val batch = preferences.batchChars().get().takeIf { it != TranslationBatchPlanner.MAX_CHARS }?.let { "|b$it" }.orEmpty()
         if (online()) return "${effectiveEngine()}|e${preferences.epoch().get()}$batch"
         val profile = store.defaultProfile() ?: return "none"
-        // The reader sends OCR text only; page images are never attached to translation requests.
-        val vision = false
+        // Vision changes output and must therefore be part of the translation cache identity.
+        val vision = preferences.visionEnabled().get() && profile.supportsVision
         val model = profile.effectiveModel
         val dummy = TranslateRequest(emptyList(), preferences.sourceLanguage().get(), preferences.targetLanguage().get(), null)
         val prompt = LlmPrompt.system(options(profile, dummy, vision))
@@ -195,6 +197,8 @@ class TextTranslator(
             target = request.target,
             pageJpeg = null,
             qualityRetry = true,
+            context = request.context,
+            sceneContext = request.sceneContext,
         )
         val primary = store.defaultProfile()
             ?: throw PageTranslationException("Add an AI model first (Reader settings > Your AI model)")
@@ -216,7 +220,7 @@ class TextTranslator(
         val vision = preferences.visionEnabled().get() && profile.supportsVision && request.pageJpeg != null
         val system = LlmPrompt.system(options(profile, request, vision))
         // KMK -->
-        val user = LlmPrompt.user(request.texts, request.context.map { it.source to it.translation })
+        val user = LlmPrompt.user(request.texts, request.context.map { it.source to it.translation }, request.sceneContext)
         // KMK <--
 
         suspend fun ask(userText: String): List<String> {

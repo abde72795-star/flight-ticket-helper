@@ -59,15 +59,26 @@ internal object ProgressiveReading {
         return cuts
     }
 
-    /** Leading texts that already fill batch [batchNumber]; 0 while there is not yet enough text. */
-    fun readyCount(texts: List<String>, batchNumber: Int, flushPartial: Boolean = false): Int {
+    fun minimumFor(batchNumber: Int): Int = if (batchNumber % 2 == 0) {
+        TranslationBatchPlanner.MIN_TRANSLATION_SEND_CHARS
+    } else {
+        TranslationBatchPlanner.MIN_SECOND_BATCH_SEND_CHARS
+    }
+
+    /** Partial batches wait for meaningful context; the final page may flush any remainder. */
+    fun readyCount(
+        texts: List<String>,
+        batchNumber: Int,
+        flushPartial: Boolean = false,
+        forceFinal: Boolean = false,
+    ): Int {
         if (texts.isEmpty()) return 0
         val batches = TranslationBatchPlanner.plan(texts, batchNumber)
         val first = batches.firstOrNull() ?: return 0
-        val firstChars = first.parts.sumOf { it.text.length }
-        val dispatch = firstChars >= TranslationBatchPlanner.limitFor(batchNumber) ||
-            batches.size > 1 || flushPartial
-        return if (dispatch) first.parts.maxOf { it.blockIndex } + 1 else 0
+        val chars = first.parts.sumOf { it.text.length }
+        val full = chars >= TranslationBatchPlanner.limitFor(batchNumber) || batches.size > 1
+        val partial = flushPartial && chars >= minimumFor(batchNumber)
+        return if (full || partial || forceFinal) first.parts.maxOf { it.blockIndex } + 1 else 0
     }
 }
 // KMK <--

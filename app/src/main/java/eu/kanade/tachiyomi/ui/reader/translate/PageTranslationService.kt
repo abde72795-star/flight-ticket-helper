@@ -1845,8 +1845,10 @@ object PageTranslationService {
         metrics: PageMetrics,
         onPartialImage: suspend (ByteArray) -> Unit,
     ) {
+        var smallReadingsSinceDispatch = 0
         try {
             for (incoming in readings) {
+                smallReadingsSinceDispatch++
                 var reading = incoming
                 val firstDispatch = early.texts.isEmpty()
                 if (!reading.cleanCut && !reading.finalPage) {
@@ -1889,10 +1891,12 @@ object PageTranslationService {
                     val texts = run.map {
                         LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(it.text), blockSource)
                     }
+                    val enoughToFlush = run.sumOf { it.text.length } >= ProgressiveReading.minimumFor(early.batches)
                     val count = ProgressiveReading.readyCount(
                         texts,
                         early.batches,
-                        flushPartial = true,
+                        flushPartial = smallReadingsSinceDispatch >= 3 && enoughToFlush,
+                        forceFinal = reading.finalPage,
                     )
                     if (count == 0) break
 
@@ -1902,6 +1906,7 @@ object PageTranslationService {
                             readingOrder = early.texts.size + index,
                         )
                     }
+                    smallReadingsSinceDispatch = 0
                     var newlyRendered = 0
                     val outcome = translateAll(
                         bitmap = bitmap,
@@ -2130,9 +2135,20 @@ object PageTranslationService {
                 // Context never delays a page: it is whatever the chapter already holds, none at its start.
                 val pageRef = kotlin.coroutines.coroutineContext[PageRef]
                 val context = pageRef?.let { PageContext.shared.select(it, requestTexts) }.orEmpty()
+                val ownIndexes = parts.map { it.blockIndex }.toSet()
+                val firstIndex = ownIndexes.minOrNull() ?: 0
+                val lastIndex = ownIndexes.maxOrNull() ?: firstIndex
+                // Nearby bubbles from this page give dialogue continuity without being translated twice.
+                val sceneContext = ((firstIndex - 2).coerceAtLeast(0)..(lastIndex + 2).coerceAtMost(texts.lastIndex))
+                    .filter { it !in ownIndexes }
+                    .map { texts[it].take(160) }
+                    .filter(String::isNotBlank)
+                    .take(4)
                 // KMK <--
                 val askedAt = SystemClock.elapsedRealtime() // KMK
-                val first = translator.translate(TranslateRequest(requestTexts, source, target, image, context = context)) // KMK
+                val first = translator.translate(
+                    TranslateRequest(requestTexts, source, target, image, context = context, sceneContext = sceneContext),
+                ) // KMK
                 val askedMs = SystemClock.elapsedRealtime() - askedAt // KMK
                 usedVision = usedVision || first.usedVision
                 if (first.profileName.isNotBlank()) profileName = first.profileName
@@ -2163,6 +2179,8 @@ object PageTranslationService {
                                 target = target,
                                 pageJpeg = null,
                                 qualityRetry = true,
+                                context = context,
+                                sceneContext = sceneContext,
                             ),
                         )
                         metrics?.qualityRetry(retry.profileName, SystemClock.elapsedRealtime() - retryAt, failed.size) // KMK
@@ -2220,6 +2238,8 @@ object PageTranslationService {
                             target = target,
                             pageJpeg = null,
                             qualityRetry = true,
+                            context = context,
+                            sceneContext = sceneContext,
                         ),
                     )
                     List(parts.size) { index ->

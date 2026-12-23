@@ -19,7 +19,7 @@ class TranslationBatchPlannerTest {
     @Test
     fun `the first batch holds 400 characters and every later one 700`() {
         val batches = TranslationBatchPlanner.plan(texts(count = 60, length = 100))
-        batches.map { it.chars() } shouldBe listOf(400) + List(8) { 700 }
+        batches.map { it.chars() } shouldBe listOf(400, 700, 400, 700, 400, 700, 400, 700, 400, 700, 400, 100)
     }
 
     @Test
@@ -40,7 +40,7 @@ class TranslationBatchPlannerTest {
     @Test
     fun `later language runs continue the sequence of the page`() {
         val batches = TranslationBatchPlanner.plan(texts(count = 22, length = 100), startBatch = 1)
-        batches.map { it.chars() } shouldBe listOf(700, 700, 700, 100)
+        batches.map { it.chars() } shouldBe listOf(700, 400, 700, 400)
     }
 
     @Test
@@ -84,10 +84,11 @@ class TranslationBatchPlannerTest {
         val usual = TranslationBatchPlanner.plan(texts).size
         TranslationBatchPlanner.configure(1400)
         try {
-            TranslationBatchPlanner.limitFor(0) shouldBe 600
-            TranslationBatchPlanner.limitFor(1) shouldBe 1400
+            TranslationBatchPlanner.limitFor(0) shouldBe 400
+            TranslationBatchPlanner.limitFor(1) shouldBe 700
             val batches = TranslationBatchPlanner.plan(texts)
-            (batches.size < usual) shouldBe true
+            batches.map { it.chars() } shouldBe listOf(400, 600, 400, 600)
+            (batches.size == usual) shouldBe true
             batches.forEachIndexed { index, batch ->
                 (batch.parts.sumOf { it.text.length } <= TranslationBatchPlanner.limitFor(index)) shouldBe true
             }
@@ -102,9 +103,9 @@ class TranslationBatchPlannerTest {
         TranslationBatchPlanner.configure(3500)
         try {
             TranslationBatchPlanner.limitFor(0) shouldBe TranslationBatchPlanner.MAX_FIRST_BATCH_CHARS
-            TranslationBatchPlanner.limitFor(1) shouldBe 3500
+            TranslationBatchPlanner.limitFor(1) shouldBe 700
             val batches = TranslationBatchPlanner.plan(List(12) { "z".repeat(200) })
-            batches.size shouldBe 2
+            batches.map { it.chars() } shouldBe listOf(400, 600, 400, 600, 400)
         } finally {
             TranslationBatchPlanner.configure(TranslationBatchPlanner.MAX_CHARS)
         }

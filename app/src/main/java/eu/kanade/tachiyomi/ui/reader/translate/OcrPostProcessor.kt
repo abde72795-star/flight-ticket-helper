@@ -85,7 +85,10 @@ internal object OcrPostProcessor {
         // Keep the long-sentence and high-confidence exemptions from the OCR quality gate.
         val longSentence = isLongSentence(text)
         val confidentText = confidence?.let { it >= 0.88f } == true
-        return longSentence || confidentText || backgroundIsClean()
+        // The union box of a multi-line bubble includes empty space between lines; do not
+        // reject the complete bubble solely because that large background sample is uneven.
+        val completeMultiLine = text.lineSequence().count { it.isNotBlank() } >= 2 && letterCount >= 8
+        return longSentence || confidentText || completeMultiLine || backgroundIsClean()
     }
 
     internal fun isValidCandidate(
