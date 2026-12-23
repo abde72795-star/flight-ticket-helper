@@ -75,5 +75,13 @@ class LogoNoiseTest {
         LogoNoise.noise(listOf("MANGAYY.ORe" to 0.9f, "HELLO THERE" to 0.9f), LogoNoise.Memory()) shouldBe setOf(0)
         LogoNoise.noise(listOf("MANGAYY.ORe" to 0.9f), LogoNoise.Memory()) { false } shouldBe emptySet()
     }
+
+    @Test
+    fun `a lone misread dot-com in the margin is dropped, words like COME are kept`() {
+        val lines = listOf("Com" to 0.66f, "COm" to 0.44f, "Comy" to 0.48f, "COME" to 0.5f, "COW" to 0.5f, "Com" to 0.9f)
+        LogoNoise.noise(lines, LogoNoise.Memory(), domainTails = true) shouldBe setOf(0, 1, 2)
+        LogoNoise.noise(lines, LogoNoise.Memory(), domainTails = true) { false } shouldBe emptySet()
+        LogoNoise.noise(listOf("Com" to 0.66f), LogoNoise.Memory()) shouldBe emptySet()
+    }
 }
 // KMK <--

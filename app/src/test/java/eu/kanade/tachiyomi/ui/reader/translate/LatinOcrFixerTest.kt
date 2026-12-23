@@ -66,6 +66,13 @@ class LatinOcrFixerTest {
     }
 
     @Test
+    fun `short real words are never turned into digits or other words`() {
+        fix("TO STAY") shouldBe "TO STAY"
+        fix("IS IT") shouldBe "IS IT"
+        fix("IT IS") shouldBe "IT IS"
+    }
+
+    @Test
     fun `one stray accent on an English capital word is dropped`() {
         fix("WE ARE DÓNE") shouldBe "WE ARE DONE"
         fix("THE GAMÉ") shouldBe "THE GAME"

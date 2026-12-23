@@ -1758,7 +1758,11 @@ object PageTranslationService {
         }.let { kept ->
             // The stamped logo of a scan site ("ELFTOON", ".com") would cost a translation request per spelling.
             // Only in the page margin: a logo is never in the middle of the art.
-            val logo = LogoNoise.noise(kept.map { it.text to it.confidence }, logoMemory) { index ->
+            val logo = LogoNoise.noise(
+                kept.map { it.text to it.confidence },
+                logoMemory,
+                domainTails = true,
+            ) { index ->
                 val box = kept[index].box
                 LogoNoise.inMargin(box.left, box.top, box.right, box.bottom, bitmap.width, bitmap.height)
             }

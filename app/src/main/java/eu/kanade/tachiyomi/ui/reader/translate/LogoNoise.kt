@@ -9,6 +9,7 @@ package eu.kanade.tachiyomi.ui.reader.translate
  * A short, unsure line is logo noise when it is nearly the name of a known logo, nearly what an earlier page
  * showed to be a logo, or when it belongs to a group of at least [MIN_CLUSTER] similar short unsure lines on
  * the same page. Only lines in the page margin can be logos ([inMargin]); dialogue in the middle is never touched.
+ * A lone ".com" misreading in the margin is dropped when [noise] is asked for [domainTails].
  */
 internal object LogoNoise {
     const val MAX_CONFIDENCE = 0.7f
@@ -22,6 +23,8 @@ internal object LogoNoise {
     private const val MEMORY_SIZE = 64
     private val seeds = listOf("ELFTOON")
     private val tlds = listOf("COM", "ORG", "NET", "CO", "IO", "ME", "CC", "XYZ", "SITE", "TOP")
+    /** The ".com" under a logo, misread: COM, CON, COMM, COMY, COMN. Never a word such as COME, COMB or COW. */
+    private val domainTail = Regex("^CO[MN][MNY]?$")
     private val siteName = Regex("^[\\p{L}\\d-]{3,}\\s?[.,]\\s?(\\p{L}{2,4})$")
 
     /** A site name with a misread domain ("MANGAYY.ORe"): a name, a dot, and nearly a known domain ending. */
@@ -84,6 +87,7 @@ internal object LogoNoise {
     fun noise(
         lines: List<Pair<String, Float?>>,
         memory: Memory,
+        domainTails: Boolean = false,
         eligible: (Int) -> Boolean = { true },
     ): Set<Int> {
         val candidates = ArrayList<Int>()
@@ -98,6 +102,10 @@ internal object LogoNoise {
             if (confidence == null || !confidence.isFinite() || confidence >= MAX_CONFIDENCE) return@forEachIndexed
             val key = key(text)
             if (key.length !in MIN_KEY..MAX_KEY) return@forEachIndexed
+            if (domainTails && domainTail.matches(key)) {
+                found += index
+                return@forEachIndexed
+            }
             candidates += index
             keys[index] = key
         }

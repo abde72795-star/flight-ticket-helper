@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.annotation.Config
@@ -79,30 +80,32 @@ class CloserLookTest {
     }
 
     @Test
-    fun `empty PP detector result retries the enlarged crop with ML Kit`() = runBlocking {
-        val page = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888)
-        try {
-            val pp = FakeOcrEngine("pp-ocrv5-test", emptyList())
-            val mlKit = FakeOcrEngine(
-                "mlkit-crop-fallback",
-                listOf(TextBlock(Rect(10, 10, 80, 30), "TO", confidence = 0.88f)),
-            )
-            val original = line("10", 0.99f, Rect(50, 40, 100, 60))
+    fun `empty PP detector result retries the enlarged crop with ML Kit`() {
+        runBlocking {
+            val page = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888)
+            try {
+                val pp = FakeOcrEngine("pp-ocrv5-test", emptyList())
+                val mlKit = FakeOcrEngine(
+                    "mlkit-crop-fallback",
+                    listOf(TextBlock(Rect(10, 10, 80, 30), "TO", confidence = 0.88f)),
+                )
+                val original = line("10", 0.99f, Rect(50, 40, 100, 60))
 
-            val result = CloserLook(
-                primaryId = "mlkit-primary",
-                secondary = pp,
-                language = "auto",
-                maxPixels = 2_000_000L,
-                timeMs = 5_000L,
-                fallback = mlKit,
-            ).refine(page, listOf(original)) {}
+                val result = CloserLook(
+                    primaryId = "mlkit-primary",
+                    secondary = pp,
+                    language = "auto",
+                    maxPixels = 2_000_000L,
+                    timeMs = 5_000L,
+                    fallback = mlKit,
+                ).refine(page, listOf(original)) {}
 
-            result.single().text shouldBe "TO"
-            pp.calls shouldBe 1
-            mlKit.calls shouldBe 1
-        } finally {
-            page.recycle()
+                result.single().text shouldBe "TO"
+                pp.calls shouldBe 1
+                mlKit.calls shouldBe 1
+            } finally {
+                page.recycle()
+            }
         }
     }
 
