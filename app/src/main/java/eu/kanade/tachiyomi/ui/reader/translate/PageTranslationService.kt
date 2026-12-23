@@ -1669,7 +1669,7 @@ object PageTranslationService {
                     metrics.finalBlocks(
                         translatedBlocks.mapIndexed { index, block ->
                             "#$index [${block.box.left},${block.box.top},${block.box.right},${block.box.bottom}] " +
-                                "\"${block.text.take(40).replace('\n', ' ')}\" => \"${block.translated.take(40).replace('\n', ' ')}\""
+                                "\"${block.original.take(40).replace('\n', ' ')}\" => \"${block.translated.take(40).replace('\n', ' ')}\""
                         },
                     )
                     val timing = metrics.report(
