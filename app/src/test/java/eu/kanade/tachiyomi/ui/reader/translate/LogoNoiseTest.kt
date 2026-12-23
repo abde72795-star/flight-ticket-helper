@@ -16,7 +16,7 @@ class LogoNoiseTest {
                 "Comm" to 0.45f,
                 "BUT AFTER TAKING" to 0.72f,
                 "EL T0ON" to 0.52f,
-                "Comy" to 0.45f,
+                "Com" to 0.45f,
                 "E TOON" to 0.50f,
                 "FLFT0ON" to 0.48f,
                 "Con" to 0.50f,
