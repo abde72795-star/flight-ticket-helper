@@ -1,17 +1,17 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
 import eu.kanade.tachiyomi.network.await
+import kotlinx.coroutines.CancellationException // KMK
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray // KMK
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -26,6 +26,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.net.URLEncoder // KMK
 
 /**
  * No-key public web translation engines. Google and MyMemory accept grouped text;
@@ -33,8 +34,26 @@ import java.io.IOException
  */
 class GoogleWebTranslator(private val client: OkHttpClient) {
 
-    private val deepLMutex = Mutex()
-    private var lastDeepLRequestAt = 0L
+    // KMK -->
+    // DeepL's free endpoint is asked without a fixed pause: it is slowed down only after it asked for that.
+    private val deepLLimiter = Semaphore(DEEPL_PARALLEL)
+
+    @Volatile
+    private var deepLCooldownUntil = 0L
+
+    private suspend fun deepLWaitTurn() {
+        val wait = deepLCooldownUntil - System.currentTimeMillis()
+        if (wait > 0L) delay(wait)
+    }
+
+    /** The pause DeepL asked for (Retry-After, at most 10 s), shared by every caller. */
+    private fun deepLRateLimited(response: okhttp3.Response): Long {
+        val asked = response.header("Retry-After")?.trim()?.toLongOrNull()?.times(1_000L)
+        val pause = (asked ?: DEEPL_RETRY_DELAY_MS).coerceIn(500L, 10_000L)
+        deepLCooldownUntil = System.currentTimeMillis() + pause
+        return pause
+    }
+    // KMK <--
 
     suspend fun translate(texts: List<String>, source: String, target: String): List<String> = translateGoogle(texts, source, target)
 
@@ -122,10 +141,8 @@ class GoogleWebTranslator(private val client: OkHttpClient) {
         }
         if (pieces.isEmpty()) return texts
 
-        return deepLMutex.withLock {
-            val elapsed = System.currentTimeMillis() - lastDeepLRequestAt
-            val wait = DEEPL_PAUSE_MS - elapsed
-            if (lastDeepLRequestAt > 0L && wait > 0L) delay(wait)
+        return deepLLimiter.withPermit { // KMK
+            deepLWaitTurn() // KMK
 
             val payload = buildJsonObject {
                 putJsonArray("text") { pieces.forEach { add(JsonPrimitive(it.text)) } }
@@ -148,9 +165,8 @@ class GoogleWebTranslator(private val client: OkHttpClient) {
                     throw PageTranslationException("Could not reach DeepL website translation", e)
                 }
                 val body = response.use { it.body.string() }
-                lastDeepLRequestAt = System.currentTimeMillis()
                 if (response.code == 429 && attempt == 0) {
-                    delay(DEEPL_RETRY_DELAY_MS)
+                    delay(deepLRateLimited(response)) // KMK
                     continue
                 }
                 if (!response.isSuccessful) {
@@ -183,10 +199,8 @@ class GoogleWebTranslator(private val client: OkHttpClient) {
     }
 
     private suspend fun translateDeepLOne(text: String, source: String, target: String): String =
-        deepLMutex.withLock {
-            val elapsed = System.currentTimeMillis() - lastDeepLRequestAt
-            val wait = DEEPL_PAUSE_MS - elapsed
-            if (lastDeepLRequestAt > 0L && wait > 0L) delay(wait)
+        deepLLimiter.withPermit { // KMK
+            deepLWaitTurn() // KMK
 
             val payload = buildJsonObject {
                 putJsonArray("text") { add(JsonPrimitive(text)) }
@@ -207,9 +221,8 @@ class GoogleWebTranslator(private val client: OkHttpClient) {
                     throw PageTranslationException("Could not reach DeepL web translation", e)
                 }
                 val body = response.use { it.body.string() }
-                lastDeepLRequestAt = System.currentTimeMillis()
                 if (response.code == 429 && attempt == 0) {
-                    delay(DEEPL_RETRY_DELAY_MS)
+                    delay(deepLRateLimited(response)) // KMK
                     continue
                 }
                 if (!response.isSuccessful) {
@@ -217,7 +230,7 @@ class GoogleWebTranslator(private val client: OkHttpClient) {
                 }
                 val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
                     ?: throw PageTranslationException("DeepL returned an unreadable answer")
-                return@withLock root["translations"]?.jsonArray?.singleOrNull()
+                return@withPermit root["translations"]?.jsonArray?.singleOrNull()
                     ?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
                     ?.takeIf { it.isNotBlank() }
                     ?: throw PageTranslationException("DeepL returned an empty or incomplete batch")
@@ -381,6 +394,9 @@ class GoogleWebTranslator(private val client: OkHttpClient) {
 
     private suspend fun translateGoogle(texts: List<String>, source: String, target: String): List<String> {
         if (texts.isEmpty()) return emptyList()
+        // KMK -->
+        translateBatched(texts, source, target)?.let { return it }
+        // KMK <--
         val groups = mutableListOf<List<Int>>()
         var current = mutableListOf<Int>()
         var length = 0
@@ -408,6 +424,132 @@ class GoogleWebTranslator(private val client: OkHttpClient) {
         }
         return output.mapIndexed { index, value -> value ?: texts[index] }
     }
+
+    // KMK -->
+    private val pageApiBreaker = GoogleBatch.Breaker()
+    private val dictBreaker = GoogleBatch.Breaker()
+
+    /** Which Google route answered last ("page-api", "dictionary" or "legacy"); shown in the diagnostics. */
+    @Volatile
+    var lastRoute: String = ""
+        private set
+
+    /**
+     * One request per group of balloons with one answer per balloon: Chrome's page service first, then the
+     * dictionary endpoint. Null when both failed, and the older marker method answers instead.
+     */
+    private suspend fun translateBatched(texts: List<String>, source: String, target: String): List<String>? {
+        val groups = GoogleBatch.groups(texts)
+        if (groups.isEmpty()) return texts
+        askInGroups(pageApiBreaker, texts, groups) { values -> hedge.run { askPageApi(values, source, target) } }
+            ?.let { lastRoute = "page-api"; return it }
+        askInGroups(dictBreaker, texts, groups) { values -> hedge.run { askDictionary(values, source, target) } }
+            ?.let { lastRoute = "dictionary"; return it }
+        lastRoute = "legacy"
+        return null
+    }
+
+    private suspend fun askInGroups(
+        breaker: GoogleBatch.Breaker,
+        texts: List<String>,
+        groups: List<List<Int>>,
+        ask: suspend (List<String>) -> List<String>,
+    ): List<String>? {
+        if (breaker.isOpen()) return null
+        return try {
+            val output = arrayOfNulls<String>(texts.size)
+            val limiter = Semaphore(MAX_PARALLEL)
+            coroutineScope {
+                groups.map { indexes ->
+                    async {
+                        limiter.withPermit {
+                            val answers = ask(indexes.map { texts[it] })
+                            indexes.forEachIndexed { i, original -> output[original] = answers[i] }
+                        }
+                    }
+                }.awaitAll()
+            }
+            breaker.success()
+            output.mapIndexed { index, value -> value ?: texts[index] }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            breaker.failure()
+            null
+        }
+    }
+
+    private suspend fun fetchBody(request: Request): String {
+        val response = try {
+            client.newCall(request).await()
+        } catch (e: IOException) {
+            throw PageTranslationException("Could not reach Google Translate. Check the connection", e)
+        }
+        return response.use {
+            val body = it.body.string()
+            when {
+                it.code == TOO_MANY -> throw PageTranslationException("Google is limiting requests. Try again later")
+                !it.isSuccessful -> throw PageTranslationException("Google Translate error (HTTP ${it.code})")
+            }
+            body
+        }
+    }
+
+    private fun answerText(element: kotlinx.serialization.json.JsonElement?): String? {
+        val primitive = (element as? JsonArray)?.firstOrNull() ?: element
+        return (primitive as? JsonPrimitive)?.takeIf { it.isString }?.content
+    }
+
+    private suspend fun askPageApi(values: List<String>, source: String, target: String): List<String> {
+        val body = buildJsonArray {
+            add(
+                buildJsonArray {
+                    add(buildJsonArray { values.forEach { add(JsonPrimitive(GoogleBatch.escapeHtml(it))) } })
+                    add(JsonPrimitive(code(source)))
+                    add(JsonPrimitive(code(target)))
+                },
+            )
+            add(JsonPrimitive("te_lib"))
+        }.toString().toRequestBody("application/json+protobuf".toMediaType())
+        val request = Request.Builder()
+            .url(GoogleBatch.PAGE_API_URL)
+            .header("User-Agent", GoogleBatch.USER_AGENT)
+            .header("X-Goog-Api-Key", GoogleBatch.PAGE_API_KEY)
+            .post(body)
+            .build()
+        val root = runCatching { Json.parseToJsonElement(fetchBody(request)).jsonArray }.getOrNull()
+            ?: throw PageTranslationException("Google page translation sent an unreadable answer")
+        val answers = root.firstOrNull() as? JsonArray
+        if (answers == null || answers.size != values.size) {
+            throw PageTranslationException("Google page translation returned ${answers?.size} results for ${values.size} texts")
+        }
+        return answers.mapIndexed { index, element ->
+            val text = (element as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?: throw PageTranslationException("Google page translation returned no text for item $index")
+            GoogleBatch.unescapeHtml(text).ifBlank { values[index] }
+        }
+    }
+
+    private suspend fun askDictionary(values: List<String>, source: String, target: String): List<String> {
+        val base = "${GoogleBatch.DICT_URL}?client=dict-chrome-ex&sl=${code(source)}&tl=${code(target)}"
+        val encoded = values.joinToString("") { "&q=" + URLEncoder.encode(it, "UTF-8") }
+        val request = if (base.length + encoded.length <= GoogleBatch.MAX_GET_CHARS) {
+            Request.Builder().url(base + encoded).header("User-Agent", GoogleBatch.USER_AGENT).build()
+        } else {
+            val form = FormBody.Builder().also { builder -> values.forEach { builder.add("q", it) } }.build()
+            Request.Builder().url(base).header("User-Agent", GoogleBatch.USER_AGENT).post(form).build()
+        }
+        val root = runCatching { Json.parseToJsonElement(fetchBody(request)).jsonArray }.getOrNull()
+            ?: throw PageTranslationException("Google sent an unreadable answer")
+        if (root.size != values.size) {
+            throw PageTranslationException("Google returned ${root.size} results for ${values.size} texts")
+        }
+        return root.mapIndexed { index, element ->
+            (answerText(element) ?: throw PageTranslationException("Google returned no text for item $index"))
+                .ifBlank { values[index] }
+        }
+    }
+    // KMK <--
 
     private suspend fun translateGrouped(texts: List<String>, source: String, target: String): List<String>? {
         val markers = texts.indices.map { "ZXQKOMIKKU${it}QXZ" }
@@ -506,6 +648,14 @@ class GoogleWebTranslator(private val client: OkHttpClient) {
                 val detail = root["responseDetails"]?.jsonPrimitive?.contentOrNull
                 throw PageTranslationException(detail ?: "MyMemory free quota or service limit reached")
             }
+            // KMK -->
+            // MyMemory is a shared memory of human translations: for a short text it can answer with an unrelated
+            // sentence somebody once saved ("KISS." -> a pension notice). Its own match score tells those apart.
+            val match = root["responseData"]?.jsonObject?.get("match")?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
+            if (match != null && match < MYMEMORY_MIN_MATCH) {
+                throw PageTranslationException("MyMemory answer is not a reliable match for this text")
+            }
+            // KMK <--
             return root["responseData"]?.jsonObject?.get("translatedText")?.jsonPrimitive?.contentOrNull
                 ?.takeIf { it.isNotBlank() }
                 ?: throw PageTranslationException("MyMemory returned no translated text")
@@ -518,11 +668,12 @@ class GoogleWebTranslator(private val client: OkHttpClient) {
         private const val TOO_MANY = 429
         private const val GOOGLE_MAX_QUERY_CHARS = 3500
         private const val MYMEMORY_MAX_QUERY_BYTES = 450
+        private const val MYMEMORY_MIN_MATCH = 0.5 // KMK
         private const val YANDEX_MAX_QUERY_CHARS = 4500
         private const val REVERSO_MAX_QUERY_CHARS = 4500
         private const val DEEPL_MAX_QUERY_CHARS = 4500
         private const val DEEPL_SITE_MAX_CHARS = 5000
-        private const val DEEPL_PAUSE_MS = 2_000L
+        private const val DEEPL_PARALLEL = 2 // KMK
         private const val DEEPL_RETRY_DELAY_MS = 3_000L
         private const val DEEPL_WEB_URL = "https://oneshot-free.www.deepl.com/v1/translate"
         private const val YANDEX_PAUSE_MS = 750L

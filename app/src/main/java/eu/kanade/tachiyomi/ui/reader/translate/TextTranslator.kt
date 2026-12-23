@@ -77,6 +77,15 @@ class TextTranslator(
 
     private fun online() = effectiveEngine() != TranslationEngine.AI.id
 
+    // KMK -->
+    private fun googleRoute(engine: String): String =
+        if ((engine == TranslationEngine.GOOGLE_WEB.id || engine == TranslationEngine.ONLINE.id) && google.lastRoute.isNotBlank()) {
+            " [${google.lastRoute}]"
+        } else {
+            ""
+        }
+    // KMK <--
+
     suspend fun translate(request: TranslateRequest): TranslateResult {
         if (online()) {
             val selectedEngine = preferences.engine().get()
@@ -120,7 +129,7 @@ class TextTranslator(
                     TranslationEngine.BING_WEB.id -> bing.translate(request.texts, request.source, request.target)
                     TranslationEngine.DEEPL_SITE_WEB.id -> google.translateDeepLSiteWeb(request.texts, request.source, request.target)
                     else -> google.translate(request.texts, request.source, request.target)
-                } to name
+                } to (name + googleRoute(engine)) // KMK
             } catch (e: CancellationException) {
                 throw e
             } catch (primary: Exception) {

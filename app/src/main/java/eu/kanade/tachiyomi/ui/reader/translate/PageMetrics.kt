@@ -88,6 +88,14 @@ internal class PageMetrics(private val now: () -> Long) {
     }
     // KMK <--
 
+    private val finals = ArrayList<String>()
+
+    /** What each block of the finished page says and what was drawn for it, to tell a request fault from a cache or mapping fault. */
+    fun finalBlocks(lines: List<String>) {
+        finals.clear()
+        finals += lines.take(MAX_NOTES)
+    }
+
     /** The last thing the eraser did at one place (erased, or why it skipped), keyed by the place. */
     fun eraser(note: String) {
         if (eraserNotes.size < MAX_NOTES) eraserNotes[note.substringBefore(' ')] = note
@@ -122,6 +130,7 @@ internal class PageMetrics(private val now: () -> Long) {
             "page_done_ms=${now() - started} requests=$requests partial_redraws=$redraws " +
             "translated=$translated/$total heap_mb=$usedMemoryMb native_mb=$nativeMemoryMb" +
             (if (exchanges.isEmpty()) "" else "\nsent_received:\n" + exchanges.joinToString("\n") { "  $it" }) +
+            (if (finals.isEmpty()) "" else "\nfinal_blocks:\n" + finals.joinToString("\n") { "  $it" }) +
             (if (eraserNotes.isEmpty()) "" else "\neraser:\n" + eraserNotes.values.joinToString("\n") { "  $it" }) +
             (if (layoutNotes.isEmpty()) "" else "\nlayout:\n" + layoutNotes.values.joinToString("\n") { "  $it" }) +
             (if (rejections.isEmpty()) "" else "\nrejected_by_gate:\n" + rejections.joinToString("\n") { "  $it" })

@@ -1666,6 +1666,12 @@ object PageTranslationService {
                     }
                     report(job, Status.Done(cached = false)) // KMK
                     // KMK -->
+                    metrics.finalBlocks(
+                        translatedBlocks.mapIndexed { index, block ->
+                            "#$index [${block.box.left},${block.box.top},${block.box.right},${block.box.bottom}] " +
+                                "\"${block.text.take(40).replace('\n', ' ')}\" => \"${block.translated.take(40).replace('\n', ' ')}\""
+                        },
+                    )
                     val timing = metrics.report(
                         translated = translatedBlocks.count { it.translated.isNotBlank() },
                         total = translatedBlocks.size,
