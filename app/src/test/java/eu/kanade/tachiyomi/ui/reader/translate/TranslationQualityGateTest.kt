@@ -78,7 +78,7 @@ class TranslationQualityGateTest {
     @Test
     fun `suspiciously short multi-line Arabic result is rejected as truncated`() {
         val verdict = TranslationQualityGate.inspect(
-            "This is the first complete line\\nAnd this is the second complete line",
+            "This is the first complete line\nAnd this is the second complete line",
             "نعم",
             "ar",
         )

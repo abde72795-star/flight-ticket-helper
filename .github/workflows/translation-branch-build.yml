@@ -24,6 +24,7 @@ on:
       - claude/viewport-first-exp
       - claude/ascent-speed-logic
       - claude/ascent-speed-logic-2
+      - claude/shinpo-translation-reliability
       - ascent/checkmate-ocr-routing
       - ascent/checkmate-ocr-completion
     paths:

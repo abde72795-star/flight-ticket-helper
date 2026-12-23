@@ -77,8 +77,8 @@ object LlmPrompt {
         val pageContext = buildJsonArray { sceneContext.forEach { add(buildJsonObject { put("text", it) }) } }
         val chapterContext = buildJsonArray { context.forEach { (source, translation) -> add(buildJsonObject { put("source", source); put("translation", translation) }) } }
         return buildString {
-            if (sceneContext.isNotEmpty()) append("PAGE SCENE CONTEXT (do not translate): $pageContext\\n\\n")
-            if (context.isNotEmpty()) append("CHAPTER CONTEXT (do not translate): $chapterContext\\n\\n")
+            if (sceneContext.isNotEmpty()) append("PAGE SCENE CONTEXT (do not translate): $pageContext\n\n")
+            if (context.isNotEmpty()) append("CHAPTER CONTEXT (do not translate): $chapterContext\n\n")
             append("TRANSLATE: ${user(texts)}")
         }
     }
