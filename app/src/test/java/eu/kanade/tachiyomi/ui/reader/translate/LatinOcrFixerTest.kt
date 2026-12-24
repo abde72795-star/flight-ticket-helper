@@ -53,13 +53,13 @@ class LatinOcrFixerTest {
             "shen", "was", "an", "accomplice", "when", "the", "li", "family", "tried", "to", "kill",
             "me", "did", "warn", "you", "after", "ward", "that", "wanted", "like", "were", "there",
         )
-        fixWith("SHEN RONG WAS AN ACCOMPLICE", dictionary) shouldBe "SHEN RONG WAS AN ACCOMPLICE"
-        fixWith("SHEN RONG WAS AN ACCOMPLICE. DIDN'T I WARN YOU?", dictionary) shouldBe
+        LatinOcrFixer.fixWith("SHEN RONG WAS AN ACCOMPLICE", dictionary) shouldBe "SHEN RONG WAS AN ACCOMPLICE"
+        LatinOcrFixer.fixWith("SHEN RONG WAS AN ACCOMPLICE. DIDN'T I WARN YOU?", dictionary) shouldBe
             "SHEN RONG WAS AN ACCOMPLICE. DIDN'T I WARN YOU?"
-        fixWith("AFTERWARD WE WERE THERE", dictionary) shouldBe "AFTERWARD WE WERE THERE"
-        fixWith("THATI WANTED TO STAY", dictionary) shouldBe "THAT I WANTED TO STAY"
-        fixWith("LIKEA MAN", dictionary) shouldBe "LIKE A MAN"
-        fixWith("RONG", setOf("rons", "ron")) shouldBe "RONG"
+        LatinOcrFixer.fixWith("AFTERWARD WE WERE THERE", dictionary) shouldBe "AFTERWARD WE WERE THERE"
+        LatinOcrFixer.fixWith("THATI WANTED TO STAY", dictionary) shouldBe "THAT I WANTED TO STAY"
+        LatinOcrFixer.fixWith("LIKEA MAN", dictionary) shouldBe "LIKE A MAN"
+        LatinOcrFixer.fixWith("RONG", setOf("rons", "ron")) shouldBe "RONG"
     }
 
     @Test
