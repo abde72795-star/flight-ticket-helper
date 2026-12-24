@@ -359,9 +359,20 @@ class PaddleOcrEngine(
                     val dictionary = dictionary(recRepo, manga)
                     modelLoadMs += SystemClock.elapsedRealtime() - recogniserLoadStarted
                     val recogniserStarted = SystemClock.elapsedRealtime()
-                    for (box in uncovered) {
-                    for (box in uncovered) {
-                        val (text, confidence) = recognise(rec, bitmap, box, dictionary)
+                    val lines = ArrayList<TextBlock>(uncovered.size)
+                    for ((ordinal, candidate) in uncovered.withIndex()) {
+                        val (candidateIndex, box) = candidate
+                        val (text, confidence) = try {
+                            recognise(rec, bitmap, box, dictionary)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Throwable) {
+                            regionTrace?.add(
+                                "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] " +
+                                    "outcome=recognizer-error remaining_unprocessed=${uncovered.size - ordinal} type=${error.javaClass.simpleName}",
+                            )
+                            throw error
+                        }
                         val clean = text.trim()
                         if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) {
                             regionTrace?.add(
