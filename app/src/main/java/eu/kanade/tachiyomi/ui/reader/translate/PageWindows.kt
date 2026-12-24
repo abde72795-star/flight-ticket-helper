@@ -68,6 +68,18 @@ internal object PageWindows {
         return PaddleOcrMath.orderBlocks(base + added)
     }
 
+    /**
+     * Merge fallback OCR with already-streamed regions. Geometry alone determines duplicates;
+     * low-confidence and short new lines are retained for the normal downstream quality gate.
+     */
+    fun addUnseen(base: List<TextBlock>, extra: List<TextBlock>): List<TextBlock> {
+        val added = extra.filter { line ->
+            line.text.isNotBlank() && base.none { overlaps(it.box, line.box) }
+        }
+        if (added.isEmpty()) return base
+        return PaddleOcrMath.orderBlocks(base + added)
+    }
+
     /** Whether the boxes share at least a third of the smaller one. */
     fun overlaps(a: Rect, b: Rect): Boolean {
         val shared = Rect(a)
