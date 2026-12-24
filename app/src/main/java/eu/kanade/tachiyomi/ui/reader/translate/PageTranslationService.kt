@@ -2593,15 +2593,21 @@ object PageTranslationService {
         onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
     ): RegionReadResult? = coroutineScope {
         val ahead = HashMap<Int, Deferred<List<Rect>?>>()
+        val streamedLines = ArrayList<TextBlock>()
+        val streamProgress: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { read, readDownTo, cleanCut, finalPage ->
+            streamedLines.clear()
+            streamedLines.addAll(read)
+            onSliceCompleted(read, readDownTo, cleanCut, finalPage)
+        }
         try {
-            readRegions(this, ahead, bitmap, source, level, engine, sureThreshold, betweenRegions, onSliceCompleted)
+            readRegions(this, ahead, bitmap, source, level, engine, sureThreshold, betweenRegions, streamProgress)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             currentCoroutineContext()[OcrRegionDiagnosticsCollector]?.add(
                 "fallback=full-page reason=region_pipeline_exception type=${error.javaClass.simpleName} message=${error.message.orEmpty().replace('\n', ' ').take(120)}",
             )
-            null
+            if (streamedLines.isEmpty()) null else RegionReadResult(streamedLines.toList(), 0, complete = false)
         } finally {
             ahead.values.forEach { it.cancel() }
         }
@@ -2658,9 +2664,12 @@ object PageTranslationService {
         var detectedAnyBox = false
         var index = nextStrip(-1)
         fun traceDeferredCandidates(outcome: String) {
+            val readAreas = lines.map { it.box.toArea() }
             RegionPlanner.deduplicateBoxes(candidates).forEachIndexed { candidateIndex, box ->
+                val alreadyRead = OcrRecovery.unresolved(listOf(box.toArea()), readAreas).isEmpty()
+                val finalOutcome = if (alreadyRead) "read-before-full-page-fallback" else outcome
                 regionDiagnostics?.add(
-                    "detected_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] outcome=$outcome",
+                    "detected_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] outcome=$finalOutcome",
                 )
             }
         }
