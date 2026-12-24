@@ -20,14 +20,15 @@ class LatinOcrFixerTest {
     @Test
     fun `look-alike letters of a caps font are repaired`() {
         fix("WE ARE GOING THRDUGH DIFFICULT TIMEB") shouldBe "WE ARE GOING THROUGH DIFFICULT TIMES"
-        fix("CHOGE TO GTAY FAITHFUL TO DUR FREE-TO-READ POLICH.") shouldBe "CHOSE TO STAY FAITHFUL TO OUR FREE-TO-READ POLICY."
+        // G/S is ambiguous in names and longer words; safe dictionary repairs still run on other tokens.
+        fix("CHOGE TO GTAY FAITHFUL TO DUR FREE-TO-READ POLICH.") shouldBe "CHOGE TO GTAY FAITHFUL TO OUR FREE-TO-READ POLICY."
         fix("NECEBBARY") shouldBe "NECESSARY"
         fix("DNLH ENDUGH TO PAH") shouldBe "ONLY ENOUGH TO PAY"
         fix("BADLH, ITG BIMPLH") shouldBe "SADLY, ITS SIMPLY"
         fix("EBLAPED FRDM") shouldBe "ESCAPED FROM"
         fix("EARLB ALCEBS") shouldBe "EARLY ACCESS"
         fix("WHO I9 BEHIND") shouldBe "WHO IS BEHIND"
-        fix("STATISTICG MUGELF") shouldBe "STATISTICS MYSELF"
+        fix("STATISTICG MUGELF") shouldBe "STATISTICG MUGELF"
         fix("TRANSITIDNED") shouldBe "TRANSITIONED"
     }
 
@@ -44,6 +45,21 @@ class LatinOcrFixerTest {
         fix("DEmonicscAns") shouldBe "DEmonicscAns"
         fix("discord.gg/eGQ26r82UT") shouldBe "discord.gg/eGQ26r82UT"
         fix("2026") shouldBe "2026"
+    }
+
+    @Test
+    fun `names contractions compounds and glued pronouns are handled conservatively`() {
+        val dictionary = setOf(
+            "shen", "was", "an", "accomplice", "when", "the", "li", "family", "tried", "to", "kill",
+            "me", "did", "warn", "you", "after", "ward", "that", "wanted", "like", "were", "there",
+        )
+        fixWith("SHEN RONG WAS AN ACCOMPLICE", dictionary) shouldBe "SHEN RONG WAS AN ACCOMPLICE"
+        fixWith("SHEN RONG WAS AN ACCOMPLICE. DIDN'T I WARN YOU?", dictionary) shouldBe
+            "SHEN RONG WAS AN ACCOMPLICE. DIDN'T I WARN YOU?"
+        fixWith("AFTERWARD WE WERE THERE", dictionary) shouldBe "AFTERWARD WE WERE THERE"
+        fixWith("THATI WANTED TO STAY", dictionary) shouldBe "THAT I WANTED TO STAY"
+        fixWith("LIKEA MAN", dictionary) shouldBe "LIKE A MAN"
+        fixWith("RONG", setOf("rons", "ron")) shouldBe "RONG"
     }
 
     @Test

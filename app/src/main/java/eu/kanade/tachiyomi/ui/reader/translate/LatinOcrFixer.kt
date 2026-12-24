@@ -7,10 +7,10 @@ import uy.kohesive.injekt.api.get
 import kotlin.math.max
 
 /**
- * Repairs the letters OCR confuses in the all-caps lettering of scanlation notes and comics
- * (S read as G or B, O as D, Y as H, C as L or E, L as U, ...). A word is changed only when it is
- * not an English word and swapping its look-alike letters turns it into one, so names and correct
- * words are never touched. Without the bundled word list nothing changes.
+ * Repairs high-confidence OCR confusions in all-caps lettering. Ambiguous G/S substitutions are
+ * restricted to short, common words; longer G-containing tokens are preserved because they are often
+ * character or place names. Apostrophe contractions and known compounds are never rewritten or split.
+ * Without the bundled word list nothing changes.
  */
 internal object LatinOcrFixer {
 
@@ -44,7 +44,12 @@ internal object LatinOcrFixer {
     private val TWO_LETTER = setOf(
         "of", "to", "in", "it", "is", "be", "as", "at", "so", "we", "he", "by", "or", "on", "do", "if",
         "me", "my", "up", "an", "go", "no", "us", "am", "oh", "ok", "hi", "ah", "eh", "uh", "ha", "ya",
+        // Common two-letter transliterations used as manga character names.
+        "li", "xu", "yu", "wu", "lu", "qi", "ye", "ma", "bo", "su", "jo", "xi",
     )
+
+    internal fun isCommonTwoLetterWord(token: String): Boolean =
+        token.length == 2 && token.all(Char::isLetter) && token.lowercase() in TWO_LETTER
 
     private const val MAX_CHANGES = 3
     private const val MAX_CANDIDATES = 512
@@ -136,6 +141,14 @@ internal object LatinOcrFixer {
     private const val MIN_SPLIT = 7
     private const val SPLIT_RANK = 6_000
     private const val MIN_RESPELL = 5
+    private val PROTECTED_COMPOUNDS = setOf(
+        "afterward", "afterwards", "another", "anyone", "anybody", "anywhere", "already", "almost",
+        "although", "because", "cannot", "everyone", "everybody", "everything", "everywhere",
+        "himself", "herself", "itself", "meanwhile", "nevertheless", "nobody", "nothing", "outside",
+        "inside", "ourselves", "somebody", "someone", "something", "somewhere", "themselves",
+        "thereafter", "therefore", "throughout", "together", "tomorrow", "tonight", "whatever",
+        "whenever", "wherever", "without", "within", "yourself",
+    )
     private const val MIN_RESPELL_EDIT = 6
     private const val DOMINANCE = 4
 
@@ -198,9 +211,20 @@ internal object LatinOcrFixer {
     private fun mendWord(word: String, dictionary: Set<String>, ranks: Map<String, Int>): String {
         val lower = word.lowercase()
         if (word.length < MIN_RESPELL || isWord(lower, dictionary) || isKnownForm(lower, dictionary)) return word
+        if (lower in PROTECTED_COMPOUNDS) return word
         contraction(word)?.let { return it }
+        splitTrailingPronoun(word, dictionary)?.let { return it }
         splitRunOn(word, dictionary, ranks)?.let { return it }
         return respell(word, dictionary, ranks) ?: word
+    }
+
+    /** "THATI" is "THAT I", and "LIKEA" is "LIKE A"; real words are protected above. */
+    private fun splitTrailingPronoun(word: String, dictionary: Set<String>): String? {
+        if (word.length < 5) return null
+        val suffix = word.last().uppercaseChar()
+        if (suffix != 'I' && suffix != 'A') return null
+        val head = word.dropLast(1)
+        return head.takeIf { it.length >= 3 && isWord(it.lowercase(), dictionary) }?.let { "$it $suffix" }
     }
 
     /** "MIGHTVE" is "MIGHT'VE". */
@@ -230,7 +254,11 @@ internal object LatinOcrFixer {
         val lower = word.lowercase()
         val found = LinkedHashSet<String>()
         fun consider(candidate: String) {
-            if (candidate.length >= 4 && (isWord(candidate, dictionary) || isKnownForm(candidate, dictionary))) {
+            if (
+                candidate.length >= 4 &&
+                !usesAmbiguousGToS(word, candidate) &&
+                (isWord(candidate, dictionary) || isKnownForm(candidate, dictionary))
+            ) {
                 found += candidate
             }
         }
@@ -274,24 +302,37 @@ internal object LatinOcrFixer {
     }
     // KMK <--
 
-    private val TOKEN = Regex("[A-Za-z0-9/]+")
+    // Keep contractions as one token; otherwise a D/O substitution can corrupt "DIDN'T".
+    private val TOKEN = Regex("[A-Za-z0-9/]+(?:['’][A-Za-z0-9/]+)*")
     private val WORD = Regex("[A-Za-z]+")
     private const val ENGLISH_SHARE = 0.4f
 
     internal fun fixToken(token: String, dictionary: Set<String>): String {
         if (token.length < 2 || token.none(Char::isLetter)) return token
+        // Apostrophes and slashes identify contractions, links or codes, not isolated English words.
+        if (token.any { !it.isLetterOrDigit() }) return token
         // Only lettering in capitals is repaired; mixed-case words are names, links or handles.
         if (token.any(Char::isLowerCase)) return token
-        if (token.all { it.isDigit() || it == '/' }) return token
-        if (isWord(token.lowercase(), dictionary) && token.none { it.isDigit() || it == '/' }) return token
-        val places = token.indices.filter { LOOKALIKES.containsKey(token[it]) }
+        if (isWord(token.lowercase(), dictionary)) return token
+        // G/S is ambiguous in names. Do not change G in longer unknown tokens.
+        val places = token.indices.filter {
+            LOOKALIKES.containsKey(token[it]) && (token[it] != 'G' || token.length <= 3)
+        }
         if (places.isEmpty()) return token
         val chars = token.toCharArray()
-        // Fewest changes win: one look-alike swapped, then two, then three.
         for (limit in 1..MAX_CHANGES) {
-            searchLimited(chars, places, dictionary, limit)?.let { return it }
+            val candidate = searchLimited(chars, places, dictionary, limit) ?: continue
+            if (usesAmbiguousGToS(token, candidate) && candidate.lowercase() !in SHORT_G_TO_S_WORDS) continue
+            return candidate
         }
         return token
+    }
+
+    private val SHORT_G_TO_S_WORDS = setOf("its", "yes", "was", "has", "his", "she", "see", "say", "got", "get")
+
+    private fun usesAmbiguousGToS(original: String, candidate: String): Boolean {
+        if (original.length != candidate.length) return false
+        return original.indices.any { original[it] == 'G' && candidate[it] == 'S' }
     }
 
     /**

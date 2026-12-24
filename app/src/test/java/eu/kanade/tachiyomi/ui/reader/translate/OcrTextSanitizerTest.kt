@@ -39,6 +39,13 @@ class OcrTextSanitizerTest {
     }
 
     @Test
+    fun misreadDoubleMComWatermarkIsRemovedWithoutChangingDialogue() {
+        OcrTextSanitizer.clean("WA.COMM") shouldBe ""
+        OcrTextSanitizer.clean("HELLO WA.COMM") shouldBe "HELLO"
+        OcrTextSanitizer.clean("THE COMMISSION IS HERE") shouldBe "THE COMMISSION IS HERE"
+    }
+
+    @Test
     fun wordsThatOnlyContainComAreKept() {
         OcrTextSanitizer.clean("COME HERE") shouldBe "COME HERE"
         OcrTextSanitizer.clean("COMING SOON") shouldBe "COMING SOON"

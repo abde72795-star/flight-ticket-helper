@@ -59,6 +59,17 @@ internal object OcrPostProcessor {
             return isSafeRawCandidate(text, left, top, right, bottom, pageWidth, pageHeight)
         }
         val configuredThreshold = confidenceThresholdPercent.coerceIn(0, 100) / 100f
+        // A two-letter Latin hallucination such as "TY" at 0.40 must not be translated as a real bubble.
+        val shortLatin = text.trim().trim { it in ".,!?;:\"'()[]{}“”‘’" }
+        if (
+            profile.script == CandidateScript.LATIN &&
+            shortLatin.length == 2 &&
+            shortLatin.all(Char::isLetter) &&
+            (confidence == null || !confidence.isFinite() || confidence < UncertainTextDetector.SHORT_LATIN_CONFIDENCE) &&
+            !LatinOcrFixer.isCommonTwoLetterWord(shortLatin)
+        ) {
+            return false
+        }
         val letterCount = text.count(Char::isLetter)
         val wordCount = text.trim().split(Regex("\\s+")).count { it.any(Char::isLetter) }
         val textHeightFloor = maxOf(3f, minOf(pageWidth, pageHeight) * 0.0045f)

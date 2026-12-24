@@ -143,6 +143,27 @@ class OcrPostProcessorTest {
     }
 
     @Test
+    fun `unknown weak two-letter Latin fragments are rejected while dialogue and names survive`() {
+        fun accepted(text: String, confidence: Float?) = OcrPostProcessor.isAcceptedCandidate(
+            text = text, left = 10, top = 10, right = 60, bottom = 30,
+            pageWidth = 100, pageHeight = 1000, confidence = confidence,
+            confidenceThresholdPercent = 0, backgroundIsClean = { true },
+        )
+
+        accepted("TY", 0.40f) shouldBe false
+        accepted("TY", 0.70f) shouldBe true
+        accepted("NO", 0.40f) shouldBe true
+        accepted("TO", 0.40f) shouldBe true
+        accepted("OK", 0.40f) shouldBe true
+        accepted("LI", 0.40f) shouldBe true
+        accepted("XU", 0.40f) shouldBe true
+        accepted("yes", 0.40f) shouldBe true
+        accepted("boss", 0.40f) shouldBe true
+        accepted("I SEE", 0.40f) shouldBe true
+        accepted("TY", null) shouldBe false
+    }
+
+    @Test
     fun `short text with weak recognition confidence is still rejected`() {
         OcrPostProcessor.isValidCandidate(
             text = "HELLO", left = 0, top = 10, right = 950, bottom = 20,

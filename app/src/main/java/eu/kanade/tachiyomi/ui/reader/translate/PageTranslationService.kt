@@ -389,7 +389,7 @@ object PageTranslationService {
             )
 
             report(manualJob, Status.Working(running.value, Status.Stage.TRANSLATING)) // KMK
-            val textToTranslate = LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(text), source)
+            val textToTranslate = prepareTranslationText(text, source)
             val wantsVision = preferences.engine().get() == TranslationEngine.AI.id &&
                 preferences.visionEnabled().get()
             val translated = if (!wantsVision) {
@@ -1174,31 +1174,41 @@ object PageTranslationService {
                                     val windowed = recogniseByWindows(bitmap, ocrLanguage, readLevel, readEngine, sureThreshold, yieldGate)
                                     lines = PageWindows.addMissed(lines, windowed)
                                 }
-                                // The closer look: Japanese, Korean and Chinese lines the first reading is unsure of are read
-                                // again, larger, by PP-OCR. Balanced does it on ML Kit's readings; careful also on PP-OCR's own
-                                // ("read again at a larger size where it is not sure"). The fastest level never does.
+                                // Balanced/Careful re-read uncertain dialogue with an independent engine. Fastest
+                                // keeps its one-pass path except for weak two-letter Latin reads, capped at two crops.
                                 val closerEngine = accurateRetranslate || readEngine === mlKitOcr || readEngine === ascentAutoOcr ||
                                     (readLevel >= OCR_LEVEL_ACCURATE && (readEngine === paddleOcr || readEngine === paddleMangaOcr))
-                                if (readLevel >= 1 && preferences.ocrCloserLook().get() && closerEngine) {
+                                val closerLookEnabled = preferences.ocrCloserLook().get()
+                                val fastShortLatinRetry = readLevel == OCR_LEVEL_FAST && closerLookEnabled &&
+                                    (readEngine === mlKitOcr || readEngine === ascentAutoOcr) && lines.any { line ->
+                                        UncertainTextDetector.scriptOf(line, ocrLanguage) == Script.LATIN &&
+                                            line.text.count(Char::isLetter) == 2 &&
+                                            (line.confidence == null || !line.confidence.isFinite() ||
+                                                line.confidence < UncertainTextDetector.SHORT_LATIN_CONFIDENCE)
+                                    }
+                                if (
+                                    (readLevel >= 1 && closerLookEnabled && closerEngine) ||
+                                    fastShortLatinRetry
+                                ) {
                                     val closerManga = OcrLanguageProfiles.prefersManga(ocrLanguage, lines)
                                     val closerLatin = !closerManga && OcrLanguageProfiles.prefersLatin(ocrLanguage, lines) &&
                                         (readEngine === mlKitOcr || readEngine === ascentAutoOcr)
                                     val closerLanguage = OcrLanguageProfiles.recognitionLanguage(ocrLanguage, lines)
                                     val closer = CloserLook(
                                         primaryId = readEngine.id,
-                                        secondary = when {
+                                        secondary = if (fastShortLatinRetry) mlKitOcr else when {
                                             closerManga && readEngine !== paddleMangaOcr -> paddleMangaOcr
                                             closerLatin -> paddleOcrV5
                                             else -> paddleSmallOcr
                                         },
                                         language = closerLanguage,
                                         maxPixels = maxOcrRegionPixels,
-                                        // If the PP secondary detector finds no boxes, retry the same crop with ML Kit.
-                                        fallback = mlKitOcr,
-                                        timeMs = if (accurateRetranslate) {
-                                            Long.MAX_VALUE
-                                        } else {
-                                            CLOSER_LOOK_MS[readLevel.coerceIn(0, 2)]
+                                        maxRegions = if (fastShortLatinRetry) 2 else CloserLook.MAX_REGIONS,
+                                        fallback = if (fastShortLatinRetry) null else mlKitOcr,
+                                        timeMs = when {
+                                            accurateRetranslate -> Long.MAX_VALUE
+                                            fastShortLatinRetry -> FAST_SHORT_CLOSER_LOOK_MS
+                                            else -> CLOSER_LOOK_MS[readLevel.coerceIn(0, 2)]
                                         },
                                     )
                                     lines = closer.refine(bitmap, lines, yieldGate)
@@ -1329,11 +1339,10 @@ object PageTranslationService {
                             pageReport += "\n== TRANSLATION INPUT (${blocks.size}) ==\n" +
                                 blocks.mapIndexed { index, block ->
                                     val sourceForBlock = blockSources[index]
-                                    val requestText = LatinOcrFixer.fix(
-                                        PaddleOcrMath.normalizeForTranslation(block.text),
-                                        sourceForBlock,
-                                    )
+                                    val normalizedText = PaddleOcrMath.normalizeForTranslation(block.text)
+                                    val requestText = prepareTranslationText(block.text, sourceForBlock)
                                     "[$index] source=$sourceForBlock chars=${requestText.length} " +
+                                        "source_repaired=${requestText != normalizedText} " +
                                         "text=${requestText.replace("\n", " / ").take(1200)}\n"
                                 }.joinToString("")
                         }
@@ -1523,7 +1532,7 @@ object PageTranslationService {
                                 ensureVisiblePage(publishStatus, priority)
                                 val pendingBlocks = indexes.map { blocks[it] }
                                 val pendingTexts = pendingBlocks.map {
-                                    LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(it.text), blockSource)
+                                    prepareTranslationText(it.text, blockSource)
                                 }
                                 val outcome = translateAll(
                                     bitmap = page,
@@ -1910,6 +1919,10 @@ object PageTranslationService {
     private fun selectBlocks(bitmap: Bitmap, grouped: List<TextBlock>): List<TextBlock> =
         OcrTextSanitizer.filter(joinCaptionColumns(bitmap, joinTightColumns(filterOcr(bitmap, grouped))))
 
+    /** One source-text preparation path shared by diagnostics, early reads and final provider requests. */
+    private fun prepareTranslationText(text: String, sourceLanguage: String): String =
+        LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(text), sourceLanguage)
+
     /**
      * Translates and draws full batches from the part of the page already read, while OCR reads the rest.
      * The drawing goes on a copy, so OCR keeps reading the untouched page. Any failure only ends the early
@@ -1971,7 +1984,7 @@ object PageTranslationService {
                     val run = allowed.takeWhile { assignments.getValue(it) == blockSource }
                         .map { waiting[it] }
                     val texts = run.map {
-                        LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(it.text), blockSource)
+                        prepareTranslationText(it.text, blockSource)
                     }
                     val count = ProgressiveReading.readyCount(
                         texts,
@@ -3265,6 +3278,7 @@ object PageTranslationService {
     private const val LOSSLESS_MAX_PIXELS = 12_000_000L // KMK
 
     private const val OCR_LEVEL_FAST = 0 // KMK
+    private const val FAST_SHORT_CLOSER_LOOK_MS = 900L
     private val CLOSER_LOOK_MS = longArrayOf(0L, 1_500L, 2_500L) // KMK: balanced and careful, per page
     private const val MAX_EARLY_PIXELS = 16_000_000L // KMK: a second page bitmap of at most 64 MiB
     private const val OCR_LEVEL_ACCURATE = 2 // KMK

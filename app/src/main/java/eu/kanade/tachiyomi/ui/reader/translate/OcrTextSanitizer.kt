@@ -6,7 +6,7 @@ internal object OcrTextSanitizer {
         """(?i)\b(?:read\s+first\s+at|read\s+more\s+at|read\s+online\s+at)\b[^\r\n]*""",
     )
     private val urls = Regex(
-        """(?i)(?:https?://|www\.)[^\s]+|\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|info|xyz|site|online|app|me)\b(?:/[^\s]*)?""",
+        """(?i)(?:https?://|www\.)[^\s]+|\b(?:[a-z0-9-]+\.)+(?:com|comm|net|org|io|co|info|xyz|site|online|app|me)\b(?:/[^\s]*)?""",
     )
     private val whitespace = Regex("""\s+""")
 

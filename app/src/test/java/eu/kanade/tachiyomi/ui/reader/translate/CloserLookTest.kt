@@ -59,6 +59,14 @@ class CloserLookTest {
     }
 
     @Test
+    fun weakTwoLetterLatinFragmentCanBeReplacedByAConfidentExpandedCropRead() {
+        val original = line("TY", 0.40f)
+        OcrResultResolver.decide(original, "WHAT?!", 0.80f, Script.LATIN) shouldBe CloserLookDecision.TAKEN
+        OcrResultResolver.decide(original, "TY", 0.40f, Script.LATIN) shouldBe CloserLookDecision.AGREED
+        OcrResultResolver.decide(original, "WHAT?!", 0.70f, Script.LATIN) shouldBe CloserLookDecision.KEPT
+    }
+
+    @Test
     fun `the crop stops halfway through the gap to a neighbour on the same row`() {
         val box = Rect(100, 100, 200, 130)
         val neighbour = Rect(210, 102, 310, 128)

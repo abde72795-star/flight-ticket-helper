@@ -33,7 +33,7 @@ internal object UncertainTextDetector {
     }
 
     /** Why [line] is read again; empty means it stands. */
-    private const val SHORT_LATIN_CONFIDENCE = 0.55f
+    const val SHORT_LATIN_CONFIDENCE = 0.55f
 
     fun reasons(line: TextBlock, language: String): List<String> {
         val text = line.text
@@ -295,6 +295,7 @@ internal object OcrResultResolver {
     /** A Japanese second reading is also taken when it is clearly surer than the first and says nearly the same. */
     const val JAPANESE_GAIN = 0.15f
     const val JAPANESE_SURE = 0.65f
+    const val SHORT_LATIN_RECOVERY_CONFIDENCE = 0.75f
 
     /** Share of the longer text that the two readings have in common, in order. */
     fun similarity(a: String, b: String): Float {
@@ -316,8 +317,14 @@ internal object OcrResultResolver {
         if (candidate.isNullOrBlank()) return CloserLookDecision.KEPT
         if (plain(candidate) == plain(original.text)) return CloserLookDecision.AGREED
         if (!fitsScript(candidate, script)) return CloserLookDecision.KEPT
-        if (confidence < TAKE_CONFIDENCE) {
-            val before = original.confidence ?: 0f
+        val originalConfidence = original.confidence
+        val recoverWeakShortLatin = script == Script.LATIN &&
+            original.text.count(Char::isLetter) == 2 &&
+            (originalConfidence == null || !originalConfidence.isFinite() || originalConfidence < UncertainTextDetector.SHORT_LATIN_CONFIDENCE) &&
+            candidate.count(Char::isLetter) >= 3 &&
+            confidence >= SHORT_LATIN_RECOVERY_CONFIDENCE
+        if (confidence < TAKE_CONFIDENCE && !recoverWeakShortLatin) {
+            val before = originalConfidence ?: 0f
             val surer = script == Script.JAPANESE && confidence >= JAPANESE_SURE &&
                 confidence - before >= JAPANESE_GAIN && similarity(original.text, candidate) >= 0.5f
             if (!surer) return CloserLookDecision.KEPT
