@@ -2470,7 +2470,7 @@ object PageTranslationService {
         // Whole-page FAST remains one pass. Detector-guided regions retry only when their own
         // known candidate boxes prove that the crop recogniser returned a partial result.
         if (level == OCR_LEVEL_FAST && coverageGap == null) return firstRaw
-        if (level == OCR_LEVEL_FAST && firstCoverageGap == 0) return firstRaw
+        if (level == OCR_LEVEL_FAST && first.isNotEmpty() && firstCoverageGap == 0) return firstRaw
         val retryUncertain = level >= 1
         val retryEngine = if (engine === paddleTinyQuickOcr) {
             if (OcrLanguageProfiles.prefersManga(source, firstRaw)) paddleMangaOcr else paddleOcr
