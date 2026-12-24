@@ -115,7 +115,7 @@ class OcrRegionDiagnosticsCollector(
     private val enabled: Boolean,
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<OcrRegionDiagnosticsCollector> {
-        private const val MAX_EVENTS = 320
+        private const val MAX_EVENTS = 2048
         private const val MAX_EVENT_LENGTH = 240
     }
 
