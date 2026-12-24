@@ -149,10 +149,23 @@ internal object TextRegionExtractor {
     private const val MAX_ENLARGE = 3f
 
     /** Half a letter along the reading direction and 2 pixels across, so no stroke is clipped. */
-    fun area(line: TextBlock, others: List<Rect>, pageWidth: Int, pageHeight: Int): Rect? {
+    fun area(
+        line: TextBlock,
+        others: List<Rect>,
+        pageWidth: Int,
+        pageHeight: Int,
+        expandShortLatin: Boolean = false,
+    ): Rect? {
         val box = line.box
         val vertical = line.verticalSource || box.height() > box.width() * 1.4f
-        val room = ((if (vertical) box.width() else box.height()) * 0.5f).roundToInt()
+        val defaultRoom = ((if (vertical) box.width() else box.height()) * 0.5f).roundToInt()
+        // A two-letter OCR fragment may be only the tail of a longer word ("TY" from "WHAT?!").
+        // Read substantially more horizontal context, then let trim() stop at neighbouring lines.
+        val room = if (expandShortLatin && !vertical) {
+            max(defaultRoom, (box.width() * 1.25f).roundToInt())
+        } else {
+            defaultRoom
+        }
         val grown = if (vertical) {
             Rect(box.left - 2, box.top - room, box.right + 2, box.bottom + room)
         } else {
@@ -412,7 +425,15 @@ internal class CloserLook(
                 var crop: TextCrop? = null
                 var dropped = false
                 val entry: CloserLookEntry = try {
-                    val area = TextRegionExtractor.area(line, boxes, page.width, page.height) ?: continue
+                    val expandShortLatin = UncertainTextDetector.scriptOf(line, language) == Script.LATIN &&
+                        line.text.count(Char::isLetter) == 2
+                    val area = TextRegionExtractor.area(
+                        line,
+                        boxes,
+                        page.width,
+                        page.height,
+                        expandShortLatin = expandShortLatin,
+                    ) ?: continue
                     crop = TextRegionExtractor.extract(page, area, line.box, maxPixels)
                     // A line tilted by 4 to 50 degrees is turned level first; its places then mean nothing on the
                     // page, so only its words and confidence are used and the line keeps its own box.

@@ -70,6 +70,31 @@ class CloserLookTest {
     }
 
     @Test
+    fun weakTwoLetterLatinReadsGetMoreHorizontalContextWithoutCrossingNeighbourRows() {
+        val box = Rect(100, 100, 150, 130)
+        val alone = TextRegionExtractor.area(
+            line("TY", box = box),
+            listOf(box),
+            1000,
+            1000,
+            expandShortLatin = true,
+        )!!
+        alone.left shouldBe 37
+        alone.right shouldBe 213
+        alone.top shouldBe 98
+
+        val neighbour = Rect(220, 102, 270, 128)
+        val bounded = TextRegionExtractor.area(
+            line("TY", box = box),
+            listOf(box, neighbour),
+            1000,
+            1000,
+            expandShortLatin = true,
+        )!!
+        bounded.right shouldBe (150 + 220 + 1) / 2
+    }
+
+    @Test
     fun `the crop stops halfway through the gap to a neighbour on the same row`() {
         val box = Rect(100, 100, 200, 130)
         val neighbour = Rect(210, 102, 310, 128)
