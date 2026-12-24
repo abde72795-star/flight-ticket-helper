@@ -41,7 +41,7 @@ internal object OcrRecovery {
     const val MAX_ENLARGE = 6f
     private const val ATTEMPT_STEP = 0.5f
     private const val MIN_SHARE = 0.25f
-    private const val MIN_VERTICAL_OVERLAP = 0.55f
+    private const val MIN_VERTICAL_OVERLAP = 0.45f
     private const val MAX_LINE_HEIGHT_RATIO = 2.2f
     private const val MAX_VERTICAL_LINE_GAP = 1.4f
 

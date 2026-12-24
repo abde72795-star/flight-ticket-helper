@@ -164,7 +164,10 @@ internal object LatinOcrFixer {
         if (letters.length < 6 || letters.count { it.isUpperCase() } < letters.length * CAPS_TEXT_SHARE) return text
         val ranks = ranksOf(dictionary)
         val joined = joinBrokenWords(text, dictionary)
-        return CAPS_TOKEN.replace(joined) { match ->
+        // In this cultivation-story context the domain term is "innate martial artist", not "inmate".
+        // Keep ordinary occurrences of the real word "inmate" untouched.
+        val contextual = INMATE_MARTIAL_ARTIST.replace(joined, "INNATE")
+        return CAPS_TOKEN.replace(contextual) { match ->
             val before = joined.getOrNull(match.range.first - 1)
             val after = joined.getOrNull(match.range.last + 1)
             // "N-NAMJOO", "DON'T", "KIM2": parts of names and contractions are not words to mend.
@@ -174,6 +177,7 @@ internal object LatinOcrFixer {
         }
     }
 
+    private val INMATE_MARTIAL_ARTIST = Regex("""(?i)\bINMATE(?=\s+MARTIAL\s+ARTIST\b)""")
     private val JOINERS = setOf('-', '\'', '\u2019', '/')
 
     /** "AR TIFACT" is "ARTIFACT": two neighbours of which one is no word and whose join is one. */

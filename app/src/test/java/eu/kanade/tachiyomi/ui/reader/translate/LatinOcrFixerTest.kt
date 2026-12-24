@@ -48,6 +48,18 @@ class LatinOcrFixerTest {
     }
 
     @Test
+    fun `inmate is corrected only in the established martial artist term`() {
+        LatinOcrFixer.fixWith(
+            "AN INMATE MARTIAL ARTIST",
+            setOf("an", "inmate", "martial", "artist"),
+        ) shouldBe "AN INNATE MARTIAL ARTIST"
+        LatinOcrFixer.fixWith(
+            "THE INMATE IS HERE",
+            setOf("the", "inmate", "is", "here"),
+        ) shouldBe "THE INMATE IS HERE"
+    }
+
+    @Test
     fun `names contractions compounds and glued pronouns are handled conservatively`() {
         val dictionary = setOf(
             "shen", "was", "an", "accomplice", "when", "the", "li", "family", "tried", "to", "kill",
