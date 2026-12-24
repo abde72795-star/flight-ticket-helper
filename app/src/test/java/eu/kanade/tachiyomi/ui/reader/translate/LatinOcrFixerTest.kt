@@ -60,6 +60,7 @@ class LatinOcrFixerTest {
         LatinOcrFixer.fixWith("THATI WANTED TO STAY", dictionary) shouldBe "THAT I WANTED TO STAY"
         LatinOcrFixer.fixWith("LIKEA MAN", dictionary) shouldBe "LIKE A MAN"
         LatinOcrFixer.fixWith("RONG", setOf("rons", "ron")) shouldBe "RONG"
+        LatinOcrFixer.fixWith("CHOGE", setOf("choke", "chose")) shouldBe "CHOGE"
     }
 
     @Test

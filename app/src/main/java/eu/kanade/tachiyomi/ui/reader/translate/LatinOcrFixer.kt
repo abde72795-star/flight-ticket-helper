@@ -256,7 +256,7 @@ internal object LatinOcrFixer {
         fun consider(candidate: String) {
             if (
                 candidate.length >= 4 &&
-                !usesAmbiguousGToS(word, candidate) &&
+                !changesGPosition(word, candidate) &&
                 (isWord(candidate, dictionary) || isKnownForm(candidate, dictionary))
             ) {
                 found += candidate
@@ -334,6 +334,14 @@ internal object LatinOcrFixer {
         if (original.length != candidate.length) return false
         return original.indices.any {
             original[it].uppercaseChar() == 'G' && candidate[it].uppercaseChar() == 'S'
+        }
+    }
+
+    /** Unknown Latin tokens with G are often romanized names; spelling guesses must not replace that letter. */
+    private fun changesGPosition(original: String, candidate: String): Boolean {
+        if (original.length != candidate.length) return false
+        return original.indices.any {
+            original[it].uppercaseChar() == 'G' && candidate[it].uppercaseChar() != 'G'
         }
     }
 
