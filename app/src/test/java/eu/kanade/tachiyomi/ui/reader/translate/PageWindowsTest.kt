@@ -41,5 +41,14 @@ class PageWindowsTest {
         val weak = TextBlock(Rect(0, 200, 100, 220), "weak", confidence = 0.3f)
         PageWindows.addMissed(listOf(known), listOf(same, missed, weak)).map { it.text }.toSet() shouldBe setOf("known", "missed")
     }
+
+    @Test
+    fun `fallback merge retains a new short low-confidence line but removes a repeated line`() {
+        val known = TextBlock(Rect(0, 0, 100, 20), "known", confidence = 0.9f)
+        val repeated = TextBlock(Rect(2, 2, 98, 20), "known again", confidence = 0.99f)
+        val shortWeak = TextBlock(Rect(0, 100, 50, 120), "I", confidence = 0.2f)
+        val merged = PageWindows.addUnseen(listOf(known), listOf(repeated, shortWeak))
+        merged.map { it.text }.toSet() shouldBe setOf("known", "I")
+    }
 }
 // KMK <--
