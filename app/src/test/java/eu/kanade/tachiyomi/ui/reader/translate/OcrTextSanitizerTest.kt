@@ -54,6 +54,39 @@ class OcrTextSanitizerTest {
     }
 
     @Test
+    fun scanSiteAndRecruitmentWatermarksAreRemovedWithoutDroppingDialogue() {
+        OcrTextSanitizer.clean("Discover more chaptersS on QUMANHWACOM") shouldBe ""
+        OcrTextSanitizer.clean("qIMANHWAGOM") shouldBe ""
+        OcrTextSanitizer.clean("ODSCORD.68/shayRtvEy") shouldBe ""
+        OcrTextSanitizer.clean("READ AT ONCE!") shouldBe "READ AT ONCE!"
+        OcrTextSanitizer.clean("READ AT") shouldBe "READ AT"
+        OcrTextSanitizer.clean("WE ARE\nRECRUITING\nJAPANESE TRANSLATORS") shouldBe ""
+        OcrTextSanitizer.clean("FATHER, PLEASE DON'T PANIC.\nTHE SHEN FAMILY IS STRONG.") shouldBe
+            "FATHER, PLEASE DON'T PANIC. THE SHEN FAMILY IS STRONG."
+        OcrTextSanitizer.clean("WE ARE GOING TO THE FAMILY HEAD.") shouldBe
+            "WE ARE GOING TO THE FAMILY HEAD."
+        OcrTextSanitizer.filter(
+            listOf(
+                TextBlock(Rect(270, 8999, 559, 9069), "READ AT"),
+                TextBlock(Rect(154, 9072, 698, 9154), "MANGAMOB.COM"),
+            ),
+        ) shouldBe emptyList()
+        OcrTextSanitizer.filter(
+            listOf(
+                TextBlock(Rect(520, 8505, 605, 8536), "WE ARE"),
+                TextBlock(Rect(417, 8532, 673, 8577), "RECRUITING"),
+            ),
+        ) shouldBe emptyList()
+    }
+
+    @Test
+    fun advertisingFooterTyposAreRemovedButCommonDialogueSurvives() {
+        OcrTextSanitizer.clean("-WEARE WATING YO0") shouldBe ""
+        OcrTextSanitizer.clean("RTL 18-28 KOREAN TRANSLATORS") shouldBe ""
+        OcrTextSanitizer.clean("WE ARE WAITING FOR YOU") shouldBe "WE ARE WAITING FOR YOU"
+    }
+
+    @Test
     fun misreadSiteSuffixesAreDropped() {
         OcrTextSanitizer.clean("IMANGA.CON") shouldBe ""
         OcrTextSanitizer.clean("QIMANGA.GOM") shouldBe ""
