@@ -48,7 +48,7 @@ internal object OcrRecovery {
     /** Fast keeps only a light recovery; balanced adds a Latin model; accurate compares two engines. */
     fun budgetFor(level: Int): Budget = when {
         level <= 0 -> Budget(8, 1, 2.5f, latinModel = false, secondEngine = false, timeMs = 3_000L)
-        level == 1 -> Budget(8, 2, 3f, latinModel = true, secondEngine = false, timeMs = 2_500L)
+        level == 1 -> Budget(12, 2, 3f, latinModel = true, secondEngine = false, timeMs = 4_000L)
         else -> Budget(16, 3, 3.5f, latinModel = true, secondEngine = true, timeMs = 5_000L)
     }
 

@@ -70,13 +70,13 @@ class OcrTextSanitizerTest {
                 TextBlock(Rect(270, 8999, 559, 9069), "READ AT"),
                 TextBlock(Rect(154, 9072, 698, 9154), "MANGAMOB.COM"),
             ),
-        ) shouldBe emptyList()
+        ).map { it.text } shouldBe emptyList()
         OcrTextSanitizer.filter(
             listOf(
                 TextBlock(Rect(520, 8505, 605, 8536), "WE ARE"),
                 TextBlock(Rect(417, 8532, 673, 8577), "RECRUITING"),
             ),
-        ) shouldBe emptyList()
+        ).map { it.text } shouldBe emptyList()
     }
 
     @Test

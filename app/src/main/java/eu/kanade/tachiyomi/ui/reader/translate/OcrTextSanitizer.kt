@@ -32,6 +32,9 @@ internal object OcrTextSanitizer {
     private val compactManhwaDomain = Regex(
         """(?i)^\s*[a-z0-9-]*(?:manga|manhwa|mangamob|webtoon|comic)[a-z0-9-]*(?:com|comm|con|gom|net|org)\s*$""",
     )
+    private val explicitWebsiteDomain = Regex(
+        """(?i)\b[a-z0-9-]*(?:manga|manhwa|mangamob|webtoon|comic)[a-z0-9-]*\.(?:com|net|org)\b""",
+    )
     private val standaloneReadAt = Regex("""(?i)^\s*read\s+at\s*$""")
     private val standaloneWeAre = Regex("""(?i)^\s*we\s+are\s*$""")
     private val recruitmentHeader = Regex("""(?is)\bwe\s+are\s*(?:/\s*)?recruiting\b""")
@@ -44,7 +47,8 @@ internal object OcrTextSanitizer {
 
     private fun isWebsiteSignal(text: String): Boolean =
         urls.containsMatchIn(text) || misreadCom.containsMatchIn(text) ||
-            compactManhwaDomain.matches(text) || comWord.containsMatchIn(text)
+            explicitWebsiteDomain.containsMatchIn(text) || compactManhwaDomain.matches(text) ||
+            comWord.containsMatchIn(text)
 
     fun clean(text: String): String {
         val withoutZeroWidth = text.replace('\u200B', ' ').replace('\uFEFF', ' ')
@@ -74,8 +78,10 @@ internal object OcrTextSanitizer {
                     val other = blocks[otherIndex]
                     val horizontalOverlap = minOf(block.box.right, other.box.right) - maxOf(block.box.left, other.box.left)
                     val verticalGap = maxOf(0, maxOf(block.box.top, other.box.top) - minOf(block.box.bottom, other.box.bottom))
+                    val blockHeight = block.box.bottom - block.box.top
+                    val otherHeight = other.box.bottom - other.box.top
                     val near = horizontalOverlap > 0 &&
-                        verticalGap <= maxOf(120, maxOf(block.box.height(), other.box.height()) * 2)
+                        verticalGap <= maxOf(120, maxOf(blockHeight, otherHeight) * 2)
                     near && isWebsiteSignal(other.text)
                 }
                 // "WE ARE" is removed only when a nearby OCR block identifies a recruitment banner.
@@ -84,8 +90,10 @@ internal object OcrTextSanitizer {
                         val other = blocks[otherIndex]
                         val horizontalOverlap = minOf(block.box.right, other.box.right) - maxOf(block.box.left, other.box.left)
                         val verticalGap = maxOf(0, maxOf(block.box.top, other.box.top) - minOf(block.box.bottom, other.box.bottom))
+                        val blockHeight = block.box.bottom - block.box.top
+                        val otherHeight = other.box.bottom - other.box.top
                         val near = horizontalOverlap > 0 &&
-                            verticalGap <= maxOf(120, maxOf(block.box.height(), other.box.height()) * 2)
+                            verticalGap <= maxOf(120, maxOf(blockHeight, otherHeight) * 2)
                         near && recruitmentSignal.containsMatchIn(other.text)
                     }
                 }
