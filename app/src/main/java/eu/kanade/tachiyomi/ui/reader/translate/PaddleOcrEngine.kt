@@ -321,12 +321,22 @@ class PaddleOcrEngine(
                             Bitmap.createBitmap(bitmap, 0, stripTop, bitmap.width, stripHeight)
                         }
                         try {
-                            val stripBoxes = detect(
-                                det,
-                                strip,
-                                confidenceThresholdPercent().coerceIn(0, 100) / 100f,
-                                sensitivity, // KMK
-                            )
+                            val stripBoxes = try {
+                                detect(
+                                    det,
+                                    strip,
+                                    confidenceThresholdPercent().coerceIn(0, 100) / 100f,
+                                    sensitivity, // KMK
+                                )
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Throwable) {
+                                regionTrace?.add(
+                                    "auto_strip=$stripIndex top=$stripTop height=$stripHeight outcome=detector-error " +
+                                        "type=${error.javaClass.simpleName} fallback=full-page",
+                                )
+                                throw error
+                            }
                             regionTrace?.add(
                                 "auto_strip=$stripIndex top=$stripTop height=$stripHeight detector_boxes=${stripBoxes.size}",
                             )
@@ -411,6 +421,9 @@ class PaddleOcrEngine(
                     val lines = ArrayList<TextBlock>(uncovered.size)
                     for ((ordinal, candidate) in uncovered.withIndex()) {
                         val (candidateIndex, box) = candidate
+                        regionTrace?.add(
+                            "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] state=sent-to-pp-recognizer",
+                        )
                         val (text, confidence) = try {
                             recognise(rec, bitmap, box, dictionary)
                         } catch (error: CancellationException) {
