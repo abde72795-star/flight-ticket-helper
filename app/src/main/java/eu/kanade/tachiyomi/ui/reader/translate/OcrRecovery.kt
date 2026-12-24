@@ -60,6 +60,10 @@ internal object OcrRecovery {
         }
     }
 
+    /** A detector pass is complete only when it found candidates and every candidate has a reading. */
+    fun isComplete(candidates: List<Area>, read: List<Area>): Boolean =
+        candidates.isNotEmpty() && unresolved(candidates, read).isEmpty()
+
     /** Every [suspect] region plus the [missing] ones, without repeats, within [budget]. */
     fun plan(missing: List<Area>, suspect: List<Area>, budget: Budget): List<Area> {
         val all = ArrayList<Area>()
