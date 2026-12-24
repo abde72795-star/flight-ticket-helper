@@ -114,7 +114,10 @@ class OcrRunDiagnosticsCollector : AbstractCoroutineContextElement(Key) {
 class OcrRegionDiagnosticsCollector(
     private val enabled: Boolean,
 ) : AbstractCoroutineContextElement(Key) {
-    companion object Key : CoroutineContext.Key<OcrRegionDiagnosticsCollector>
+    companion object Key : CoroutineContext.Key<OcrRegionDiagnosticsCollector> {
+        private const val MAX_EVENTS = 320
+        private const val MAX_EVENT_LENGTH = 240
+    }
 
     private val events = ArrayList<String>()
     private var truncated = false
@@ -135,10 +138,6 @@ class OcrRegionDiagnosticsCollector(
         events.joinToString("\n") + if (truncated) "\ntrace_truncated=true" else ""
     }
 
-    private companion object Limits {
-        const val MAX_EVENTS = 320
-        const val MAX_EVENT_LENGTH = 240
-    }
 }
 
 /**
