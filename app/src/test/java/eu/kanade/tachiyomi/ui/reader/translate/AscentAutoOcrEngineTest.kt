@@ -323,7 +323,7 @@ class AscentAutoOcrEngineTest {
 
     @Test
     fun shortNewPPReadingAtTheOCRShortTextFloorIsNotDiscarded() {
-        val shortLine = block(1, 1, "boss", confidence = 0.36f)
+        val shortLine = block(1, 1, "boss", confidence = 0.42f)
         val merged = DoubtedReading.merge(
             confident = emptyList(),
             doubted = emptyList(),

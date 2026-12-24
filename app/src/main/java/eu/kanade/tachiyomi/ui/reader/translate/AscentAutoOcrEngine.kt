@@ -260,7 +260,7 @@ internal object DoubtedReading {
     private const val REPLACE_CONFIDENCE = 0.50f
 
     /** PP-OCR's reading of a place ML Kit left empty is added at this confidence. */
-    private const val ADD_CONFIDENCE = 0.35f
+    private const val ADD_CONFIDENCE = 0.40f
 
     private const val STRAY_SYMBOLS = "$&@#%^*=+<>|~`_{}[]\\/"
 
