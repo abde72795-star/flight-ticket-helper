@@ -1142,7 +1142,7 @@ object PageTranslationService {
                                 }
                                 val byRegions = regionResult?.takeIf { it.complete }?.lines
                                 // A page that would be read in one call is cut where no text crosses, to be translated early.
-                                if (regionResult == null && progressive) cuts = bandCuts(bitmap, ocrLanguage)
+                                if (byRegions == null && progressive) cuts = bandCuts(bitmap, ocrLanguage)
                                 // KMK -->
                                 // Closer look: only the doubtful lines are cut from the original page and read again by
                                 // an independent engine; the better reading is kept. Off at the fastest level.
@@ -2581,8 +2581,8 @@ object PageTranslationService {
     // Region-first reading. Auto's PP detector locates lines across the page in native-resolution strips.
     // RegionPlanner joins them into regions; each region is cropped with a margin, enlarged for small
     // lettering and read by the selected engine. Keep lines only when their centre is inside the region,
-    // so overlapping crops never read a line twice. If the locator cannot run or finds nothing, the
-    // caller reads the whole page instead. Returns the recognised lines and region count.
+    // so overlapping crops never read a line twice. If the locator cannot run, finds nothing, or leaves unread candidates, the
+    // caller falls back to a whole-page read. Returns the recognised lines and region count.
     private suspend fun recogniseByRegions(
         bitmap: Bitmap,
         source: String,
