@@ -205,7 +205,7 @@ class PaddleOcrEngine(
         var quickKept = 0
         var rereads = 0
         // KMK <--
-        for (box in boxes.take(MAX_LINES)) {
+        for (box in boxes) {
             // KMK -->
             var (text, confidence) = if (cascade && !quickFirst) {
                 full?.let { recognise(it.first, bitmap, box, it.second) } ?: recognise(rec, bitmap, box, dictionary)
@@ -261,7 +261,7 @@ class PaddleOcrEngine(
             detectorMs = detectorMs,
             recogniserMs = SystemClock.elapsedRealtime() - recogniserStarted,
             detectedBoxes = boxes.size,
-            recogniserBoxes = boxes.take(MAX_LINES).size,
+            recogniserBoxes = boxes.size,
             recognisedBlocks = ordered.size,
             partialPass = false,
         )
@@ -315,10 +315,22 @@ class PaddleOcrEngine(
                         sensitivity, // KMK
                     )
                     val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
-                    val uncovered = candidates.asSequence()
-                        .filterNot { isCoveredByExisting(it, alreadyRead) }
-                        .take(MAX_LINES)
-                        .toList()
+                    val regionTrace = currentCoroutineContext()[OcrRegionDiagnosticsCollector]
+                    val uncovered = ArrayList<Pair<Int, PaddleOcrMath.Box>>()
+                    var coveredByMlKit = 0
+                    candidates.forEachIndexed { candidateIndex, candidate ->
+                        if (isCoveredByExisting(candidate, alreadyRead)) {
+                            coveredByMlKit++
+                            regionTrace?.add(
+                                "auto_candidate=${candidateIndex + 1} box=[${candidate.left},${candidate.top},${candidate.right},${candidate.bottom}] outcome=already-covered-by-mlkit",
+                            )
+                        } else {
+                            uncovered += candidateIndex to candidate
+                        }
+                    }
+                    regionTrace?.add(
+                        "auto_detection detected=${candidates.size} covered_by_mlkit=$coveredByMlKit uncovered=${uncovered.size} mlkit_lines=${alreadyRead.size}",
+                    )
                     if (uncovered.isEmpty()) {
                         latestOcrDiagnostics = OcrRunDiagnostics(
                             engineId = id,
@@ -347,11 +359,16 @@ class PaddleOcrEngine(
                     val dictionary = dictionary(recRepo, manga)
                     modelLoadMs += SystemClock.elapsedRealtime() - recogniserLoadStarted
                     val recogniserStarted = SystemClock.elapsedRealtime()
-                    val lines = ArrayList<TextBlock>(uncovered.size)
+                    for (box in uncovered) {
                     for (box in uncovered) {
                         val (text, confidence) = recognise(rec, bitmap, box, dictionary)
                         val clean = text.trim()
-                        if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) continue
+                        if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) {
+                            regionTrace?.add(
+                                "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] outcome=recognizer-empty-or-symbol-only",
+                            )
+                            continue
+                        }
                         val outline = TextGeometry.cornersFromBounds(
                             box.left.toFloat(),
                             box.top.toFloat(),
@@ -365,6 +382,10 @@ class PaddleOcrEngine(
                             confidence = confidence,
                             angle = TextGeometry.angleOf(outline),
                             corners = outline,
+                        )
+                        regionTrace?.add(
+                            "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] " +
+                                "outcome=recognized chars=${clean.length} confidence=${confidence ?: -1f}",
                         )
                     }
                     val ordered = PaddleOcrMath.orderBlocks(lines)
