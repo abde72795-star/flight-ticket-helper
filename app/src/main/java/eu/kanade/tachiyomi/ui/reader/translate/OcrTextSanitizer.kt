@@ -45,10 +45,18 @@ internal object OcrTextSanitizer {
     private fun isPromotionalLine(line: String): Boolean =
         compactManhwaDomain.matches(line) || promotionalWatermarks.any { it.matches(line) }
 
-    private fun isWebsiteSignal(text: String): Boolean =
-        urls.containsMatchIn(text) || misreadCom.containsMatchIn(text) ||
-            explicitWebsiteDomain.containsMatchIn(text) || compactManhwaDomain.matches(text) ||
-            comWord.containsMatchIn(text)
+    private fun isWebsiteSignal(text: String): Boolean {
+        val value = text.trim()
+        val host = value.substringBeforeLast('.', "")
+        val suffix = value.substringAfterLast('.', "").lowercase()
+        val knownComicDomain = suffix in setOf("com", "net", "org") &&
+            listOf("manga", "manhwa", "mangamob", "webtoon", "comic").any { token ->
+                host.contains(token, ignoreCase = true)
+            }
+        return urls.containsMatchIn(value) || misreadCom.containsMatchIn(value) ||
+            explicitWebsiteDomain.containsMatchIn(value) || compactManhwaDomain.matches(value) ||
+            comWord.containsMatchIn(value) || knownComicDomain
+    }
 
     fun clean(text: String): String {
         val withoutZeroWidth = text.replace('\u200B', ' ').replace('\uFEFF', ' ')
@@ -80,8 +88,11 @@ internal object OcrTextSanitizer {
                     val verticalGap = maxOf(0, maxOf(block.box.top, other.box.top) - minOf(block.box.bottom, other.box.bottom))
                     val blockHeight = block.box.bottom - block.box.top
                     val otherHeight = other.box.bottom - other.box.top
-                    val near = horizontalOverlap > 0 &&
-                        verticalGap <= maxOf(120, maxOf(blockHeight, otherHeight) * 2)
+                    val adjacentInReadingOrder = otherIndex == index + 1
+                    val near = adjacentInReadingOrder || (
+                        horizontalOverlap > 0 &&
+                            verticalGap <= maxOf(120, maxOf(blockHeight, otherHeight) * 2)
+                        )
                     near && isWebsiteSignal(other.text)
                 }
                 // "WE ARE" is removed only when a nearby OCR block identifies a recruitment banner.
@@ -92,8 +103,11 @@ internal object OcrTextSanitizer {
                         val verticalGap = maxOf(0, maxOf(block.box.top, other.box.top) - minOf(block.box.bottom, other.box.bottom))
                         val blockHeight = block.box.bottom - block.box.top
                         val otherHeight = other.box.bottom - other.box.top
-                        val near = horizontalOverlap > 0 &&
-                            verticalGap <= maxOf(120, maxOf(blockHeight, otherHeight) * 2)
+                        val adjacentInReadingOrder = otherIndex == index + 1
+                        val near = adjacentInReadingOrder || (
+                            horizontalOverlap > 0 &&
+                                verticalGap <= maxOf(120, maxOf(blockHeight, otherHeight) * 2)
+                            )
                         near && recruitmentSignal.containsMatchIn(other.text)
                     }
                 }
