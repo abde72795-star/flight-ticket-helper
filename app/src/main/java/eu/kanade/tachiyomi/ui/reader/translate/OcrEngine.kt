@@ -44,11 +44,20 @@ data class OcrRunDiagnostics(
     val recognisedBlocks: Int,
     val partialPass: Boolean,
 ) {
-    fun asReportLine(): String =
-        "profile=$profile lang=$language detector=$detectorRepository recogniser=$recogniserRepository " +
+    fun asReportLine(): String {
+        val detectorOnly = recogniserRepository == "not-run"
+        val stage = if (detectorOnly) "detector-only" else "detector+recogniser"
+        val recognition = when {
+            detectorOnly -> "not-run"
+            recognisedBlocks == 0 && recogniserBoxes > 0 -> "completed-empty"
+            else -> "completed"
+        }
+        return "stage=$stage recognition=$recognition profile=$profile lang=$language " +
+            "detector=$detectorRepository recogniser=$recogniserRepository " +
             "size=${imageWidth}x$imageHeight model_load=${modelLoadMs}ms detector=${detectorMs}ms " +
             "recogniser=${recogniserMs}ms boxes=$detectedBoxes recognised_boxes=$recogniserBoxes " +
             "blocks=$recognisedBlocks partial=$partialPass"
+    }
 }
 
 /**
@@ -99,6 +108,37 @@ class OcrRunDiagnosticsCollector : AbstractCoroutineContextElement(Key) {
     }
 
     fun snapshot(): List<OcrRunDiagnostics> = synchronized(entries) { entries.toList() }
+}
+
+/** Bounded, page-scoped lifecycle trace for detector boxes and their region-recognition outcome. */
+class OcrRegionDiagnosticsCollector(
+    private val enabled: Boolean,
+) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<OcrRegionDiagnosticsCollector>
+
+    private val events = ArrayList<String>()
+    private var truncated = false
+
+    fun add(event: String) {
+        if (!enabled) return
+        synchronized(events) {
+            if (events.size < MAX_EVENTS) {
+                events += event.replace('\n', ' ').take(MAX_EVENT_LENGTH)
+            } else {
+                truncated = true
+            }
+        }
+    }
+
+    fun report(): String = synchronized(events) {
+        if (events.isEmpty()) return@synchronized ""
+        events.joinToString("\n") + if (truncated) "\ntrace_truncated=true" else ""
+    }
+
+    private companion object Limits {
+        const val MAX_EVENTS = 320
+        const val MAX_EVENT_LENGTH = 240
+    }
 }
 
 /**
