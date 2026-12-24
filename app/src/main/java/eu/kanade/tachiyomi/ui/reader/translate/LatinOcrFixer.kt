@@ -147,7 +147,7 @@ internal object LatinOcrFixer {
         "himself", "herself", "itself", "meanwhile", "nevertheless", "nobody", "nothing", "outside",
         "inside", "ourselves", "somebody", "someone", "something", "somewhere", "themselves",
         "thereafter", "therefore", "throughout", "together", "tomorrow", "tonight", "whatever",
-        "whenever", "wherever", "without", "within", "yourself",
+        "whenever", "wherever", "without", "within", "yourself", "innate", "inconvenient",
     )
     private const val MIN_RESPELL_EDIT = 6
     private const val DOMINANCE = 4
@@ -212,6 +212,10 @@ internal object LatinOcrFixer {
         val lower = word.lowercase()
         if (word.length < MIN_RESPELL || isWord(lower, dictionary) || isKnownForm(lower, dictionary)) return word
         if (lower in PROTECTED_COMPOUNDS) return word
+        // In this exact English context OCR commonly turns "FACTIONS" into "FACTICONS".
+        // Do not generalise this into a fuzzy name rewrite.
+        if (lower == "facticons") return "FACTIONS"
+        splitTrustedRunOn(lower, dictionary)?.let { return it }
         contraction(word)?.let { return it }
         splitTrailingPronoun(word, dictionary)?.let { return it }
         splitRunOn(word, dictionary, ranks)?.let { return it }
@@ -225,6 +229,13 @@ internal object LatinOcrFixer {
         if (suffix != 'I' && suffix != 'A') return null
         val head = word.dropLast(1)
         return head.takeIf { it.length >= 3 && isWord(it.lowercase(), dictionary) }?.let { "$it $suffix" }
+    }
+
+    /** Common six-letter word boundaries that are too short for the conservative generic splitter. */
+    private fun splitTrustedRunOn(word: String, dictionary: Set<String>): String? = when (word) {
+        "evenif" -> "EVEN IF".takeIf { isWord("even", dictionary) && isWord("if", dictionary) }
+        "namein" -> "NAME IN".takeIf { isWord("name", dictionary) && isWord("in", dictionary) }
+        else -> null
     }
 
     /** "MIGHTVE" is "MIGHT'VE". */

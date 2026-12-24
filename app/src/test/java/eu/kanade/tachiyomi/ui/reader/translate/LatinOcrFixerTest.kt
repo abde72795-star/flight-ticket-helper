@@ -61,6 +61,30 @@ class LatinOcrFixerTest {
         LatinOcrFixer.fixWith("LIKEA MAN", dictionary) shouldBe "LIKE A MAN"
         LatinOcrFixer.fixWith("RONG", setOf("rons", "ron")) shouldBe "RONG"
         LatinOcrFixer.fixWith("CHOGE", setOf("choke", "chose")) shouldBe "CHOGE"
+        LatinOcrFixer.fixWith("INNATE MARTIAL ARTIST", setOf("martial", "artist")) shouldBe
+            "INNATE MARTIAL ARTIST"
+        LatinOcrFixer.fixWith(
+            "IT'S QUITE INCONVENIENT FOR OUTSIDERS LIKE ME.",
+            setOf("it", "quite", "for", "outsiders", "like", "me"),
+        ) shouldBe "IT'S QUITE INCONVENIENT FOR OUTSIDERS LIKE ME."
+        LatinOcrFixer.fixWith(
+            "ONLY MAJOR FACTICONS HAVE IT",
+            setOf("only", "major", "have", "it", "factions"),
+        ) shouldBe "ONLY MAJOR FACTIONS HAVE IT"
+    }
+
+    @Test
+    fun commonDialogueWordBoundariesAreRestoredWithoutChangingProtectedWords() {
+        LatinOcrFixer.fixWith("IT'S JUSTA BROKEN ARM", setOf("it", "just", "broken", "arm")) shouldBe
+            "IT'S JUST A BROKEN ARM"
+        LatinOcrFixer.fixWith(
+            "EVENIF THE SHEN FAMILY IS STRONG",
+            setOf("even", "if", "the", "shen", "family", "is", "strong"),
+        ) shouldBe "EVEN IF THE SHEN FAMILY IS STRONG"
+        LatinOcrFixer.fixWith(
+            "GET YOUR NAMEIN THE CREDITS",
+            setOf("get", "your", "name", "in", "the", "credits"),
+        ) shouldBe "GET YOUR NAME IN THE CREDITS"
     }
 
     @Test
