@@ -41,10 +41,13 @@ internal object OcrRecovery {
     const val MAX_ENLARGE = 6f
     private const val ATTEMPT_STEP = 0.5f
     private const val MIN_SHARE = 0.25f
+    private const val MIN_VERTICAL_OVERLAP = 0.55f
+    private const val MAX_LINE_HEIGHT_RATIO = 2.2f
+    private const val MAX_VERTICAL_LINE_GAP = 1.4f
 
     /** Fast keeps only a light recovery; balanced adds a Latin model; accurate compares two engines. */
     fun budgetFor(level: Int): Budget = when {
-        level <= 0 -> Budget(3, 1, 2.5f, latinModel = false, secondEngine = false, timeMs = 1_000L)
+        level <= 0 -> Budget(8, 1, 2.5f, latinModel = false, secondEngine = false, timeMs = 3_000L)
         level == 1 -> Budget(8, 2, 3f, latinModel = true, secondEngine = false, timeMs = 2_500L)
         else -> Budget(16, 3, 3.5f, latinModel = true, secondEngine = true, timeMs = 5_000L)
     }
@@ -63,6 +66,53 @@ internal object OcrRecovery {
     /** A detector pass is complete only when it found candidates and every candidate has a reading. */
     fun isComplete(candidates: List<Area>, read: List<Area>): Boolean =
         candidates.isNotEmpty() && unresolved(candidates, read).isEmpty()
+
+    /**
+     * Merge vertically stacked detector lines into one retry crop. Horizontal-only neighbours
+     * remain separate so two adjacent bubbles are never fused by recovery.
+     */
+    fun groupVerticalLines(areas: List<Area>): List<Area> {
+        val boxes = areas.filter { it.width >= 3 && it.height >= 3 }
+            .sortedWith(compareBy({ it.top }, { it.left }, { it.bottom }, { it.right }))
+        if (boxes.size < 2) return boxes
+
+        val parent = IntArray(boxes.size) { it }
+        fun find(index: Int): Int {
+            var current = index
+            while (parent[current] != current) {
+                parent[current] = parent[parent[current]]
+                current = parent[current]
+            }
+            return current
+        }
+        for (i in boxes.indices) {
+            for (j in i + 1 until boxes.size) {
+                val first = boxes[i]
+                val second = boxes[j]
+                val overlapX = min(first.right, second.right) - max(first.left, second.left)
+                val overlapShare = overlapX.toFloat() / min(first.width, second.width).coerceAtLeast(1)
+                val verticalGap = max(0, max(first.top, second.top) - min(first.bottom, second.bottom))
+                val shortHeight = min(first.height, second.height).coerceAtLeast(1)
+                val heightRatio = max(first.height, second.height).toFloat() / shortHeight
+                if (
+                    overlapShare >= MIN_VERTICAL_OVERLAP &&
+                    heightRatio <= MAX_LINE_HEIGHT_RATIO &&
+                    verticalGap <= shortHeight * MAX_VERTICAL_LINE_GAP
+                ) {
+                    parent[find(i)] = find(j)
+                }
+            }
+        }
+        return boxes.indices.groupBy(::find).values.map { indexes ->
+            val members = indexes.map(boxes::get)
+            Area(
+                members.minOf { it.left },
+                members.minOf { it.top },
+                members.maxOf { it.right },
+                members.maxOf { it.bottom },
+            )
+        }.sortedWith(compareBy({ it.top }, { it.left }))
+    }
 
     /** Every [suspect] region plus the [missing] ones, without repeats, within [budget]. */
     fun plan(missing: List<Area>, suspect: List<Area>, budget: Budget): List<Area> {

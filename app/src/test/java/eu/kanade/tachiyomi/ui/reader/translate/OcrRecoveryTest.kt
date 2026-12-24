@@ -51,6 +51,43 @@ class OcrRecoveryTest {
     }
 
     @Test
+    fun `stacked missing lines become one retry crop and adjacent bubbles remain separate`() {
+        val firstBubble = listOf(
+            area(120, 100, 300, 128),
+            area(95, 132, 325, 160),
+            area(90, 164, 330, 192),
+            area(112, 196, 308, 224),
+            area(130, 228, 290, 256),
+        )
+        val adjacentBubble = listOf(
+            area(350, 100, 520, 128),
+            area(360, 132, 510, 160),
+        )
+
+        val groups = OcrRecovery.groupVerticalLines(firstBubble + adjacentBubble)
+
+        groups.size shouldBe 2
+        groups[0].left shouldBe 90
+        groups[0].top shouldBe 100
+        groups[0].right shouldBe 330
+        groups[0].bottom shouldBe 256
+        groups[1].left shouldBe 350
+        groups[1].top shouldBe 100
+        groups[1].right shouldBe 520
+        groups[1].bottom shouldBe 160
+    }
+
+    @Test
+    fun `partial horizontal overlap does not merge neighbouring bubbles`() {
+        val first = area(100, 100, 300, 128)
+        val neighbour = area(220, 132, 420, 160)
+
+        val groups = OcrRecovery.groupVerticalLines(listOf(first, neighbour))
+
+        groups.size shouldBe 2
+    }
+
+    @Test
     fun `the plan joins missing and doubtful regions without repeats within the budget`() {
         val region = area(10, 10, 60, 40)
         val plan = OcrRecovery.plan(listOf(region), listOf(area(12, 12, 58, 38), area(200, 200, 260, 240)), OcrRecovery.budgetFor(0))

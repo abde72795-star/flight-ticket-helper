@@ -2458,6 +2458,7 @@ object PageTranslationService {
         sureThreshold: Float = if (level >= OCR_LEVEL_ACCURATE) 0.97f else 0.85f,
         onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> }, // KMK
         cuts: List<Int> = emptyList(), // KMK
+        coverageGap: ((List<TextBlock>) -> Int)? = null,
         betweenStrips: suspend () -> Unit,
     ): List<TextBlock> {
         // KMK -->
@@ -2465,10 +2466,11 @@ object PageTranslationService {
         // KMK <--
         val firstRaw = recogniseTall(bitmap, source, engine, betweenStrips, onSliceCompleted, cuts)
         val first = filterOcr(bitmap, firstRaw)
-        // KMK -->
-        // FASTEST is one pass. Balanced and careful reread uncertain local OCR; Tiny Quick escalates
-        // to the full V6 recogniser instead of repeating the lightweight detector.
-        if (level == OCR_LEVEL_FAST) return firstRaw
+        val firstCoverageGap = coverageGap?.invoke(firstRaw)?.coerceAtLeast(0) ?: 0
+        // Whole-page FAST remains one pass. Detector-guided regions retry only when their own
+        // known candidate boxes prove that the crop recogniser returned a partial result.
+        if (level == OCR_LEVEL_FAST && coverageGap == null) return firstRaw
+        if (level == OCR_LEVEL_FAST && firstCoverageGap == 0) return firstRaw
         val retryUncertain = level >= 1
         val retryEngine = if (engine === paddleTinyQuickOcr) {
             if (OcrLanguageProfiles.prefersManga(source, firstRaw)) paddleMangaOcr else paddleOcr
@@ -2477,14 +2479,15 @@ object PageTranslationService {
         }
         val needsConfidenceRetry = retryUncertain && needsConfidenceRetry(firstRaw, sureThreshold)
         // KMK <--
-        if (first.isNotEmpty() && !needsConfidenceRetry) return firstRaw
+        if (first.isNotEmpty() && !needsConfidenceRetry && firstCoverageGap == 0) return firstRaw
         var bestRaw = firstRaw
         var bestFiltered = first
         var bestScore = ocrQualityScore(first)
+        var bestCoverageGap = firstCoverageGap
 
-        // A weak result from any engine gets one bounded contrast retry. Engines without
-        // confidence metadata retry only when they return no text; manual engine selection stays authoritative.
-        val shouldTryEnhanced = first.isEmpty() || needsConfidenceRetry
+        // A weak result gets a bounded contrast retry. Regional reads also retry partial coverage
+        // in FAST mode; whole-page FAST keeps its existing one-pass behaviour.
+        val shouldTryEnhanced = first.isEmpty() || needsConfidenceRetry || firstCoverageGap > 0
         if (shouldTryEnhanced) {
             val enhanced = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
             try {
@@ -2501,10 +2504,12 @@ object PageTranslationService {
                 val raw = recogniseTall(enhanced, source, retryEngine)
                 val filtered = filterOcr(bitmap, raw)
                 val score = ocrQualityScore(filtered)
-                if (score > bestScore + 0.015f) {
+                val gap = coverageGap?.invoke(raw)?.coerceAtLeast(0) ?: 0
+                if (gap < bestCoverageGap || (gap == bestCoverageGap && score > bestScore + 0.015f)) {
                     bestRaw = raw
                     bestFiltered = filtered
                     bestScore = score
+                    bestCoverageGap = gap
                 }
             } finally {
                 enhanced.recycle()
@@ -2517,7 +2522,13 @@ object PageTranslationService {
             val desiredFactor = if (bitmap.width < 900 || bitmap.height < 900) 1.5f else 1.2f
             val safeFactor = kotlin.math.sqrt(MAX_RETRY_PIXELS.toDouble() / pixelCount.toDouble()).toFloat()
             val factor = min(desiredFactor, safeFactor)
-            if (factor > 1.03f && (bestFiltered.isEmpty() || (retryUncertain && needsConfidenceRetry(bestRaw, sureThreshold)))) {
+            val remainingCoverageGap = coverageGap?.invoke(bestRaw)?.coerceAtLeast(0) ?: 0
+            if (
+                factor > 1.03f &&
+                (bestFiltered.isEmpty() || remainingCoverageGap > 0 ||
+                    (retryUncertain && needsConfidenceRetry(bestRaw, sureThreshold))
+                    )
+            ) {
                 val scaled = Bitmap.createScaledBitmap(
                     bitmap,
                     (bitmap.width * factor).toInt().coerceAtLeast(32),
@@ -2544,9 +2555,12 @@ object PageTranslationService {
                     }
                     val filtered = filterOcr(bitmap, raw)
                     val score = ocrQualityScore(filtered)
-                    if (score > bestScore + 0.015f) {
+                    val gap = coverageGap?.invoke(raw)?.coerceAtLeast(0) ?: 0
+                    if (gap < bestCoverageGap || (gap == bestCoverageGap && score > bestScore + 0.015f)) {
                         bestRaw = raw
                         bestFiltered = filtered
+                        bestScore = score
+                        bestCoverageGap = gap
                     }
                 } finally {
                     if (scaled !== bitmap) scaled.recycle()
@@ -2813,19 +2827,35 @@ object PageTranslationService {
                 }
 
                 val regionNumber = regionCount + 1
-                val detectorBoxesInRegion = candidates.count { candidateBox ->
-                    candidate.contains(candidateBox.centerX(), candidateBox.centerY())
-                }
-                regionDiagnostics?.add(
-                    "region=$regionNumber crop=[${candidate.left},${candidate.top},${candidate.right},${candidate.bottom}] " +
-                        "detector_boxes=$detectorBoxesInRegion state=crop-created",
+                val regionDetectorBoxes = RegionPlanner.deduplicateBoxes(
+                    candidates.filter { candidateBox ->
+                        candidate.contains(candidateBox.centerX(), candidateBox.centerY())
+                    },
                 )
+                val detectorBoxesInRegion = regionDetectorBoxes.size
                 val factor = RegionPlanner.scaleFactor(
                     candidate.width(),
                     candidate.height(),
                     maxOcrRegionPixels,
                     REGION_TARGET_SIDE,
                     REGION_MAX_ENLARGE,
+                )
+                val expectedCandidateAreas = regionDetectorBoxes.map { it.toArea() }
+                val coverageGap: ((List<TextBlock>) -> Int)? =
+                    expectedCandidateAreas.takeIf { it.isNotEmpty() }?.let { expected ->
+                        { raw ->
+                            val readAreas = raw.asSequence()
+                                .filter { it.text.isNotBlank() }
+                                .map { it.fromCrop(factor, candidate.left, candidate.top) }
+                                .filter { candidate.contains(it.box.centerX(), it.box.centerY()) }
+                                .map { it.box.toArea() }
+                                .toList()
+                            OcrRecovery.unresolved(expected, readAreas).size
+                        }
+                    }
+                regionDiagnostics?.add(
+                    "region=$regionNumber crop=[${candidate.left},${candidate.top},${candidate.right},${candidate.bottom}] " +
+                        "detector_boxes=$detectorBoxesInRegion state=crop-created",
                 )
                 // Apply scale while cropping. Creating a full-resolution temporary bitmap first
                 // caused native-memory spikes before the regional pixel budget took effect.
@@ -2857,6 +2887,7 @@ object PageTranslationService {
                             level,
                             engine,
                             sureThreshold = sureThreshold,
+                            coverageGap = coverageGap,
                             betweenStrips = betweenRegions,
                         )
                     } catch (error: CancellationException) {
@@ -2874,9 +2905,11 @@ object PageTranslationService {
                         .filter { candidate.contains(it.box.centerX(), it.box.centerY()) }
                         .toList()
                     lines += mapped
+                    val unresolvedDetectorBoxes = coverageGap?.invoke(recognised) ?: 0
                     regionDiagnostics?.add(
                         "region=$regionNumber recognizer_outputs=${recognised.size} mapped_outputs=${mapped.size} " +
-                            "state=${if (mapped.isEmpty()) "no-reading" else "read"}",
+                            "detector_boxes=$detectorBoxesInRegion unresolved_detector_boxes=$unresolvedDetectorBoxes " +
+                            "state=${when { mapped.isEmpty() -> "no-reading"; unresolvedDetectorBoxes > 0 -> "partial-read"; else -> "read" }}",
                     )
                 } finally {
                     if (!input.isRecycled) input.recycle()
@@ -2983,41 +3016,66 @@ object PageTranslationService {
         val doubt = min(sureThreshold, RECOVERY_DOUBT)
         // A read the filters would drop (a misread short word such as "I7." for "IT") is read again too, not lost.
         val suspect = lines.filter { isDoubtful(it, doubt) || (it.text.any(Char::isLetter) && filterOcr(bitmap, listOf(it)).isEmpty()) }
+        val missingGroups = OcrRecovery.groupVerticalLines(missing)
+        val suspectGroups = OcrRecovery.groupVerticalLines(suspect.map { it.box.toArea() })
         // Dark balloons with light lettering are a blind spot of the locator: any with no reading are read inverted.
         val dark = runCatching { OcrRecovery.unresolved(DarkBalloons.find(bitmap), lines.map { it.box.toArea() }) }.getOrDefault(emptyList())
-        val plan = OcrRecovery.plan(missing + dark, suspect.map { it.box.toArea() }, budget)
+        val plan = OcrRecovery.plan(missingGroups + dark, suspectGroups, budget)
+        val diagnostics = currentCoroutineContext()[OcrRegionDiagnosticsCollector]
+        diagnostics?.add(
+            "recovery_plan missing_lines=${missing.size} missing_groups=${missingGroups.size} " +
+                "suspect_lines=${suspect.size} suspect_groups=${suspectGroups.size} planned_regions=${plan.size} " +
+                "max_regions=${budget.maxRegions} time_budget_ms=${budget.timeMs}",
+        )
         if (plan.isEmpty()) return lines
         val readers = buildList {
             add(engine)
             if (budget.latinModel && engine !== paddleOcr) add(paddleOcr)
             if (budget.secondEngine && engine !== mlKitOcr) add(mlKitOcr)
         }
+        val expectedAreas = missing + suspect.map { it.box.toArea() }
         var result = lines
         val started = SystemClock.elapsedRealtime()
-        for (area in plan) {
+        var attemptedRegions = 0
+        var recoveredRegions = 0
+        var emptyRegions = 0
+        var skippedRegions = 0
+        for ((planIndex, area) in plan.withIndex()) {
             // The page is shown meanwhile; recovery never holds it back past the mode's time budget.
-            if (SystemClock.elapsedRealtime() - started > budget.timeMs) break
+            if (SystemClock.elapsedRealtime() - started > budget.timeMs) {
+                skippedRegions = plan.size - planIndex
+                break
+            }
+            val expectedForArea = expectedAreas.filter { it.centerX in area.left until area.right && it.centerY in area.top until area.bottom }
+            attemptedRegions++
+            diagnostics?.add(
+                "recovery_region=${planIndex + 1} state=started box=[${area.left},${area.top},${area.right},${area.bottom}] " +
+                    "expected_lines=${expectedForArea.size}",
+            )
             val crop = OcrRecovery.cropFor(area, bitmap.width, bitmap.height)
             // A crop as large as the page would be the page itself, which is never recycled here.
             if (crop.width < 4 || crop.height < 4 || (crop.width >= bitmap.width && crop.height >= bitmap.height)) continue
             betweenRegions()
             var best = emptyList<TextBlock>()
             var bestScore = -Float.MAX_VALUE
+            var bestGap = Int.MAX_VALUE
             // KMK -->
             var invertedTried = false
             if (dark.any { it === area }) {
                 invertedTried = true
-                val kept = readInverted(bitmap, crop, budget, source, readers.first())
+                val kept = readInverted(bitmap, crop, budget, source, readers.first(), level, expectedForArea)
                 if (kept.isNotEmpty()) {
                     best = kept
                     bestScore = ocrQualityScore(filterOcr(bitmap, kept))
+                    bestGap = if (expectedForArea.isEmpty()) 0 else OcrRecovery.unresolved(expectedForArea, kept.map { it.box.toArea() }).size
                 }
             }
             // KMK <--
-            for ((attempt, reader) in (if (best.isEmpty()) readers.take(budget.attempts) else emptyList()).withIndex()) {
+            val regionReaders = if (bestGap == 0) emptyList() else readers.take(budget.attempts)
+            for ((attempt, reader) in regionReaders.withIndex()) {
                 val factor = OcrRecovery.scaleFor(crop, budget, attempt, maxOcrRegionPixels)
                 val read = try {
-                    readCrop(bitmap, crop, factor, source, reader)
+                    readCrop(bitmap, crop, factor, source, reader, level, expectedForArea)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -3026,23 +3084,40 @@ object PageTranslationService {
                 }
                 val kept = read.filter { it.box.centerX() in crop.left until crop.right && it.box.centerY() in crop.top until crop.bottom }
                 val score = ocrQualityScore(filterOcr(bitmap, kept))
-                if (kept.isNotEmpty() && score > bestScore) {
+                val gap = if (expectedForArea.isEmpty()) {
+                    if (kept.isEmpty()) 1 else 0
+                } else {
+                    OcrRecovery.unresolved(expectedForArea, kept.map { it.box.toArea() }).size
+                }
+                if (kept.isNotEmpty() && (gap < bestGap || (gap == bestGap && score > bestScore))) {
                     best = kept
                     bestScore = score
+                    bestGap = gap
                 }
-                if (best.isNotEmpty() && best.none { isDoubtful(it, doubt) }) break
+                if (best.isNotEmpty() && bestGap == 0 && best.none { isDoubtful(it, doubt) }) break
             }
             // KMK -->
             // Nothing readable in a mostly dark region: light lettering on a dark balloon is read with inverted colours.
-            if (best.isEmpty() && !invertedTried) {
-                val kept = readInverted(bitmap, crop, budget, source, readers.first())
+            if (bestGap > 0 && !invertedTried) {
+                val kept = readInverted(bitmap, crop, budget, source, readers.first(), level, expectedForArea)
                 if (kept.isNotEmpty()) {
-                    best = kept
-                    bestScore = ocrQualityScore(filterOcr(bitmap, kept))
+                    val score = ocrQualityScore(filterOcr(bitmap, kept))
+                    val gap = if (expectedForArea.isEmpty()) 0 else OcrRecovery.unresolved(expectedForArea, kept.map { it.box.toArea() }).size
+                    if (gap < bestGap || (gap == bestGap && score > bestScore)) {
+                        best = kept
+                        bestScore = score
+                        bestGap = gap
+                    }
                 }
             }
             // KMK <--
-            if (best.isEmpty()) continue
+            if (best.isEmpty()) {
+                emptyRegions++
+                diagnostics?.add("recovery_region=${planIndex + 1} state=no-reading attempts=${regionReaders.size}")
+                continue
+            }
+            recoveredRegions++
+            diagnostics?.add("recovery_region=${planIndex + 1} state=read blocks=${best.size} unresolved_lines=$bestGap score=$bestScore")
             val old = result.filter { line ->
                 line.box.centerX() in area.left until area.right && line.box.centerY() in area.top until area.bottom
             }
@@ -3054,11 +3129,23 @@ object PageTranslationService {
                 result = rest + fresh
             }
         }
+        diagnostics?.add(
+            "recovery_summary attempted=$attemptedRegions recovered=$recoveredRegions empty=$emptyRegions " +
+                "skipped_time_budget=$skippedRegions elapsed_ms=${SystemClock.elapsedRealtime() - started}",
+        )
         return PaddleOcrMath.orderBlocks(result)
     }
 
     /** A crop read with inverted colours, only when it is mostly dark; lines whose centre is in the crop. */
-    private suspend fun readInverted(bitmap: Bitmap, crop: OcrRecovery.Area, budget: OcrRecovery.Budget, source: String, reader: OcrEngine): List<TextBlock> {
+    private suspend fun readInverted(
+        bitmap: Bitmap,
+        crop: OcrRecovery.Area,
+        budget: OcrRecovery.Budget,
+        source: String,
+        reader: OcrEngine,
+        level: Int,
+        expectedAreas: List<OcrRecovery.Area>,
+    ): List<TextBlock> {
         val cut = Bitmap.createBitmap(bitmap, crop.left, crop.top, crop.width, crop.height)
         val share = try {
             Inversion.darkShare(cut)
@@ -3067,7 +3154,16 @@ object PageTranslationService {
         }
         if (!Inversion.worthTrying(share)) return emptyList()
         val read = try {
-            readCrop(bitmap, crop, OcrRecovery.scaleFor(crop, budget, 0, maxOcrRegionPixels), source, reader, invert = true)
+            readCrop(
+                bitmap,
+                crop,
+                OcrRecovery.scaleFor(crop, budget, 0, maxOcrRegionPixels),
+                source,
+                reader,
+                level,
+                expectedAreas,
+                invert = true,
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -3083,6 +3179,8 @@ object PageTranslationService {
         factor: Float,
         source: String,
         reader: OcrEngine,
+        level: Int,
+        expectedAreas: List<OcrRecovery.Area>,
         invert: Boolean = false,
     ): List<TextBlock> {
         val cut = Bitmap.createBitmap(bitmap, crop.left, crop.top, crop.width, crop.height)
@@ -3099,7 +3197,28 @@ object PageTranslationService {
             } else {
                 base
             }
-            return recogniseTall(input, source, reader)
+            val coverageGap: (List<TextBlock>) -> Int = { raw ->
+                val readAreas = raw.asSequence()
+                    .filter { it.text.isNotBlank() }
+                    .map { it.fromCrop(factor, crop.left, crop.top) }
+                    .filter { it.box.centerX() in crop.left until crop.right && it.box.centerY() in crop.top until crop.bottom }
+                    .map { it.box.toArea() }
+                    .toList()
+                if (expectedAreas.isEmpty()) {
+                    if (raw.isEmpty()) 1 else 0
+                } else {
+                    OcrRecovery.unresolved(expectedAreas, readAreas).size
+                }
+            }
+            return recogniseWithRetry(
+                bitmap = input,
+                source = source,
+                level = level,
+                engine = reader,
+                sureThreshold = 0.97f,
+                coverageGap = coverageGap,
+                betweenStrips = {},
+            )
                 .filter { it.text.isNotBlank() }
                 .map { it.fromCrop(factor, crop.left, crop.top) }
         } finally {
