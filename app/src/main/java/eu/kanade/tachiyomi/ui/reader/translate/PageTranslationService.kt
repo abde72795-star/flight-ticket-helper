@@ -2657,6 +2657,13 @@ object PageTranslationService {
         var regionCount = 0
         var detectedAnyBox = false
         var index = nextStrip(-1)
+        fun traceDeferredCandidates(outcome: String) {
+            RegionPlanner.deduplicateBoxes(candidates).forEachIndexed { candidateIndex, box ->
+                regionDiagnostics?.add(
+                    "detected_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] outcome=$outcome",
+                )
+            }
+        }
 
         while (index >= 0) {
             val current = index
@@ -2665,6 +2672,7 @@ object PageTranslationService {
             val stripHeight = if (last) bitmap.height - y else STRIP_HEIGHT + STRIP_OVERLAP
             val detected = (ahead.remove(current) ?: scope.async { locateStrip(current) }).await() ?: run {
                 regionDiagnostics?.add("strip=$current state=detector-failed fallback=full-page")
+                traceDeferredCandidates("deferred-to-full-page:detector-failed")
                 return if (detectedAnyBox) {
                     RegionReadResult(PaddleOcrMath.orderBlocks(lines), regionCount, complete = false)
                 } else {
@@ -2680,12 +2688,14 @@ object PageTranslationService {
             regionDiagnostics?.add(
                 "strip=$current detector_boxes=${detected.size} owned=${ownedBoxes.size} overlap_deferred=${detected.size - ownedBoxes.size}",
             )
-            ownedBoxes.forEach { box ->
-                if (box.width() > 0 && box.height() > 0) {
-                    pending += Rect(box).apply { offset(0, y) }
-                    candidates += Rect(box).apply { offset(0, y) } // KMK
-                    detectedAnyBox = true
-                }
+            // Keep every detector box for the final coverage check, including boxes deferred to the
+            // neighbouring strip. If that strip misses one, recovery still has its original-page ROI.
+            detected.filter { it.width() > 0 && it.height() > 0 }.forEach { box ->
+                candidates += Rect(box).apply { offset(0, y) }
+                detectedAnyBox = true
+            }
+            ownedBoxes.filter { it.width() > 0 && it.height() > 0 }.forEach { box ->
+                pending += Rect(box).apply { offset(0, y) }
             }
             if (pending.isNotEmpty()) {
                 val unique = RegionPlanner.deduplicateBoxes(pending)
@@ -2710,6 +2720,7 @@ object PageTranslationService {
                     regionDiagnostics?.add(
                         "fallback=full-page reason=max_read_regions limit=$MAX_READ_REGIONS pending=${pending.size} detected=${candidates.size}",
                     )
+                    traceDeferredCandidates("deferred-to-full-page:max-read-regions")
                     return RegionReadResult(PaddleOcrMath.orderBlocks(lines), regionCount, complete = false)
                 }
 
@@ -2763,6 +2774,7 @@ object PageTranslationService {
                         regionDiagnostics?.add(
                             "region=$regionNumber state=recognizer-error type=${error.javaClass.simpleName} message=${error.message.orEmpty().take(100)} fallback=full-page",
                         )
+                        traceDeferredCandidates("deferred-to-full-page:recognizer-error")
                         return RegionReadResult(PaddleOcrMath.orderBlocks(lines), regionCount, complete = false)
                     }
                     val mapped = recognised.asSequence()
@@ -2810,6 +2822,7 @@ object PageTranslationService {
             regionDiagnostics?.add(
                 "fallback=full-page reason=${if (!detectedAnyBox) "no-valid-detector-boxes" else "no-region-crops"} detected=${candidates.size} regions=$regionCount",
             )
+            if (detectedAnyBox) traceDeferredCandidates("deferred-to-full-page:no-region-crops")
             return if (detectedAnyBox) {
                 RegionReadResult(PaddleOcrMath.orderBlocks(lines), regionCount, complete = false)
             } else {
