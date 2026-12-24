@@ -296,6 +296,7 @@ internal object OcrResultResolver {
     const val JAPANESE_GAIN = 0.15f
     const val JAPANESE_SURE = 0.65f
     const val SHORT_LATIN_RECOVERY_CONFIDENCE = 0.75f
+    const val SHORT_LATIN_AGREEMENT_CONFIDENCE = 0.95f
 
     /** Share of the longer text that the two readings have in common, in order. */
     fun similarity(a: String, b: String): Float {
@@ -315,9 +316,22 @@ internal object OcrResultResolver {
 
     fun decide(original: TextBlock, candidate: String?, confidence: Float, script: Script): CloserLookDecision {
         if (candidate.isNullOrBlank()) return CloserLookDecision.KEPT
-        if (plain(candidate) == plain(original.text)) return CloserLookDecision.AGREED
-        if (!fitsScript(candidate, script)) return CloserLookDecision.KEPT
         val originalConfidence = original.confidence
+        val originalShortToken = original.text.trim().trim { !it.isLetter() }
+        val weakUnknownShortLatin = script == Script.LATIN &&
+            originalShortToken.length == 2 &&
+            originalShortToken.all(Char::isLetter) &&
+            (originalConfidence == null || !originalConfidence.isFinite() ||
+                originalConfidence < UncertainTextDetector.SHORT_LATIN_CONFIDENCE) &&
+            !LatinOcrFixer.isCommonTwoLetterWord(originalShortToken)
+        if (plain(candidate) == plain(original.text)) {
+            if (
+                weakUnknownShortLatin &&
+                (!confidence.isFinite() || confidence < SHORT_LATIN_AGREEMENT_CONFIDENCE)
+            ) return CloserLookDecision.KEPT
+            return CloserLookDecision.AGREED
+        }
+        if (!fitsScript(candidate, script)) return CloserLookDecision.KEPT
         val recoverWeakShortLatin = script == Script.LATIN &&
             original.text.count(Char::isLetter) == 2 &&
             (originalConfidence == null || !originalConfidence.isFinite() || originalConfidence < UncertainTextDetector.SHORT_LATIN_CONFIDENCE) &&

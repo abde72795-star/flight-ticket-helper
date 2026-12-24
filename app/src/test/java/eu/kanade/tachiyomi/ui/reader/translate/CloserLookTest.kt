@@ -62,7 +62,10 @@ class CloserLookTest {
     fun weakTwoLetterLatinFragmentCanBeReplacedByAConfidentExpandedCropRead() {
         val original = line("TY", 0.40f)
         OcrResultResolver.decide(original, "WHAT?!", 0.80f, Script.LATIN) shouldBe CloserLookDecision.TAKEN
-        OcrResultResolver.decide(original, "TY", 0.40f, Script.LATIN) shouldBe CloserLookDecision.AGREED
+        OcrResultResolver.decide(original, "TY", 0.40f, Script.LATIN) shouldBe CloserLookDecision.KEPT
+        OcrResultResolver.decide(original, "TY", 0.80f, Script.LATIN) shouldBe CloserLookDecision.KEPT
+        OcrResultResolver.decide(original, "TY", 0.96f, Script.LATIN) shouldBe CloserLookDecision.AGREED
+        OcrResultResolver.decide(line("NO", 0.40f), "NO", 0.80f, Script.LATIN) shouldBe CloserLookDecision.AGREED
         OcrResultResolver.decide(original, "WHAT?!", 0.70f, Script.LATIN) shouldBe CloserLookDecision.KEPT
     }
 
