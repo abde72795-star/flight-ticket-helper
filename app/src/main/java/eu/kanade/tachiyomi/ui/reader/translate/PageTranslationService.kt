@@ -1158,12 +1158,12 @@ object PageTranslationService {
                                         betweenStrips = yieldGate,
                                         onSliceCompleted = { read, readDownTo, cleanCut, finalPage ->
                                             val previouslyRead = regionResult?.takeIf { !it.complete }?.lines.orEmpty()
-                                            val cumulative = if (previouslyRead.isEmpty()) read else PageWindows.addMissed(previouslyRead, read)
+                                            val cumulative = if (previouslyRead.isEmpty()) read else PageWindows.addUnseen(previouslyRead, read)
                                             onSliceCompleted(cumulative, readDownTo, cleanCut, finalPage)
                                         },
                                     )
                                     val previouslyRead = regionResult?.takeIf { !it.complete }?.lines.orEmpty()
-                                    if (previouslyRead.isEmpty()) fullPageLines else PageWindows.addMissed(previouslyRead, fullPageLines)
+                                    if (previouslyRead.isEmpty()) fullPageLines else PageWindows.addUnseen(previouslyRead, fullPageLines)
                                 }
                                 // Reading in strips knows no detector candidates, so recover only after preserving
                                 // any valid regional readings already streamed to the translation pipeline.
