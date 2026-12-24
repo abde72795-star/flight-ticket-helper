@@ -308,14 +308,63 @@ class PaddleOcrEngine(
                     val det = session(detRepo, if (manga) "det/manga_det.onnx" else "inference.onnx")
                     var modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
                     val detectorStarted = SystemClock.elapsedRealtime()
-                    val candidates = detect(
-                        det,
-                        bitmap,
-                        confidenceThresholdPercent().coerceIn(0, 100) / 100f,
-                        sensitivity, // KMK
-                    )
-                    val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
                     val regionTrace = currentCoroutineContext()[OcrRegionDiagnosticsCollector]
+                    val detectedPageBoxes = ArrayList<PaddleOcrMath.Box>()
+                    var stripTop = 0
+                    var stripIndex = 0
+                    while (stripTop < bitmap.height) {
+                        val lastStrip = stripTop + AUTO_DETECT_STRIP_HEIGHT + AUTO_DETECT_STRIP_OVERLAP >= bitmap.height
+                        val stripHeight = if (lastStrip) bitmap.height - stripTop else AUTO_DETECT_STRIP_HEIGHT + AUTO_DETECT_STRIP_OVERLAP
+                        val strip = if (stripTop == 0 && lastStrip) {
+                            bitmap
+                        } else {
+                            Bitmap.createBitmap(bitmap, 0, stripTop, bitmap.width, stripHeight)
+                        }
+                        try {
+                            val stripBoxes = detect(
+                                det,
+                                strip,
+                                confidenceThresholdPercent().coerceIn(0, 100) / 100f,
+                                sensitivity, // KMK
+                            )
+                            regionTrace?.add(
+                                "auto_strip=$stripIndex top=$stripTop height=$stripHeight detector_boxes=${stripBoxes.size}",
+                            )
+                            stripBoxes.filter { it.width > 0 && it.height > 0 }.forEach { box ->
+                                detectedPageBoxes += PaddleOcrMath.Box(
+                                    box.left,
+                                    box.top + stripTop,
+                                    box.right,
+                                    box.bottom + stripTop,
+                                    box.angle,
+                                )
+                            }
+                        } finally {
+                            if (strip !== bitmap) strip.recycle()
+                        }
+                        if (lastStrip) break
+                        stripTop += AUTO_DETECT_STRIP_HEIGHT
+                        stripIndex++
+                    }
+                    // Adjacent strips overlap deliberately. Merge only near-identical boxes from that overlap,
+                    // retaining the detector angle from the best-matching original box.
+                    val uniqueRects = RegionPlanner.deduplicateBoxes(
+                        detectedPageBoxes.map { Rect(it.left, it.top, it.right, it.bottom) },
+                    )
+                    val candidates = uniqueRects.map { rect ->
+                        val best = detectedPageBoxes.maxByOrNull { box ->
+                            val width = (min(rect.right, box.right) - max(rect.left, box.left)).coerceAtLeast(0)
+                            val height = (min(rect.bottom, box.bottom) - max(rect.top, box.top)).coerceAtLeast(0)
+                            val shared = width.toLong() * height
+                            val smaller = min(
+                                rect.width().toLong() * rect.height(),
+                                box.width.toLong() * box.height,
+                            )
+                            if (smaller <= 0L) 0f else shared.toFloat() / smaller.toFloat()
+                        }
+                        PaddleOcrMath.Box(rect.left, rect.top, rect.right, rect.bottom, best?.angle ?: 0f)
+                    }
+                    val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
                     val uncovered = ArrayList<Pair<Int, PaddleOcrMath.Box>>()
                     var coveredByMlKit = 0
                     candidates.forEachIndexed { candidateIndex, candidate ->
@@ -916,7 +965,9 @@ class PaddleOcrEngine(
         const val DET_NATIVE_MAX_SIDE = 2048
         const val REC_HEIGHT = 48
         const val REC_MAX_WIDTH = 1600
-        const val MAX_LINES = 160 // KMK: a strip of a dense notice page holds well over 80 lines
+        const val AUTO_DETECT_STRIP_HEIGHT = 1500
+        const val AUTO_DETECT_STRIP_OVERLAP = 100
+        const val MAX_LINES = 160 // Bounds optional orientation diagnostics only, never recognised candidates.
         val DET_MEAN = floatArrayOf(0.406f, 0.456f, 0.485f)
         val DET_STD = floatArrayOf(0.225f, 0.224f, 0.229f)
         val REC_MEAN = floatArrayOf(0.5f, 0.5f, 0.5f)
