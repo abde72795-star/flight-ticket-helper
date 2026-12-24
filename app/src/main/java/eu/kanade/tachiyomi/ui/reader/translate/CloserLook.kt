@@ -455,15 +455,25 @@ internal class CloserLook(
                         readStatus = "secondary-linkage-error:${error.javaClass.simpleName}"
                         emptyList()
                     }
-                    val recoveredRead = if (rawRead.isNotEmpty() || fallback == null || fallback === secondary) {
+                    val shortLatinSource = UncertainTextDetector.scriptOf(line, language) == Script.LATIN &&
+                        line.text.count(Char::isLetter) == 2
+                    val secondaryConfidence = PaddleOcrMath.aggregateConfidence(rawRead)
+                    val weakShortLatinSecondary = shortLatinSource && rawRead.isNotEmpty() &&
+                        (secondaryConfidence == null || !secondaryConfidence.isFinite() ||
+                            secondaryConfidence < OcrResultResolver.SHORT_LATIN_RECOVERY_CONFIDENCE)
+                    val shouldUseFallback = rawRead.isEmpty() || weakShortLatinSecondary
+                    val recoveredRead = if (!shouldUseFallback || fallback == null || fallback === secondary) {
                         rawRead
                     } else {
-                        // PP-OCR's detector can return zero boxes on a tight, enlarged line crop.
-                        // Re-read that crop with ML Kit instead of silently keeping a known-doubtful result.
+                        // A non-empty two-letter reading can still be a clipped fragment ("TY" from "WHAT?!").
+                        // Retry weak short Latin reads as well as empty/error results with the configured local fallback.
                         usedEngine = fallback
-                        readStatus = if (readStatus.startsWith("secondary-error") ||
-                            readStatus.startsWith("secondary-linkage-error")
-                        ) "secondary-failed-fallback" else "secondary-empty-fallback"
+                        readStatus = when {
+                            weakShortLatinSecondary -> "secondary-weak-short-latin-fallback"
+                            readStatus.startsWith("secondary-error") ||
+                                readStatus.startsWith("secondary-linkage-error") -> "secondary-failed-fallback"
+                            else -> "secondary-empty-fallback"
+                        }
                         try {
                             fallback.recognise(input, language).filter { it.text.isNotBlank() }.also {
                                 if (it.isEmpty()) readStatus += "-empty" else readStatus += "-read"
