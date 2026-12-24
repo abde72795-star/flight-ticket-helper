@@ -332,7 +332,9 @@ internal object LatinOcrFixer {
 
     private fun usesAmbiguousGToS(original: String, candidate: String): Boolean {
         if (original.length != candidate.length) return false
-        return original.indices.any { original[it] == 'G' && candidate[it] == 'S' }
+        return original.indices.any {
+            original[it].uppercaseChar() == 'G' && candidate[it].uppercaseChar() == 'S'
+        }
     }
 
     /**
