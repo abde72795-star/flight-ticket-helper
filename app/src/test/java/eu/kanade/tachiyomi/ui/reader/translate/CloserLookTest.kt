@@ -80,6 +80,26 @@ class CloserLookTest {
     }
 
     @Test
+    fun `empty fallback reads are explicit in diagnostics and preserve the original line`() {
+        val report = CloserLookEntry(
+            primaryEngine = "mlkit",
+            originalText = "Hello",
+            originalConfidence = 0.40f,
+            box = Rect(1, 2, 30, 20),
+            reasons = listOf("short Latin low confidence"),
+            secondaryEngine = "mlkit-fallback",
+            newText = null,
+            newConfidence = 0f,
+            decision = CloserLookDecision.KEPT,
+            ms = 12,
+            readStatus = "secondary-empty-fallback-empty",
+        ).asReportLine()
+
+        report.contains("read_status=secondary-empty-fallback-empty") shouldBe true
+        report.contains("original_retained=true") shouldBe true
+    }
+
+    @Test
     fun `empty PP detector result retries the enlarged crop with ML Kit`() {
         runBlocking {
             val page = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888)

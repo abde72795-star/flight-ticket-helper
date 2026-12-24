@@ -1118,14 +1118,10 @@ object PageTranslationService {
                                 // careful level and manual engines, where the locator's extra pass is worth its time.
                                 // KMK: like a hand-drawn selection, careful and balanced (when PP-OCR does the first reading) and the
                                 // retranslate button read by regions; only the fastest level, and balanced behind ML Kit, skip them.
-                                val skipRegions = !accurateRetranslate && readingMode != null &&
-                                    (
-                                        readLevel < 1 || (
-                                            readLevel < OCR_LEVEL_ACCURATE &&
-                                                readEngine !== paddleOcr &&
-                                                readEngine !== paddleTinyQuickOcr
-                                            )
-                                        )
+                                // Fastest keeps the single-pass path. Balanced ML+PP and Careful
+                                // use the PP detector to locate ROIs; the selected engine (including
+                                // ML Kit inside Auto) performs recognition on those crops.
+                                val skipRegions = !accurateRetranslate && readingMode != null && readLevel < 1
                                 val sureThreshold = if (accurateRetranslate) 2.0f else readingMode?.sure ?: if (readLevel >= OCR_LEVEL_ACCURATE) 0.97f else 0.85f
                                 val regionResult = if (skipRegions) {
                                     null
@@ -1142,7 +1138,9 @@ object PageTranslationService {
                                 }
                                 val byRegions = regionResult?.takeIf { it.complete }?.lines
                                 // A page that would be read in one call is cut where no text crosses, to be translated early.
-                                if (byRegions == null && progressive) cuts = bandCuts(bitmap, ocrLanguage)
+                                // Region detection already ran when skipRegions is false. Avoid
+                                // launching bandCuts' detector a second time after a failed region pass.
+                                if (byRegions == null && progressive && skipRegions) cuts = bandCuts(bitmap, ocrLanguage)
                                 // KMK -->
                                 // Closer look: only the doubtful lines are cut from the original page and read again by
                                 // an independent engine; the better reading is kept. Off at the fastest level.
@@ -1304,6 +1302,10 @@ object PageTranslationService {
                         // Apply shared quality heuristics only after OCR candidates have been grouped.
                         // This lets short/narrow/vertical fragments contribute to their final text block.
                         val selectedBlocks = selectBlocks(bitmap, sentenceBlocks) // KMK
+                        if (diagnose) {
+                            pageReport += "\n== SELECTED OCR (${selectedBlocks.size}) ==\n" +
+                                describeBlocks(selectedBlocks)
+                        }
                         val candidateBlocks = selectedBlocks.mapIndexed { index, block ->
                             val box = block.box
                             block.copy(
@@ -1323,6 +1325,18 @@ object PageTranslationService {
                         val allowedIndexes = languageAssignments.keys.sorted()
                         val blocks = allowedIndexes.map { candidateBlocks[it] }
                         val blockSources = allowedIndexes.map { languageAssignments.getValue(it) }
+                        if (diagnose) {
+                            pageReport += "\n== TRANSLATION INPUT (${blocks.size}) ==\n" +
+                                blocks.mapIndexed { index, block ->
+                                    val sourceForBlock = blockSources[index]
+                                    val requestText = LatinOcrFixer.fix(
+                                        PaddleOcrMath.normalizeForTranslation(block.text),
+                                        sourceForBlock,
+                                    )
+                                    "[$index] source=$sourceForBlock chars=${requestText.length} " +
+                                        "text=${requestText.replace("\n", " / ").take(1200)}\n"
+                                }.joinToString("")
+                        }
                         if (blocks.isEmpty() && manual.isEmpty()) {
                             // Report a confirmed empty page immediately. A positive result is reported
                             // only after translation and rendering finish in pretranslate(); reporting
@@ -1333,6 +1347,10 @@ object PageTranslationService {
                                 noTextPages.add(blocksKey)
                             }
                             report(job, Status.Idle) // KMK
+                            if (diagnose) {
+                                pageReport += "\n== TRANSLATION OUTPUT ==\nno blocks reached translation input\n"
+                                if (publishStatus) copyDiagnostics(pageReport) else aheadReports[imageHash] = pageReport
+                            }
                             return@withLock null
                         }
                         // Reuse recurring short headings only inside the same manga and page region.
@@ -1622,6 +1640,14 @@ object PageTranslationService {
                             writeTitleMemory(seriesId!!, titleMemory)
                         }
                         val translatedBlocksResult = PageTranslationMapping.associate(blocks, translatedTexts)
+                        if (diagnose) {
+                            pageReport += "\n== TRANSLATION OUTPUT (${translatedBlocksResult.size}) ==\n" +
+                                translatedBlocksResult.mapIndexed { index, block ->
+                                    "[${index}] source_chars=${block.original.length} output_chars=${block.translated.length} " +
+                                        "source=${block.original.replace("\n", " / ").take(1200)} => " +
+                                        "output=${block.translated.replace("\n", " / ").take(1200)}\n"
+                                }.joinToString("")
+                        }
                         val toStore = translatedBlocksResult.map {
                             StoredBlock(it.box.left, it.box.top, it.box.right, it.box.bottom, it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.outline()) // KMK
                         }
@@ -1659,7 +1685,21 @@ object PageTranslationService {
                             manualTranslated.none { Rect.intersects(it.box, block.box) }
                     }
                     val finalBlocks = unrendered + manualTranslated
+                    if (diagnose) {
+                        val finalDrawIds = finalBlocks.mapTo(HashSet()) { it.id }
+                        pageReport += "\n== FINAL OVERLAY PLAN (${translatedBlocks.size}) ==\n" +
+                            translatedBlocks.mapIndexed { index, block ->
+                                "[${index}] box=${block.box.flattenToString()} source_chars=${block.original.length} " +
+                                    "translated_chars=${block.translated.length} already_drawn=${block.id in renderedBlockIds} " +
+                                    "draw_now=${block.id in finalDrawIds} text=${block.translated.replace("\n", " / ").take(1200)}\n"
+                            }.joinToString("")
+                        pageReport += "overlay_draw_now=${finalBlocks.size} already_drawn=${renderedBlockIds.size}\n"
+                    }
                     if (renderedBlockIds.isEmpty() && finalBlocks.isEmpty()) {
+                        if (diagnose) {
+                            pageReport += "== FINAL RENDER == success=false reason=no-translated-blocks\n"
+                            if (publishStatus) copyDiagnostics(pageReport)
+                        }
                         scan?.onRecognised?.invoke(false)
                         return@withLock null
                     }
@@ -1678,6 +1718,10 @@ object PageTranslationService {
                     }
                     ensureVisiblePage(publishStatus, priority)
                     metrics.mark("final_rendered") // KMK
+                    if (diagnose) {
+                        pageReport += "\n== FINAL RENDER == success=$renderSuccessful " +
+                            "drawn_now=${finalBlocks.size} drawn_earlier=${renderedBlockIds.size}\n"
+                    }
                     val out = encode(surface ?: bitmap)
                     metrics.mark("encoded") // KMK
                     if (complete && renderSuccessful) {
@@ -1699,7 +1743,17 @@ object PageTranslationService {
                         nativeMemoryMb = Debug.getNativeHeapAllocatedSize() shr 20,
                     )
                     logcat(LogPriority.INFO) { timing }
-                    if (publishStatus && preferences.ocrDiagnostics().get()) copyDiagnostics("$pageReport\n$timing")
+                    if (diagnose) {
+                        val finalReport = "$pageReport\n$timing"
+                        if (publishStatus) {
+                            copyDiagnostics(finalReport)
+                        } else {
+                            aheadReports[imageHash] = finalReport
+                            while (aheadReports.size > MAX_AHEAD_REPORTS) {
+                                aheadReports.keys.firstOrNull()?.let(aheadReports::remove)
+                            }
+                        }
+                    }
                     // KMK <--
                     out
                 } finally {
@@ -1819,7 +1873,7 @@ object PageTranslationService {
                     a.width().coerceAtLeast(1).toLong() * a.height().coerceAtLeast(1),
                     b.width().coerceAtLeast(1).toLong() * b.height().coerceAtLeast(1),
                 )
-                intersection.toDouble() / smaller >= 0.65
+                if (intersection.toDouble() / smaller >= 0.65) true else null
             },
         )
         // Keep vertical Japanese/Chinese text together so Arabic is laid out
@@ -2052,7 +2106,19 @@ object PageTranslationService {
     private suspend fun copyDiagnostics(report: String) {
         withUIContext {
             val clipboard = application.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("OCR", report.take(60_000)))
+            // Keep both the detection beginning and final translation/overlay tail. The old
+            // take(60_000) clipped only the beginning and hid the very stages needed to trace loss.
+            val maxChars = 60_000
+            val clipped = if (report.length <= maxChars) {
+                report
+            } else {
+                val headChars = 30_000
+                val tailChars = maxChars - headChars - 96
+                report.take(headChars) +
+                    "\n... OCR DIAGNOSTICS TRUNCATED: ${report.length - headChars - tailChars} characters omitted ...\n" +
+                    report.takeLast(tailChars)
+            }
+            clipboard.setPrimaryClip(ClipData.newPlainText("OCR", clipped))
             Toast.makeText(application, "تم نسخ تقرير OCR", Toast.LENGTH_SHORT).show()
         }
     }
@@ -2741,32 +2807,35 @@ object PageTranslationService {
                     "region=$regionNumber crop=[${candidate.left},${candidate.top},${candidate.right},${candidate.bottom}] " +
                         "detector_boxes=$detectorBoxesInRegion state=crop-created",
                 )
-                val base = Bitmap.createBitmap(
-                    bitmap,
-                    candidate.left,
-                    candidate.top,
+                val factor = RegionPlanner.scaleFactor(
                     candidate.width(),
                     candidate.height(),
+                    maxOcrRegionPixels,
+                    REGION_TARGET_SIDE,
+                    REGION_MAX_ENLARGE,
                 )
-                var input: Bitmap? = null
-                try {
-                    val factor = RegionPlanner.scaleFactor(
+                // Apply scale while cropping. Creating a full-resolution temporary bitmap first
+                // caused native-memory spikes before the regional pixel budget took effect.
+                val input = if (kotlin.math.abs(factor - 1f) > 0.01f) {
+                    Bitmap.createBitmap(
+                        bitmap,
+                        candidate.left,
+                        candidate.top,
                         candidate.width(),
                         candidate.height(),
-                        maxOcrRegionPixels,
-                        REGION_TARGET_SIDE,
-                        REGION_MAX_ENLARGE,
+                        android.graphics.Matrix().apply { setScale(factor, factor) },
+                        true,
                     )
-                    input = if (kotlin.math.abs(factor - 1f) > 0.01f) {
-                        Bitmap.createScaledBitmap(
-                            base,
-                            max(16, (candidate.width() * factor).roundToInt()),
-                            max(16, (candidate.height() * factor).roundToInt()),
-                            true,
-                        )
-                    } else {
-                        base
-                    }
+                } else {
+                    Bitmap.createBitmap(
+                        bitmap,
+                        candidate.left,
+                        candidate.top,
+                        candidate.width(),
+                        candidate.height(),
+                    )
+                }
+                try {
                     regionDiagnostics?.add("region=$regionNumber state=sent-to-recognizer engine=${engine.id}")
                     val recognised = try {
                         recogniseWithRetry(
@@ -2797,8 +2866,7 @@ object PageTranslationService {
                             "state=${if (mapped.isEmpty()) "no-reading" else "read"}",
                     )
                 } finally {
-                    input?.takeIf { it !== base }?.recycle()
-                    base.recycle()
+                    if (!input.isRecycled) input.recycle()
                 }
 
                 regionCount++

@@ -123,10 +123,14 @@ class AscentAutoOcrEngine(
                     },
                 )
 
-                val ppBlocks = missedBlocks ?: run {
-                    // If the locator/model cannot run, use the conventional PP full-page path
-                    // rather than silently shipping an incomplete ML Kit result.
-                    failures += "PP-OCR could not isolate uncovered regions; using full-page fallback."
+                val ppBlocks = missedBlocks?.takeIf { it.isNotEmpty() || mlKitBlocks.isNotEmpty() } ?: run {
+                    // A successful detector pass that returns no regions is not proof of a blank
+                    // page when ML Kit also returned nothing. Verify once with the full-page PP path.
+                    failures += if (missedBlocks == null) {
+                        "PP-OCR could not isolate uncovered regions; using full-page fallback."
+                    } else {
+                        "ML Kit and PP detector returned no readable text; verifying with full-page PP-OCR."
+                    }
                     runRecoverableOcr(
                         action = { ppEngine.recognise(bitmap, ppLanguage) },
                         onFailure = { error ->
@@ -256,7 +260,7 @@ internal object DoubtedReading {
     private const val REPLACE_CONFIDENCE = 0.50f
 
     /** PP-OCR's reading of a place ML Kit left empty is added at this confidence. */
-    private const val ADD_CONFIDENCE = 0.40f
+    private const val ADD_CONFIDENCE = 0.35f
 
     private const val STRAY_SYMBOLS = "$&@#%^*=+<>|~`_{}[]\\/"
 

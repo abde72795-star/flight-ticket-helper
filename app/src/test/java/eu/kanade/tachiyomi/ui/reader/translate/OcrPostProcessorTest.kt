@@ -26,9 +26,10 @@ class OcrPostProcessorTest {
     )
 
     @Test
-    fun `rejects isolated letters digits symbols and empty OCR noise`() {
+    fun `rejects isolated letters and symbols but retains supported numeric dialogue`() {
         valid("m") shouldBe false
-        valid("2") shouldBe false
+        valid("2", confidence = 0.95f) shouldBe true
+        valid("2", confidence = 0.10f) shouldBe false
         valid("!!") shouldBe false
         valid("   ") shouldBe false
     }
@@ -108,12 +109,36 @@ class OcrPostProcessorTest {
     }
 
     @Test
-    fun `long English sentences bypass confidence and extreme width filtering`() {
+    fun `long English sentences still obey confidence and geometry validation`() {
         val sentence = "The young hero finally returns to the village after many years"
         OcrPostProcessor.isLongSentence(sentence) shouldBe true
         OcrPostProcessor.isValidCandidate(
-            text = sentence, left = 0, top = 10, right = 950, bottom = 11,
+            text = sentence, left = 0, top = 10, right = 950, bottom = 30,
             pageWidth = 1000, pageHeight = 1000, confidence = 0.12f, confidenceThreshold = 0.95f,
+        ) shouldBe false
+        OcrPostProcessor.isValidCandidate(
+            text = sentence, left = 0, top = 10, right = 950, bottom = 30,
+            pageWidth = 1000, pageHeight = 1000, confidence = 0.99f, confidenceThreshold = 0.95f,
+        ) shouldBe true
+        OcrPostProcessor.isValidCandidate(
+            text = sentence, left = 0, top = 10, right = 950, bottom = 11,
+            pageWidth = 1000, pageHeight = 1000, confidence = 0.99f, confidenceThreshold = 0f,
+        ) shouldBe false
+    }
+
+    @Test
+    fun `weak clipped Latin fragments are rejected without dropping ordinary short dialogue`() {
+        OcrPostProcessor.isAcceptedCandidate(
+            text = "EIVED REPORTS THIS G THAT MANY L FAMILY",
+            left = 10, top = 10, right = 90, bottom = 30,
+            pageWidth = 100, pageHeight = 1000, confidence = 0.30f,
+            confidenceThresholdPercent = 0, backgroundIsClean = { true },
+        ) shouldBe false
+        OcrPostProcessor.isAcceptedCandidate(
+            text = "I SEE A MAN NOW",
+            left = 10, top = 10, right = 90, bottom = 30,
+            pageWidth = 100, pageHeight = 1000, confidence = 0.70f,
+            confidenceThresholdPercent = 0, backgroundIsClean = { true },
         ) shouldBe true
     }
 

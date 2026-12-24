@@ -109,6 +109,30 @@ class AscentAutoOcrEngineTest {
     }
 
     @Test
+    fun `empty ML Kit and empty PP detector results trigger one full-page verification`() = runBlocking {
+        val recovered = block(18, 18, "Full-page PP verification")
+        val mlKit = FakeMlKit { _, _ -> emptyList() }
+        val paddle = FakePaddle(
+            fullPage = { _, _ -> listOf(recovered) },
+            uncovered = { _, _, alreadyRead ->
+                assertEquals(emptyList<TextBlock>(), alreadyRead)
+                emptyList()
+            },
+        )
+        val engine = AscentAutoOcrEngine(mlKit, paddle)
+
+        val result = engine.recognise(page(), "en")
+
+        assertEquals(listOf("Full-page PP verification"), result.map { it.text })
+        assertEquals(1, mlKit.calls)
+        assertEquals(1, paddle.uncoveredCalls)
+        assertEquals(1, paddle.fullPageCalls)
+        assertTrue(engine.lastDecision?.failures?.any {
+            it.contains("verifying with full-page PP-OCR")
+        } == true)
+    }
+
+    @Test
     fun `Japanese and Chinese pages use the Manga recogniser for uncovered regions`() = runBlocking {
         val japaneseText = block(1, 1, "こんにちは", confidence = 0.95f)
         val missedCjk = block(25, 25, "世界")
@@ -295,6 +319,19 @@ class AscentAutoOcrEngineTest {
         )
         assertEquals(listOf("TO"), merged.lines.map { it.text })
         assertEquals(1, merged.replaced)
+    }
+
+    @Test
+    fun shortNewPPReadingAtTheOCRShortTextFloorIsNotDiscarded() {
+        val shortLine = block(1, 1, "boss", confidence = 0.36f)
+        val merged = DoubtedReading.merge(
+            confident = emptyList(),
+            doubted = emptyList(),
+            pp = listOf(shortLine),
+        )
+
+        assertEquals(listOf("boss"), merged.lines.map { it.text })
+        assertEquals(1, merged.added)
     }
 
     @Test

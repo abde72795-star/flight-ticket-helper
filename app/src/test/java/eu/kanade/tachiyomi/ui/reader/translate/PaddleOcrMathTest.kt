@@ -427,10 +427,11 @@ class PaddleOcrMathTest {
     }
 
     @Test
-    fun `tightly stacked lines join into one sentence without a bubble outline`() {
+    fun `tightly stacked lines join only when balloon ownership is unknown`() {
         fun line(top: Int, text: String) = TextBlock(android.graphics.Rect(10, top, 110, top + 20), text)
         val lines = listOf(line(0, "one"), line(26, "two"), line(52, "three"))
-        PaddleOcrMath.mergeLines(lines, joinStacked = true, sameSpeechRegion = { _, _ -> false }).size shouldBe 1
+        PaddleOcrMath.mergeLines(lines, joinStacked = true, sameSpeechRegion = { _, _ -> null }).size shouldBe 1
+        PaddleOcrMath.mergeLines(lines, joinStacked = true, sameSpeechRegion = { _, _ -> false }).size shouldBe 3
     }
 
     @Test
@@ -439,9 +440,11 @@ class PaddleOcrMathTest {
             TextBlock(android.graphics.Rect(60, 6279, 204, 6298), "SHEN BAIIS THE"),
             TextBlock(android.graphics.Rect(38, 6288, 213, 6323), "REAL THREAT HERE"),
         )
-        // the detector may place the two in different balloons: tight stacking still joins them
+        // Unknown ownership permits geometric fallback; an explicit different-balloon result does not.
+        val unknown = PaddleOcrMath.mergeLines(lines(), joinStacked = true, sameSpeechRegion = { _, _ -> null })
+        unknown.map { it.text } shouldBe listOf("SHEN BAIIS THE\nREAL THREAT HERE")
         val apart = PaddleOcrMath.mergeLines(lines(), joinStacked = true, sameSpeechRegion = { _, _ -> false })
-        apart.map { it.text } shouldBe listOf("SHEN BAIIS THE\nREAL THREAT HERE")
+        apart.size shouldBe 2
         val together = PaddleOcrMath.mergeLines(lines()) { _, _ -> true }
         together.map { it.text } shouldBe listOf("SHEN BAIIS THE\nREAL THREAT HERE")
         // fragments side by side on one baseline are still one row

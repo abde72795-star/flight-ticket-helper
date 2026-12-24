@@ -419,6 +419,10 @@ class PaddleOcrEngine(
                     modelLoadMs += SystemClock.elapsedRealtime() - recogniserLoadStarted
                     val recogniserStarted = SystemClock.elapsedRealtime()
                     val lines = ArrayList<TextBlock>(uncovered.size)
+                    var emptyRecognitions = 0
+                    var invalidRecognitions = 0
+                    var fallbackCrops = 0
+                    var fallbackBlocks = 0
                     for ((ordinal, candidate) in uncovered.withIndex()) {
                         val (candidateIndex, box) = candidate
                         regionTrace?.add(
@@ -437,8 +441,19 @@ class PaddleOcrEngine(
                         }
                         val clean = text.trim()
                         if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) {
+                            if (clean.isEmpty()) emptyRecognitions++ else invalidRecognitions++
                             regionTrace?.add(
-                                "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] outcome=recognizer-empty-or-symbol-only",
+                                "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] " +
+                                    "outcome=${if (clean.isEmpty()) "recognizer-empty" else "recognizer-symbol-only"} fallback=mlkit-roi",
+                            )
+                            // Keep PP-OCR's detected geometry as a guide, but let the configured
+                            // local fallback engine read this exact expanded ROI before discarding it.
+                            val recovered = recogniseFallbackCrop(bitmap, box, sourceLanguage)
+                            fallbackCrops++
+                            fallbackBlocks += recovered.size
+                            lines += recovered
+                            regionTrace?.add(
+                                "auto_candidate=${candidateIndex + 1} fallback=mlkit-roi blocks=${recovered.size}",
                             )
                             continue
                         }
@@ -462,6 +477,11 @@ class PaddleOcrEngine(
                         )
                     }
                     val ordered = PaddleOcrMath.orderBlocks(lines)
+                    regionTrace?.add(
+                        "auto_recognition_summary detected=${candidates.size} covered=${coveredByMlKit} sent=${uncovered.size} " +
+                            "empty=$emptyRecognitions symbol_only=$invalidRecognitions fallback_crops=$fallbackCrops " +
+                            "fallback_blocks=$fallbackBlocks final_blocks=${ordered.size}",
+                    )
                     latestOcrDiagnostics = OcrRunDiagnostics(
                         engineId = id,
                         profile = profile.name,
@@ -491,6 +511,89 @@ class PaddleOcrEngine(
     } catch (e: Throwable) {
         logcat(LogPriority.WARN, e) { "PP-OCR could not read the regions missed by ML Kit" }
         null
+    }
+
+    /**
+     * Read one PP-detected ROI with the configured local fallback (ML Kit in Auto).
+     * Expand its edges to restore letters clipped by the PP detector, and apply the pixel budget
+     * during the crop operation so a full-resolution intermediate never spikes native memory.
+     */
+    private suspend fun recogniseFallbackCrop(
+        bitmap: Bitmap,
+        box: PaddleOcrMath.Box,
+        sourceLanguage: String,
+    ): List<TextBlock> {
+        val padX = max(6, (box.width * 0.20f).roundToInt())
+        val padY = max(6, (box.height * 0.25f).roundToInt())
+        val left = (box.left - padX).coerceAtLeast(0)
+        val top = (box.top - padY).coerceAtLeast(0)
+        val right = (box.right + padX).coerceAtMost(bitmap.width)
+        val bottom = (box.bottom + padY).coerceAtMost(bitmap.height)
+        val cropWidth = right - left
+        val cropHeight = bottom - top
+        if (cropWidth < 4 || cropHeight < 4) return emptyList()
+
+        val factor = RegionPlanner.scaleFactor(
+            cropWidth,
+            cropHeight,
+            maxInputPixels,
+            targetMaxSide = 5000f,
+            maxEnlarge = 2f,
+        )
+        val crop = if (kotlin.math.abs(factor - 1f) > 0.01f) {
+            Bitmap.createBitmap(
+                bitmap,
+                left,
+                top,
+                cropWidth,
+                cropHeight,
+                android.graphics.Matrix().apply { setScale(factor, factor) },
+                true,
+            )
+        } else {
+            Bitmap.createBitmap(bitmap, left, top, cropWidth, cropHeight)
+        }
+        try {
+            val recognised = try {
+                fallback.recognise(crop, sourceLanguage)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                logcat(LogPriority.WARN, error) { "ML Kit ROI fallback failed for a PP-OCR detector box" }
+                emptyList()
+            } catch (error: LinkageError) {
+                logcat(LogPriority.WARN, error) { "ML Kit ROI fallback linkage failed for a PP-OCR detector box" }
+                emptyList()
+            }
+            return recognised.mapNotNull { block ->
+                val mapped = Rect(
+                    (block.box.left / factor).roundToInt() + left,
+                    (block.box.top / factor).roundToInt() + top,
+                    (block.box.right / factor).roundToInt() + left,
+                    (block.box.bottom / factor).roundToInt() + top,
+                )
+                if (mapped.width() <= 0 || mapped.height() <= 0 ||
+                    mapped.left < 0 || mapped.top < 0 || mapped.right > bitmap.width || mapped.bottom > bitmap.height
+                ) {
+                    null
+                } else {
+                    block.copy(
+                        box = mapped,
+                        corners = if (block.corners.size == 8) {
+                            TextGeometry.offset(
+                                TextGeometry.scale(block.corners, 1f / factor),
+                                left.toFloat(),
+                                top.toFloat(),
+                            )
+                        } else {
+                            emptyList()
+                        },
+                    )
+                }
+            }
+        } finally {
+            if (!crop.isRecycled) crop.recycle()
+        }
     }
 
     private fun isCoveredByExisting(

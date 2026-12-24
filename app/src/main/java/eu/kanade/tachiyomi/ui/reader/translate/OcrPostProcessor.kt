@@ -63,8 +63,9 @@ internal object OcrPostProcessor {
         val wordCount = text.trim().split(Regex("\\s+")).count { it.any(Char::isLetter) }
         val textHeightFloor = maxOf(3f, minOf(pageWidth, pageHeight) * 0.0045f)
         // Short dialogue (including two-word fragments) keeps a bounded, non-zero confidence floor.
-        val shortOrSmall = letterCount in 1..6 || (letterCount <= 18 && wordCount in 2..4) ||
-            (bottom - top) < textHeightFloor * 1.6f
+        val numericOnly = text.isNotBlank() && text.all { it.isDigit() }
+        val shortOrSmall = numericOnly || letterCount in 1..6 ||
+            (letterCount <= 18 && wordCount in 2..4) || (bottom - top) < textHeightFloor * 1.6f
         val confidenceThreshold = if (shortOrSmall) minOf(configuredThreshold, 0.35f) else configuredThreshold
         if (!isValidCandidate(
                 text = text,
@@ -82,10 +83,17 @@ internal object OcrPostProcessor {
             return false
         }
 
-        // Keep the long-sentence and high-confidence exemptions from the OCR quality gate.
-        val longSentence = isLongSentence(text)
+        // Text length alone is not evidence of a correct OCR reading. Reject a clear
+        // clipped-fragment pattern before the normal confidence/background decision.
+        if (profile.script == CandidateScript.LATIN &&
+            isSuspiciousLatinFragment(text) &&
+            (confidence == null || confidence < FRAGMENT_CONFIDENCE_FLOOR)
+        ) {
+            return false
+        }
         val confidentText = confidence?.let { it >= 0.88f } == true
-        return longSentence || confidentText || backgroundIsClean()
+        val supportedShortText = shortOrSmall && confidence?.let { it >= confidenceThreshold } == true
+        return confidentText || supportedShortText || backgroundIsClean()
     }
 
     internal fun isValidCandidate(
@@ -107,11 +115,8 @@ internal object OcrPostProcessor {
         val height = bottom - top
         if (width <= 0 || height <= 0) return false
 
-        // Once OCR has recovered a substantial natural-language sentence, bypass the
-        // short-fragment confidence and geometry filters; keep only safe box/bounds checks.
-        if (isLongSentence(value)) return true
-
         // An engine without confidence output remains unknown, not fabricated as 1.0.
+        // Long strings still obey confidence and geometry checks: length cannot repair a clipped crop.
         if (confidence != null &&
             (!confidence.isFinite() || confidence !in 0f..1f || confidence < confidenceThreshold)
         ) {
@@ -124,9 +129,12 @@ internal object OcrPostProcessor {
                 type == Character.COMBINING_SPACING_MARK.toInt() ||
                 type == Character.ENCLOSING_MARK.toInt()
         }
-        val letterLike = letters + if (profile.script == CandidateScript.ARABIC) marks else 0
+        val digits = value.count(Char::isDigit)
+        val numericOnly = letters == 0 && digits > 0
+        val letterLike = letters + digits + if (profile.script == CandidateScript.ARABIC) marks else 0
         val minimumLetters = when {
             profile.script == CandidateScript.CJK -> 1
+            numericOnly -> 1
             profile.script == CandidateScript.LATIN && letters == 1 &&
                 (
                     value.equals("i", ignoreCase = true) || value.equals("a", ignoreCase = true) ||
@@ -135,7 +143,9 @@ internal object OcrPostProcessor {
             else -> 2
         }
         if (letterLike < minimumLetters) return false
-        if (profile.script != CandidateScript.ARABIC && letters.toFloat() / value.length < 0.5f) return false
+        if (!numericOnly && profile.script != CandidateScript.ARABIC &&
+            letters.toFloat() / value.length < 0.5f
+        ) return false
         // Use the shorter page dimension so long webtoon canvases do not reject valid text.
         val minTextHeight = maxOf(3f, minOf(pageWidth, pageHeight) * 0.0045f)
         if (height < minTextHeight) return false
@@ -202,7 +212,26 @@ internal object OcrPostProcessor {
         cp in 0x0600..0x06FF || cp in 0x0750..0x077F || cp in 0x08A0..0x08FF ||
             cp in 0xFB50..0xFDFF || cp in 0xFE70..0xFEFF
 
-    /** Identifies substantial natural-language lines before aggressive geometry gates. */
+    private const val FRAGMENT_CONFIDENCE_FLOOR = 0.65f
+
+    /**
+     * Detects the clipped OCR pattern seen when a crop drops the start/end of a line.
+     * Require several orphan single-letter tokens in a long Latin line; "I" and "A" are
+     * valid dialogue and never count as fragments.
+     */
+    private fun isSuspiciousLatinFragment(text: String): Boolean {
+        val tokens = Regex("[\\p{L}\\p{N}']+")
+            .findAll(text)
+            .map { it.value }
+            .toList()
+        if (tokens.size < 5) return false
+        val orphanLetters = tokens.count {
+            it.length == 1 && !it.equals("i", ignoreCase = true) && !it.equals("a", ignoreCase = true)
+        }
+        return orphanLetters >= 2 && orphanLetters.toFloat() / tokens.size >= 0.18f
+    }
+
+    /** Identifies substantial natural-language lines for diagnostics/tests, not as a quality exemption. */
     internal fun isLongSentence(text: String): Boolean {
         val value = text.trim()
         if (value.isEmpty() || value.none { it.isWhitespace() }) return false

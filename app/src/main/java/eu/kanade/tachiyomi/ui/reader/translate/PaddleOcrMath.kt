@@ -404,7 +404,7 @@ object PaddleOcrMath {
     fun mergeLines(
         lines: List<TextBlock>,
         joinStacked: Boolean = false, // KMK
-        sameSpeechRegion: (TextBlock, TextBlock) -> Boolean = { _, _ -> true },
+        sameSpeechRegion: (TextBlock, TextBlock) -> Boolean? = { _, _ -> true },
     ): List<TextBlock> {
         // OCR engines may return one box per word or glyph. Reassemble adjacent fragments
         // on the same horizontal baseline before grouping stacked lines into a dialogue block.
@@ -415,10 +415,13 @@ object PaddleOcrMath {
         val groups = ArrayList<MutableList<TextBlock>>()
         for (line in horizontal.sortedWith(compareBy({ it.box.top }, { it.box.left }))) {
             val target = groups.firstOrNull { group ->
-                // KMK: lines set tightly under each other are one sentence even if no bubble outline was found.
+                // A positive "different balloon" result is authoritative. Geometry may join
+                // stacked lines only when the detector could not establish ownership.
+                val ownership = group.map { existing -> sameSpeechRegion(existing, line) }
                 (
-                    group.all { existing -> sameSpeechRegion(existing, line) } ||
-                        (joinStacked && group.any { existing -> isStackedLine(existing, line) })
+                    ownership.all { it == true } ||
+                        (joinStacked && ownership.none { it == false } &&
+                            group.any { existing -> isStackedLine(existing, line) })
                     ) &&
                     group.none { existing -> sameHorizontalRow(existing, line) } &&
                     belongsWithinSpeechGroup(group, line)
@@ -452,12 +455,13 @@ object PaddleOcrMath {
 
     private fun mergeHorizontalFragments(
         lines: List<TextBlock>,
-        sameSpeechRegion: (TextBlock, TextBlock) -> Boolean,
+        sameSpeechRegion: (TextBlock, TextBlock) -> Boolean?,
     ): List<TextBlock> {
         val rows = ArrayList<MutableList<TextBlock>>()
         for (line in lines.sortedWith(compareBy({ it.box.centerY() }, { it.box.left }))) {
             val target = rows.firstOrNull { row ->
-                row.all { existing -> sameSpeechRegion(existing, line) } &&
+                val ownership = row.map { existing -> sameSpeechRegion(existing, line) }
+                ownership.none { it == false } &&
                     row.any { existing ->
                         sameHorizontalRow(existing, line) && canJoinHorizontalFragments(existing, line)
                     }

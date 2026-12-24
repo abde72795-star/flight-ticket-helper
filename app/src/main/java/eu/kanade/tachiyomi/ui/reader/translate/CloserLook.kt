@@ -344,11 +344,14 @@ internal data class CloserLookEntry(
     val newConfidence: Float?,
     val decision: CloserLookDecision,
     val ms: Long,
+    /** Result of the secondary recogniser and any configured fallback. */
+    val readStatus: String = "read",
 ) {
     fun asReportLine(): String =
         "[$primaryEngine] \"$originalText\" conf=${originalConfidence ?: "-"} box=${box.flattenToString()} " +
             "why=${reasons.joinToString("+")} -> [$secondaryEngine] \"${newText ?: ""}\" " +
-            "conf=${newConfidence ?: "-"} $decision ${ms}ms"
+            "conf=${newConfidence ?: "-"} read_status=$readStatus decision=$decision " +
+            "original_retained=${decision == CloserLookDecision.KEPT} ${ms}ms"
 }
 
 /** Second look at the lines ML Kit is unsure of, with PP-OCR; the first reading stays on any failure. */
@@ -396,13 +399,18 @@ internal class CloserLook(
                     val level = if (turned) crop.levelled(line.angle) else null
                     var usedEngine = secondary
                     val input = level ?: crop.bitmap
+                    var readStatus = "secondary-read"
                     val rawRead = try {
-                        secondary.recognise(input, language).filter { it.text.isNotBlank() }
+                        secondary.recognise(input, language).filter { it.text.isNotBlank() }.also {
+                            if (it.isEmpty()) readStatus = "secondary-empty"
+                        }
                     } catch (error: CancellationException) {
                         throw error
-                    } catch (_: Exception) {
+                    } catch (error: Exception) {
+                        readStatus = "secondary-error:${error.javaClass.simpleName}"
                         emptyList()
-                    } catch (_: LinkageError) {
+                    } catch (error: LinkageError) {
+                        readStatus = "secondary-linkage-error:${error.javaClass.simpleName}"
                         emptyList()
                     }
                     val recoveredRead = if (rawRead.isNotEmpty() || fallback == null || fallback === secondary) {
@@ -411,13 +419,20 @@ internal class CloserLook(
                         // PP-OCR's detector can return zero boxes on a tight, enlarged line crop.
                         // Re-read that crop with ML Kit instead of silently keeping a known-doubtful result.
                         usedEngine = fallback
+                        readStatus = if (readStatus.startsWith("secondary-error") ||
+                            readStatus.startsWith("secondary-linkage-error")
+                        ) "secondary-failed-fallback" else "secondary-empty-fallback"
                         try {
-                            fallback.recognise(input, language).filter { it.text.isNotBlank() }
+                            fallback.recognise(input, language).filter { it.text.isNotBlank() }.also {
+                                if (it.isEmpty()) readStatus += "-empty" else readStatus += "-read"
+                            }
                         } catch (error: CancellationException) {
                             throw error
-                        } catch (_: Exception) {
+                        } catch (error: Exception) {
+                            readStatus += "-error:${error.javaClass.simpleName}"
                             emptyList()
-                        } catch (_: LinkageError) {
+                        } catch (error: LinkageError) {
+                            readStatus += "-linkage-error:${error.javaClass.simpleName}"
                             emptyList()
                         }
                     }
@@ -451,13 +466,14 @@ internal class CloserLook(
                         primaryId, line.text, line.confidence, line.box, reasons, usedEngine.id,
                         text, confidence, if (dropped) CloserLookDecision.DROPPED else decision,
                         SystemClock.elapsedRealtime() - started,
+                        readStatus,
                     )
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    failed(line, reasons, started)
+                    failed(line, reasons, started, "exception:${error.javaClass.simpleName}")
                 } catch (error: LinkageError) {
-                    failed(line, reasons, started)
+                    failed(line, reasons, started, "linkage-error:${error.javaClass.simpleName}")
                 } finally {
                     crop?.recycle()
                 }
@@ -467,9 +483,9 @@ internal class CloserLook(
         return PaddleOcrMath.orderBlocks(result)
     }
 
-    private fun failed(line: TextBlock, reasons: List<String>, started: Long) = CloserLookEntry(
+    private fun failed(line: TextBlock, reasons: List<String>, started: Long, status: String) = CloserLookEntry(
         primaryId, line.text, line.confidence, line.box, reasons, secondary.id,
-        null, null, CloserLookDecision.KEPT, SystemClock.elapsedRealtime() - started,
+        null, null, CloserLookDecision.KEPT, SystemClock.elapsedRealtime() - started, status,
     )
 
     companion object {

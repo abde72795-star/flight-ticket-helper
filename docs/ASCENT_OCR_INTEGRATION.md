@@ -1,7 +1,7 @@
 # Ascent OCR integration — implementation and verification ledger
 
-Target baseline: `9aa3c3ed979c14469fe496cce19194dd3604ecad` (Actions run 48574382842).
-Working branch: `ascent/checkmate-ocr-completion`.
+Target baseline: `2f69b4c39663fd1d445c8fc073856ae1625a3c08` (Actions run 51464454258).
+Working branch: `claude/ascent-speed-logic-2` (repair base `eb182728f84c701a754d7cc8b2cfe4ffd11faba1`).
 
 This document distinguishes implemented changes from checks that have not yet run. A committed change is not considered verified until the matching test/build job passes.
 
@@ -22,8 +22,8 @@ The inspected source is evidence for behaviour, not a complete recoverable speci
 ### 1. Mixed Auto recognition
 
 - Added `UncoveredOcrEngine` and a PP-OCRv5 `recogniseUncovered` path.
-- Auto reads with the app's ML Kit script recognisers first. It preserves those original blocks, runs the PP detector, filters detector boxes already covered by ML Kit, then recognises only the uncovered regions. CJK language tags (`ja`/`zh`) or CJK script detected from ML Kit select the pinned FP32 PP-OCRv6 Manga model; the PP-OCRv5 multilingual family is used for other scripts.
-- If the PP partial pass cannot run, Auto attempts the full-page PP path rather than silently treating a partial ML Kit result as complete.
+- Auto's whole-page mixed route keeps ML Kit's results and asks PP-OCR to read only detector boxes not covered by ML Kit. CJK language tags (`ja`/`zh`) or CJK script detected from ML Kit select the pinned FP32 PP-OCRv6 Manga model; the PP-OCRv5 multilingual family is used for other scripts.
+- If the PP partial pass fails, Auto falls back to the full-page PP path. If both ML Kit and a successful PP detector return no text, Auto performs one full-page PP verification rather than declaring a blank page.
 - A closed ML Kit recogniser is not marked permanently unavailable. An optional-module exception uses PP-OCR for the current page but allows a later ML Kit retry. Other ML Kit runtime/recognition exceptions switch the process to PP-OCR.
 - Added unit tests for mixed result retention, optional-module retry and permanent-failure fallback.
 
@@ -34,7 +34,7 @@ The inspected source is evidence for behaviour, not a complete recoverable speci
 - If the Small partial pass is unavailable, or both passes return no usable text, the Auto engine receives an accurate whole-page retry.
 - Manual OCR engine selections are not replaced by the Quick/Small sequence. The special lookahead route is gated to the Auto mode.
 - The reader's existing visible-page/scan scheduling and page cache key structure are preserved.
-- Auto-only region location uses the PP-OCRv6 detector and now reports its model-load and detector timings; manual ML Kit/PP-OCR choices skip this helper so no second detector is silently instantiated behind a manual selection.
+- Balanced/Careful page scheduling uses the PP detector in native-resolution strips, forms padded ROIs and sends each crop to the selected engine. For `ML_PLUS_PP`, the selected engine is Auto: ML Kit reads the crop first and PP-OCR recovers only uncertain/uncovered parts. Fastest keeps its single-pass route.
 - Supplemental text is removed only when an existing OCR block covers at least 90% of its detector box, matching the uncovered-region test and avoiding loss of partially uncovered text.
 
 ### 3. Recogniser lifecycle, loading and memory
@@ -57,8 +57,16 @@ The inspected source is evidence for behaviour, not a complete recoverable speci
 
 ### 5. Diagnostics
 
-- OCR reports now include the Auto route, selected/combined engine IDs, elapsed time, ML Kit and PP-OCR block counts, failure reasons, region count, image size, regional pixel budget and whether the Quick-to-Small/accurate retry ran.
-- Existing RAW OCR block reporting and orientation diagnostics remain.
+- Region tracing records detector strips, overlapping/deferred boxes, ROI bounds, recogniser dispatch, empty/failed reads, unresolved candidates, recoveries and full-page fallback reasons. `recogniser=not-run` in a detector-only event means coordinates were produced for the next crop stage, not that a recognition attempt failed.
+- Reports trace RAW -> GROUPED -> SELECTED OCR -> TRANSLATION INPUT -> TRANSLATION OUTPUT -> FINAL OVERLAY PLAN -> FINAL RENDER. Closer Look records empty/error/fallback status and whether the original reading was retained. Clipboard truncation preserves both the beginning and the final tail.
+
+### 6. Repairs added for the reported OCR failures
+
+- Long text no longer bypasses recognition confidence and geometric checks. A conservative clipped-Latin pattern (multiple orphan one-letter tokens in a long line) is rejected only when confidence is weak/unknown.
+- Supported standalone digits such as `2` and `6` are eligible for the bounded short-text confidence floor rather than being unconditionally rejected by a two-letter minimum.
+- PP-detected ROIs that produce empty or symbol-only recognition are retried using the configured local fallback recogniser on an expanded crop; coordinates and corners are mapped back into the original page.
+- Region crops are scaled during bitmap creation, avoiding a full-resolution temporary bitmap before the device pixel budget is applied.
+- Explicitly different speech balloons are no longer merged merely because two lines are geometrically close; geometry is used as a fallback only when balloon ownership is unknown.
 
 ## User-weight packaging decision
 
@@ -80,7 +88,7 @@ Implemented/committed:
 - [x] Language/script and mixed-engine unit tests added.
 - [x] Auto routing diagnostics added, including region-locator model and timing data.
 - [x] New-installation Auto default and legacy `auto` migration; explicit manual engine settings preserved.
-- [x] Manual modes skip Auto's auxiliary region detector.
+- [x] Manual OCR modes remain authoritative: region location never silently substitutes a different recognition engine.
 
 Not yet verified:
 - [ ] Run `spotlessCheck`, Kotlin compilation, the complete unit-test suite and SQLDelight migration verification on this exact branch head.
@@ -90,7 +98,7 @@ Not yet verified:
 - [ ] Confirm APK contents contain native runtimes but no OCR detector/recogniser weight files.
 - [ ] Run a clean preview APK build and inspect the resulting artifact.
 
-No build is considered complete until every item in the verification list passes. No build was intentionally started while those checks remain open.
+Code changes are not considered verified until the matching branch build, Kotlin compile, complete unit tests, SQLDelight check, native ABI checks and APK-content checks pass. Device-only quality still requires exercising short dialogue, standalone digits, close neighbouring balloons, vertical CJK and long webtoon pages.
 
 ## References
 
