@@ -1073,6 +1073,7 @@ object PageTranslationService {
                         // another prefetched page runs, so counters must not live on the shared engine.
                         val autoDiagnostics = AscentAutoOcrEngine.DiagnosticCollector()
                         val modelDiagnostics = OcrRunDiagnosticsCollector()
+                        val regionDiagnostics = OcrRegionDiagnosticsCollector(enabled = diagnose)
                         var regionCount = 0
                         // KMK --> Progressive reading: a long page, or one read by regions, is translated as it is read.
                         val progressive = publishStatus && !forceRetranslate && !quickPage && cachedPartial == null &&
@@ -1098,7 +1099,7 @@ object PageTranslationService {
                                 null
                             }
                             val voteScope = ScriptVoteScope(seriesId) // KMK
-                            val read = withContext(autoDiagnostics + modelDiagnostics + DetectionLevel(readLevel) + voteScope) {
+                            val read = withContext(autoDiagnostics + modelDiagnostics + regionDiagnostics + DetectionLevel(readLevel) + voteScope) {
                                 // KMK
                                 // Region-first: a quick detector finds where lettering is, then each region is cropped,
                                 // enlarged and read alone, as a hand-drawn selection is. The whole-page pass is kept for
@@ -1253,6 +1254,8 @@ object PageTranslationService {
                         } else {
                             "\n== OCR MODEL DETAILS ==\n" + modelReports.joinToString("\n")
                         }
+                        val regionTrace = regionDiagnostics.report()
+                        val regionReport = if (regionTrace.isEmpty()) "" else "\n== OCR REGION FLOW ==\n$regionTrace"
                         val retryReport = buildString {
                             if (quickAccurateAttempted) append("\nquick_to_accurate=performed")
                             if (accurateFullPageRetryAttempted) append("\naccurate_full_page_retry=performed")
@@ -1262,7 +1265,7 @@ object PageTranslationService {
                         val rawReport = if (diagnose) {
                             "engine=${scanOcr.id} lang=$ocrLanguage level=${ocrLevel()} regions=$regionCount ${bitmap.width}x${bitmap.height} " +
                                 "${diagnosticMs}ms region_pixel_budget=$maxOcrRegionPixels\n== RAW (${recognisedLines.size}) ==\n" + describeBlocks(recognisedLines) +
-                                autoReport + modelReport + retryReport +
+                                autoReport + modelReport + regionReport + retryReport +
                                 if (orientations.isEmpty()) "" else "\n== ORIENTATIONS ==\n$orientations"
                         } else {
                             ""
@@ -2577,6 +2580,13 @@ object PageTranslationService {
         val ahead = HashMap<Int, Deferred<List<Rect>?>>()
         try {
             readRegions(this, ahead, bitmap, source, level, engine, sureThreshold, betweenRegions, onSliceCompleted)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            currentCoroutineContext()[OcrRegionDiagnosticsCollector]?.add(
+                "fallback=full-page reason=region_pipeline_exception type=${error.javaClass.simpleName} message=${error.message.orEmpty().replace('\\n', ' ').take(120)}",
+            )
+            null
         } finally {
             ahead.values.forEach { it.cancel() }
         }
@@ -2594,12 +2604,18 @@ object PageTranslationService {
         betweenRegions: suspend () -> Unit,
         onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit,
     ): Pair<List<TextBlock>, Int>? {
+        val regionDiagnostics = currentCoroutineContext()[OcrRegionDiagnosticsCollector]
         suspend fun locateStrip(top: Int): List<Rect>? {
             val isLast = top + STRIP_HEIGHT + STRIP_OVERLAP >= bitmap.height
             val height = if (isLast) bitmap.height - top else STRIP_HEIGHT + STRIP_OVERLAP
             val strip = if (top == 0 && isLast) bitmap else Bitmap.createBitmap(bitmap, 0, top, bitmap.width, height)
             return try {
-                paddleOcr.locate(strip, source)
+                val boxes = paddleOcr.locate(strip, source)
+                regionDiagnostics?.add(
+                    "strip=${top / STRIP_HEIGHT} top=$top height=$height detector_boxes=${boxes?.size ?: -1} " +
+                        "detector_state=${if (boxes == null) \"failed\" else \"completed\"}",
+                )
+                boxes
             } finally {
                 if (strip !== bitmap) strip.recycle()
             }
@@ -2632,13 +2648,20 @@ object PageTranslationService {
             val y = current * STRIP_HEIGHT
             val last = current == stripCount - 1
             val stripHeight = if (last) bitmap.height - y else STRIP_HEIGHT + STRIP_OVERLAP
-            val detected = (ahead.remove(current) ?: scope.async { locateStrip(current) }).await() ?: return null
+            val detected = (ahead.remove(current) ?: scope.async { locateStrip(current) }).await() ?: run {
+                regionDiagnostics?.add("strip=$current state=detector-failed fallback=full-page")
+                return null
+            }
             val upcoming = nextStrip(current)
             if (upcoming >= 0 && upcoming !in ahead) ahead[upcoming] = scope.async { locateStrip(upcoming) }
 
             val keepFrom = if (y > 0) STRIP_OVERLAP / 2 else 0
             val keepTo = if (last) stripHeight else stripHeight - STRIP_OVERLAP / 2
-            detected.filter { it.centerY() in keepFrom until keepTo }.forEach { box ->
+            val ownedBoxes = detected.filter { it.centerY() in keepFrom until keepTo }
+            regionDiagnostics?.add(
+                "strip=$current detector_boxes=${detected.size} owned=${ownedBoxes.size} overlap_deferred=${detected.size - ownedBoxes.size}",
+            )
+            ownedBoxes.forEach { box ->
                 if (box.width() > 0 && box.height() > 0) {
                     pending += Rect(box).apply { offset(0, y) }
                     candidates += Rect(box).apply { offset(0, y) } // KMK
@@ -2649,6 +2672,7 @@ object PageTranslationService {
                 val unique = RegionPlanner.deduplicateBoxes(pending)
                 pending.clear()
                 pending.addAll(unique)
+                regionDiagnostics?.add("strip=$current pending_after_dedup=${pending.size} detected_page_boxes=${candidates.size}")
             }
 
             val safeDownTo = if (last) {
@@ -2663,8 +2687,21 @@ object PageTranslationService {
             while (pending.isNotEmpty()) {
                 val candidate = RegionPlanner.regions(pending, bitmap.width, bitmap.height)
                     .firstOrNull { flush || it.bottom <= stableBefore } ?: break
-                if (regionCount >= MAX_READ_REGIONS) return null
+                if (regionCount >= MAX_READ_REGIONS) {
+                    regionDiagnostics?.add(
+                        "fallback=full-page reason=max_read_regions limit=$MAX_READ_REGIONS pending=${pending.size} detected=${candidates.size}",
+                    )
+                    return null
+                }
 
+                val regionNumber = regionCount + 1
+                val detectorBoxesInRegion = candidates.count { candidateBox ->
+                    candidate.contains(candidateBox.centerX(), candidateBox.centerY())
+                }
+                regionDiagnostics?.add(
+                    "region=$regionNumber crop=[${candidate.left},${candidate.top},${candidate.right},${candidate.bottom}] " +
+                        "detector_boxes=$detectorBoxesInRegion state=crop-created",
+                )
                 val base = Bitmap.createBitmap(
                     bitmap,
                     candidate.left,
@@ -2691,6 +2728,7 @@ object PageTranslationService {
                     } else {
                         base
                     }
+                    regionDiagnostics?.add("region=$regionNumber state=sent-to-recognizer engine=${engine.id}")
                     val recognised = recogniseWithRetry(
                         input,
                         source,
@@ -2699,11 +2737,16 @@ object PageTranslationService {
                         sureThreshold = sureThreshold,
                         betweenStrips = betweenRegions,
                     )
-                    for (line in recognised) {
-                        if (line.text.isBlank()) continue
-                        val mapped = line.fromCrop(factor, candidate.left, candidate.top)
-                        if (candidate.contains(mapped.box.centerX(), mapped.box.centerY())) lines += mapped
-                    }
+                    val mapped = recognised.asSequence()
+                        .filter { it.text.isNotBlank() }
+                        .map { it.fromCrop(factor, candidate.left, candidate.top) }
+                        .filter { candidate.contains(it.box.centerX(), it.box.centerY()) }
+                        .toList()
+                    lines += mapped
+                    regionDiagnostics?.add(
+                        "region=$regionNumber recognizer_outputs=${recognised.size} mapped_outputs=${mapped.size} " +
+                            "state=${if (mapped.isEmpty()) \"no-reading\" else \"read\"}",
+                    )
                 } finally {
                     input?.takeIf { it !== base }?.recycle()
                     base.recycle()
@@ -2735,14 +2778,42 @@ object PageTranslationService {
             index = nextStrip(-1)
         }
 
-        if (!detectedAnyBox || regionCount == 0) return null
+        if (!detectedAnyBox || regionCount == 0) {
+            regionDiagnostics?.add(
+                "fallback=full-page reason=${if (!detectedAnyBox) \"no-valid-detector-boxes\" else \"no-region-crops\"} detected=${candidates.size} regions=$regionCount",
+            )
+            return null
+        }
         // KMK -->
         // Candidates without a reading, and doubtful readings, are read again within the mode's budget.
-        val missing = OcrRecovery.unresolved(
-            RegionPlanner.deduplicateBoxes(candidates).map { it.toArea() },
-            lines.map { it.box.toArea() },
+        val uniqueCandidates = RegionPlanner.deduplicateBoxes(candidates)
+        val candidateAreas = uniqueCandidates.map { it.toArea() }
+        val missing = OcrRecovery.unresolved(candidateAreas, lines.map { it.box.toArea() })
+        regionDiagnostics?.add(
+            "recovery=started unique_candidates=${uniqueCandidates.size} unresolved_before=${missing.size} " +
+                "initial_readings=${lines.size} budget_regions=${OcrRecovery.budgetFor(level).maxRegions}",
         )
         val recovered = recoverRegions(bitmap, source, level, engine, missing, lines, sureThreshold, betweenRegions)
+        val unresolvedAfter = OcrRecovery.unresolved(candidateAreas, recovered.map { it.box.toArea() })
+        regionDiagnostics?.add(
+            "recovery=finished readings=${recovered.size} unresolved_after=${unresolvedAfter.size}",
+        )
+        uniqueCandidates.forEachIndexed { index, box ->
+            val unresolved = unresolvedAfter.any {
+                it.left == box.left && it.top == box.top && it.right == box.right && it.bottom == box.bottom
+            }
+            regionDiagnostics?.add(
+                "detected_candidate=${index + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] " +
+                    "outcome=${if (unresolved) \"unresolved-fallback\" else \"covered-by-ocr-output\"}",
+            )
+        }
+        if (!OcrRecovery.isComplete(candidateAreas, recovered.map { it.box.toArea() })) {
+            regionDiagnostics?.add(
+                "fallback=full-page reason=unresolved-detected-regions count=${unresolvedAfter.size} total=${uniqueCandidates.size}",
+            )
+            return null
+        }
+        regionDiagnostics?.add("region_pass=complete regions=$regionCount readings=${recovered.size}")
         return PaddleOcrMath.orderBlocks(recovered) to regionCount
         // KMK <--
     }
