@@ -339,6 +339,11 @@ internal object LatinOcrFixer {
 
     /** Unknown Latin tokens with G are often romanized names; spelling guesses must not replace that letter. */
     private fun changesGPosition(original: String, candidate: String): Boolean {
+        // Preserve every observed G even when a spelling candidate inserts or deletes another letter.
+        // Otherwise STATISTICG could be "corrected" to STATISTIC by deleting its final G.
+        val originalGs = original.count { it.uppercaseChar() == 'G' }
+        val candidateGs = candidate.count { it.uppercaseChar() == 'G' }
+        if (originalGs != candidateGs) return true
         if (original.length != candidate.length) return false
         return original.indices.any {
             original[it].uppercaseChar() == 'G' && candidate[it].uppercaseChar() != 'G'
