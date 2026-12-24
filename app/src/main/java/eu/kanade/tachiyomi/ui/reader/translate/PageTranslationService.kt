@@ -978,6 +978,7 @@ object PageTranslationService {
                 } else {
                     emptyList()
                 }
+                val diagnose = preferences.ocrDiagnostics().get()
                 var pageReport = ""
                 var batchesSent = 0
                 var gateHeld = false
@@ -1052,7 +1053,6 @@ object PageTranslationService {
                         report(job, Status.Working(running.value, Status.Stage.OCR)) // KMK
                         // OCR uses its own recognition dictionary setting; translation source is a separate gate.
                         // KMK -->
-                        val diagnose = preferences.ocrDiagnostics().get()
                         // The orientation log lives on the shared engine: only the page on screen fills it.
                         val paddle = (scanOcr as? PaddleOcrEngine)?.takeIf { diagnose && publishStatus }
                         paddle?.orientationLog = StringBuilder()
