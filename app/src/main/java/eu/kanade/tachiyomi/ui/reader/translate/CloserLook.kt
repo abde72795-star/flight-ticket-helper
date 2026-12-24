@@ -458,9 +458,14 @@ internal class CloserLook(
                     val shortLatinSource = UncertainTextDetector.scriptOf(line, language) == Script.LATIN &&
                         line.text.count(Char::isLetter) == 2
                     val secondaryConfidence = PaddleOcrMath.aggregateConfidence(rawRead)
+                    val secondaryLetterCount = rawRead.sumOf { block -> block.text.count(Char::isLetter) }
                     val weakShortLatinSecondary = shortLatinSource && rawRead.isNotEmpty() &&
-                        (secondaryConfidence == null || !secondaryConfidence.isFinite() ||
-                            secondaryConfidence < OcrResultResolver.SHORT_LATIN_RECOVERY_CONFIDENCE)
+                        (
+                            secondaryConfidence == null || !secondaryConfidence.isFinite() ||
+                                secondaryConfidence < OcrResultResolver.SHORT_LATIN_RECOVERY_CONFIDENCE ||
+                                (secondaryLetterCount <= 2 &&
+                                    secondaryConfidence < OcrResultResolver.SHORT_LATIN_AGREEMENT_CONFIDENCE)
+                            )
                     val shouldUseFallback = rawRead.isEmpty() || weakShortLatinSecondary
                     val recoveredRead = if (!shouldUseFallback || fallback == null || fallback === secondary) {
                         rawRead

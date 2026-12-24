@@ -120,30 +120,32 @@ class CloserLookTest {
         runBlocking {
             val page = Bitmap.createBitmap(240, 140, Bitmap.Config.ARGB_8888)
             try {
-                val pp = FakeOcrEngine(
-                    "pp-ocrv5-test",
-                    listOf(TextBlock(Rect(10, 10, 60, 30), "TY", confidence = 0.40f)),
-                )
-                val mlKit = FakeOcrEngine(
-                    "mlkit-crop-fallback",
-                    listOf(TextBlock(Rect(30, 20, 130, 60), "WHAT?!", confidence = 0.80f)),
-                )
-                val original = line("TY", 0.40f, Rect(80, 55, 130, 85))
-                val closer = CloserLook(
-                    primaryId = "mlkit-primary",
-                    secondary = pp,
-                    language = "en",
-                    maxPixels = 2_000_000L,
-                    timeMs = 5_000L,
-                    fallback = mlKit,
-                )
+                for (ppConfidence in listOf(0.40f, 0.80f)) {
+                    val pp = FakeOcrEngine(
+                        "pp-ocrv5-test",
+                        listOf(TextBlock(Rect(10, 10, 60, 30), "TY", confidence = ppConfidence)),
+                    )
+                    val mlKit = FakeOcrEngine(
+                        "mlkit-crop-fallback",
+                        listOf(TextBlock(Rect(30, 20, 130, 60), "WHAT?!", confidence = 0.80f)),
+                    )
+                    val original = line("TY", 0.40f, Rect(80, 55, 130, 85))
+                    val closer = CloserLook(
+                        primaryId = "mlkit-primary",
+                        secondary = pp,
+                        language = "en",
+                        maxPixels = 2_000_000L,
+                        timeMs = 5_000L,
+                        fallback = mlKit,
+                    )
 
-                val result = closer.refine(page, listOf(original)) {}
+                    val result = closer.refine(page, listOf(original)) {}
 
-                result.single().text shouldBe "WHAT?!"
-                pp.calls shouldBe 1
-                mlKit.calls shouldBe 1
-                closer.entries.single().readStatus shouldBe "secondary-weak-short-latin-fallback-read"
+                    result.single().text shouldBe "WHAT?!"
+                    pp.calls shouldBe 1
+                    mlKit.calls shouldBe 1
+                    closer.entries.single().readStatus shouldBe "secondary-weak-short-latin-fallback-read"
+                }
             } finally {
                 page.recycle()
             }
