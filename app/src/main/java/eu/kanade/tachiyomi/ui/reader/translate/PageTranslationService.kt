@@ -105,6 +105,13 @@ object PageTranslationService {
     /** Rendered result of a hand-selected bubble; null image means the selected region failed. */
     data class RegionResult(val success: Boolean, val failure: String?)
 
+    /** Partial region reads survive a whole-page fallback so already translated bubbles are not dispatched twice. */
+    private data class RegionReadResult(
+        val lines: List<TextBlock>,
+        val regionCount: Int,
+        val complete: Boolean,
+    )
+
     private val _recent = MutableStateFlow<RecentPage?>(null)
     val recent: StateFlow<RecentPage?> = _recent
 
@@ -1120,7 +1127,7 @@ object PageTranslationService {
                                             )
                                         )
                                 val sureThreshold = if (accurateRetranslate) 2.0f else readingMode?.sure ?: if (readLevel >= OCR_LEVEL_ACCURATE) 0.97f else 0.85f
-                                val byRegions = if (skipRegions) {
+                                val regionResult = if (skipRegions) {
                                     null
                                 } else {
                                     recogniseByRegions(
@@ -1131,27 +1138,35 @@ object PageTranslationService {
                                         sureThreshold,
                                         betweenRegions = yieldGate,
                                         onSliceCompleted = onSliceCompleted,
-                                    )
-                                        ?.also { regionCount = it.second }
-                                        ?.first
+                                    ).also { regionCount = it?.regionCount ?: 0 }
                                 }
+                                val byRegions = regionResult?.takeIf { it.complete }?.lines
                                 // A page that would be read in one call is cut where no text crosses, to be translated early.
-                                if (byRegions == null && progressive) cuts = bandCuts(bitmap, ocrLanguage)
+                                if (regionResult == null && progressive) cuts = bandCuts(bitmap, ocrLanguage)
                                 // KMK -->
                                 // Closer look: only the doubtful lines are cut from the original page and read again by
                                 // an independent engine; the better reading is kept. Off at the fastest level.
-                                var lines = byRegions ?: recogniseWithRetry(
-                                    bitmap,
-                                    ocrLanguage,
-                                    readLevel,
-                                    readEngine,
-                                    exhaustive = accurateRetranslate,
-                                    sureThreshold = sureThreshold,
-                                    cuts = cuts,
-                                    betweenStrips = yieldGate,
-                                    onSliceCompleted = onSliceCompleted,
-                                )
-                                // KMK: reading in strips knows no candidate regions, so only doubtful lines are read again.
+                                var lines = byRegions ?: run {
+                                    val fullPageLines = recogniseWithRetry(
+                                        bitmap,
+                                        ocrLanguage,
+                                        readLevel,
+                                        readEngine,
+                                        exhaustive = accurateRetranslate,
+                                        sureThreshold = sureThreshold,
+                                        cuts = cuts,
+                                        betweenStrips = yieldGate,
+                                        onSliceCompleted = { read, readDownTo, cleanCut, finalPage ->
+                                            val previouslyRead = regionResult?.takeIf { !it.complete }?.lines.orEmpty()
+                                            val cumulative = if (previouslyRead.isEmpty()) read else PageWindows.addMissed(previouslyRead, read)
+                                            onSliceCompleted(cumulative, readDownTo, cleanCut, finalPage)
+                                        },
+                                    )
+                                    val previouslyRead = regionResult?.takeIf { !it.complete }?.lines.orEmpty()
+                                    if (previouslyRead.isEmpty()) fullPageLines else PageWindows.addMissed(previouslyRead, fullPageLines)
+                                }
+                                // Reading in strips knows no detector candidates, so recover only after preserving
+                                // any valid regional readings already streamed to the translation pipeline.
                                 if (byRegions == null) {
                                     lines = recoverRegions(bitmap, ocrLanguage, readLevel, readEngine, emptyList(), lines, sureThreshold, yieldGate)
                                 }
@@ -2576,7 +2591,7 @@ object PageTranslationService {
         sureThreshold: Float = 0.97f,
         betweenRegions: suspend () -> Unit,
         onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
-    ): Pair<List<TextBlock>, Int>? = coroutineScope {
+    ): RegionReadResult? = coroutineScope {
         val ahead = HashMap<Int, Deferred<List<Rect>?>>()
         try {
             readRegions(this, ahead, bitmap, source, level, engine, sureThreshold, betweenRegions, onSliceCompleted)
@@ -2584,7 +2599,7 @@ object PageTranslationService {
             throw error
         } catch (error: Exception) {
             currentCoroutineContext()[OcrRegionDiagnosticsCollector]?.add(
-                "fallback=full-page reason=region_pipeline_exception type=${error.javaClass.simpleName} message=${error.message.orEmpty().replace('\\n', ' ').take(120)}",
+                "fallback=full-page reason=region_pipeline_exception type=${error.javaClass.simpleName} message=${error.message.orEmpty().replace('\n', ' ').take(120)}",
             )
             null
         } finally {
@@ -2603,7 +2618,7 @@ object PageTranslationService {
         sureThreshold: Float,
         betweenRegions: suspend () -> Unit,
         onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit,
-    ): Pair<List<TextBlock>, Int>? {
+    ): RegionReadResult? {
         val regionDiagnostics = currentCoroutineContext()[OcrRegionDiagnosticsCollector]
         suspend fun locateStrip(top: Int): List<Rect>? {
             val isLast = top + STRIP_HEIGHT + STRIP_OVERLAP >= bitmap.height
@@ -2613,7 +2628,7 @@ object PageTranslationService {
                 val boxes = paddleOcr.locate(strip, source)
                 regionDiagnostics?.add(
                     "strip=${top / STRIP_HEIGHT} top=$top height=$height detector_boxes=${boxes?.size ?: -1} " +
-                        "detector_state=${if (boxes == null) \"failed\" else \"completed\"}",
+                        "detector_state=${if (boxes == null) "failed" else "completed"}",
                 )
                 boxes
             } finally {
@@ -2650,7 +2665,11 @@ object PageTranslationService {
             val stripHeight = if (last) bitmap.height - y else STRIP_HEIGHT + STRIP_OVERLAP
             val detected = (ahead.remove(current) ?: scope.async { locateStrip(current) }).await() ?: run {
                 regionDiagnostics?.add("strip=$current state=detector-failed fallback=full-page")
-                return null
+                return if (detectedAnyBox) {
+                    RegionReadResult(PaddleOcrMath.orderBlocks(lines), regionCount, complete = false)
+                } else {
+                    null
+                }
             }
             val upcoming = nextStrip(current)
             if (upcoming >= 0 && upcoming !in ahead) ahead[upcoming] = scope.async { locateStrip(upcoming) }
@@ -2691,7 +2710,7 @@ object PageTranslationService {
                     regionDiagnostics?.add(
                         "fallback=full-page reason=max_read_regions limit=$MAX_READ_REGIONS pending=${pending.size} detected=${candidates.size}",
                     )
-                    return null
+                    return RegionReadResult(PaddleOcrMath.orderBlocks(lines), regionCount, complete = false)
                 }
 
                 val regionNumber = regionCount + 1
@@ -2729,14 +2748,23 @@ object PageTranslationService {
                         base
                     }
                     regionDiagnostics?.add("region=$regionNumber state=sent-to-recognizer engine=${engine.id}")
-                    val recognised = recogniseWithRetry(
-                        input,
-                        source,
-                        level,
-                        engine,
-                        sureThreshold = sureThreshold,
-                        betweenStrips = betweenRegions,
-                    )
+                    val recognised = try {
+                        recogniseWithRetry(
+                            input,
+                            source,
+                            level,
+                            engine,
+                            sureThreshold = sureThreshold,
+                            betweenStrips = betweenRegions,
+                        )
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        regionDiagnostics?.add(
+                            "region=$regionNumber state=recognizer-error type=${error.javaClass.simpleName} message=${error.message.orEmpty().take(100)} fallback=full-page",
+                        )
+                        return RegionReadResult(PaddleOcrMath.orderBlocks(lines), regionCount, complete = false)
+                    }
                     val mapped = recognised.asSequence()
                         .filter { it.text.isNotBlank() }
                         .map { it.fromCrop(factor, candidate.left, candidate.top) }
@@ -2745,7 +2773,7 @@ object PageTranslationService {
                     lines += mapped
                     regionDiagnostics?.add(
                         "region=$regionNumber recognizer_outputs=${recognised.size} mapped_outputs=${mapped.size} " +
-                            "state=${if (mapped.isEmpty()) \"no-reading\" else \"read\"}",
+                            "state=${if (mapped.isEmpty()) "no-reading" else "read"}",
                     )
                 } finally {
                     input?.takeIf { it !== base }?.recycle()
@@ -2780,9 +2808,13 @@ object PageTranslationService {
 
         if (!detectedAnyBox || regionCount == 0) {
             regionDiagnostics?.add(
-                "fallback=full-page reason=${if (!detectedAnyBox) \"no-valid-detector-boxes\" else \"no-region-crops\"} detected=${candidates.size} regions=$regionCount",
+                "fallback=full-page reason=${if (!detectedAnyBox) "no-valid-detector-boxes" else "no-region-crops"} detected=${candidates.size} regions=$regionCount",
             )
-            return null
+            return if (detectedAnyBox) {
+                RegionReadResult(PaddleOcrMath.orderBlocks(lines), regionCount, complete = false)
+            } else {
+                null
+            }
         }
         // KMK -->
         // Candidates without a reading, and doubtful readings, are read again within the mode's budget.
@@ -2804,17 +2836,18 @@ object PageTranslationService {
             }
             regionDiagnostics?.add(
                 "detected_candidate=${index + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] " +
-                    "outcome=${if (unresolved) \"unresolved-fallback\" else \"covered-by-ocr-output\"}",
+                    "outcome=${if (unresolved) "unresolved-fallback" else "covered-by-ocr-output"}",
             )
         }
-        if (!OcrRecovery.isComplete(candidateAreas, recovered.map { it.box.toArea() })) {
+        val complete = OcrRecovery.isComplete(candidateAreas, recovered.map { it.box.toArea() })
+        if (!complete) {
             regionDiagnostics?.add(
                 "fallback=full-page reason=unresolved-detected-regions count=${unresolvedAfter.size} total=${uniqueCandidates.size}",
             )
-            return null
+        } else {
+            regionDiagnostics?.add("region_pass=complete regions=$regionCount readings=${recovered.size}")
         }
-        regionDiagnostics?.add("region_pass=complete regions=$regionCount readings=${recovered.size}")
-        return PaddleOcrMath.orderBlocks(recovered) to regionCount
+        return RegionReadResult(PaddleOcrMath.orderBlocks(recovered), regionCount, complete)
         // KMK <--
     }
 
