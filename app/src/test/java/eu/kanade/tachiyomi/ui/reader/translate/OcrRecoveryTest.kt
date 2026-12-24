@@ -17,6 +17,15 @@ class OcrRecoveryTest {
     }
 
     @Test
+    fun `a region pass is incomplete when any detected candidate remains unread`() {
+        val candidates = listOf(area(10, 10, 60, 40), area(200, 200, 260, 240))
+        OcrRecovery.isComplete(candidates, listOf(area(12, 12, 58, 38))) shouldBe false
+        OcrRecovery.isComplete(candidates, listOf(area(12, 12, 58, 38), area(205, 205, 255, 235))) shouldBe true
+        OcrRecovery.isComplete(candidates, emptyList()) shouldBe false
+        OcrRecovery.isComplete(emptyList(), emptyList()) shouldBe false
+    }
+
+    @Test
     fun `a one-character bubble counts as read`() {
         OcrRecovery.unresolved(listOf(area(50, 50, 70, 70)), listOf(area(52, 52, 68, 68))).size shouldBe 0
     }
