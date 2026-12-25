@@ -14,6 +14,18 @@ internal object OcrTextSanitizer {
     private val strokeNoise = Regex("""(?i)([cil|jktvx])\1{4,}[.,!?]*""")
 
     // KMK -->
+    /**
+     * A dot or screentone speck the recogniser guessed a glyph for. Joined to real dialogue it corrupts
+     * the translation. An engine without a confidence score (null or 0) is never judged.
+     */
+    fun isSpeck(text: String, width: Int, height: Int, confidence: Float?): Boolean {
+        if (confidence == null || confidence <= 0f) return false
+        if (minOf(width, height) < MIN_GLYPH_PX && confidence < 0.5f) return true
+        return confidence < 0.15f && text.count(Char::isLetterOrDigit) <= 2
+    }
+
+    private const val MIN_GLYPH_PX = 9
+
     /** The word "com" on its own (not "come", "comic", "welcom"): everything before it on that line is a site name. */
     private val comWord = Regex("""(?i)^.*(?<![\p{L}\p{N}])com(?![\p{L}\p{N}])[\s.,;:!?/]*""")
 

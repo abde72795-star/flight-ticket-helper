@@ -143,12 +143,12 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                         label = stringResource(KMR.strings.translate_window_from),
                         current = languageName(source),
                         options = listOf(TranslationLanguages.AUTO to autoLabel) + TranslationLanguages.display,
-                        onPick = { prefs.sourceLanguage().set(it) },
+                        onPick = { prefs.chooseSourceLanguage(it) },
                     )
                 }
                 GradientButton("⇄") {
                     if (source != TranslationLanguages.AUTO) {
-                        prefs.sourceLanguage().set(target)
+                        prefs.chooseSourceLanguage(target)
                         prefs.targetLanguage().set(source)
                     }
                 }

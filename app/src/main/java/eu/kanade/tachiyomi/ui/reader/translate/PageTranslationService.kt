@@ -777,10 +777,12 @@ object PageTranslationService {
         } catch (e: PageTranslationException) {
             logcat(LogPriority.WARN, e) { "Page translation failed" }
             report(job, Status.Failed(e.message ?: "Translation failed")) // KMK
+            if (publishStatus) reportOutcome("failed", e) // KMK
             return null
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e) { "Page translation failed" }
             report(job, Status.Failed(e.message ?: e.javaClass.simpleName)) // KMK
+            if (publishStatus) reportOutcome("failed", e) // KMK
             return null
         } finally {
             // KMK -->
@@ -875,6 +877,7 @@ object PageTranslationService {
             scan?.onBlank?.invoke()
             scan?.onRecognised?.invoke(false)
             report(job, Status.Idle) // KMK
+            if (publishStatus) reportOutcome("skipped: page is blank") // KMK
             return null
         }
         if (!forceRetranslate) {
@@ -919,6 +922,8 @@ object PageTranslationService {
         // Pages without detected text are normal reader content, not translation failures.
         if (!forceRetranslate && manual.isEmpty() && noTextPages.contains(blocksKey)) {
             scan?.onRecognised?.invoke(false)
+            // KMK: an earlier reading found nothing to translate; say so instead of staying silent.
+            if (publishStatus) reportOutcome("skipped: no text to translate on an earlier reading")
             return null
         }
 
@@ -1355,7 +1360,10 @@ object PageTranslationService {
                             if ((!quickPage && scan == null) || scan?.final == true || (scan == null && accurateFullPageRetryAttempted)) {
                                 noTextPages.add(blocksKey)
                             }
-                            report(job, Status.Idle) // KMK
+                            // KMK -->
+                            val wrongLanguage = source != TranslationLanguages.AUTO && candidateBlocks.isNotEmpty()
+                            report(job, if (wrongLanguage) Status.Failed(NO_SOURCE_LANGUAGE_TEXT) else Status.Idle)
+                            // KMK <--
                             if (diagnose) {
                                 pageReport += "\n== TRANSLATION OUTPUT ==\nno blocks reached translation input\n"
                                 if (publishStatus) copyDiagnostics(pageReport) else aheadReports[imageHash] = pageReport
@@ -1835,7 +1843,7 @@ object PageTranslationService {
         // Unsure letters-and-digits noise ("HESAEADG3") never becomes a block of its own or joins the dialogue,
         // and a site's watermark ("QIMANHWL.COM") is neither translated nor painted over.
         val lines = readLines.filterNot {
-            OcrResultResolver.isUnsureDigitNoise(it) || OcrResultResolver.isWebAddress(it.text)
+            OcrResultResolver.isUnsureDigitNoise(it) || OcrResultResolver.isWebAddress(it.text) || isSpeck(it)
         }.let { kept ->
             // The stamped logo of a scan site ("ELFTOON", ".com") would cost a translation request per spelling.
             // Only in the page margin: a logo is never in the middle of the art.
@@ -2114,6 +2122,21 @@ object PageTranslationService {
     private fun describeBlocks(blocks: List<TextBlock>): String = blocks.joinToString("") {
         val confidence = it.confidence?.let { value -> String.format(Locale.US, "%.2f", value) } ?: "-"
         "[${it.box.left},${it.box.top},${it.box.right},${it.box.bottom}] c=$confidence ${it.text.replace("\n", " / ")}\n"
+    }
+
+    /** Why a visible page was left untranslated, so a diagnostics run is never silent. */
+    private suspend fun reportOutcome(outcome: String, error: Throwable? = null) {
+        if (!preferences.ocrDiagnostics().get()) return
+        copyDiagnostics(
+            buildString {
+                append("== PAGE OUTCOME ==\n").append(outcome)
+                append("\nsource=").append(preferences.sourceLanguage().get())
+                append(" ocr_language=").append(preferences.ocrRecognitionLanguage().get())
+                append(" ocr_engine=").append(preferences.ocrEngine().get())
+                append(" level=").append(ocrLevel())
+                error?.let { append('\n').append(it.stackTraceToString().take(2_000)) }
+            },
+        )
     }
 
     private suspend fun copyDiagnostics(report: String) {
@@ -2430,6 +2453,11 @@ object PageTranslationService {
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
             ?: throw PageTranslationException("Could not decode the image")
     }
+
+    // KMK -->
+    private fun isSpeck(block: TextBlock) =
+        OcrTextSanitizer.isSpeck(block.text, block.box.width(), block.box.height(), block.confidence)
+    // KMK <--
 
     private fun filterOcr(bitmap: Bitmap, items: List<TextBlock>): List<TextBlock> =
         OcrPostProcessor.filterOcr(
@@ -3076,6 +3104,8 @@ object PageTranslationService {
             // KMK <--
             val regionReaders = if (bestGap == 0) emptyList() else readers.take(budget.attempts)
             for ((attempt, reader) in regionReaders.withIndex()) {
+                // KMK: a slow region gets no further attempt once the page's recovery time is spent.
+                if (attempt > 0 && SystemClock.elapsedRealtime() - started > limitMs) break
                 val factor = OcrRecovery.scaleFor(crop, budget, attempt, maxOcrRegionPixels)
                 val read = try {
                     readCrop(bitmap, crop, factor, source, reader, level, expectedForArea)
@@ -3101,7 +3131,7 @@ object PageTranslationService {
             }
             // KMK -->
             // Nothing readable in a mostly dark region: light lettering on a dark balloon is read with inverted colours.
-            if (bestGap > 0 && !invertedTried) {
+            if (bestGap > 0 && !invertedTried && SystemClock.elapsedRealtime() - started <= limitMs) {
                 val kept = readInverted(bitmap, crop, budget, source, readers.first(), level, expectedForArea)
                 if (kept.isNotEmpty()) {
                     val score = ocrQualityScore(filterOcr(bitmap, kept))
@@ -3427,6 +3457,7 @@ object PageTranslationService {
     private const val OCR_DESKEW_MIN_DEGREES = 1.5f
     private const val EXHAUSTIVE_SCALE = 1.6f // KMK
     private const val MAX_AHEAD_REPORTS = 12 // KMK
+    private const val NO_SOURCE_LANGUAGE_TEXT = "لا يوجد نص باللغة المصدر المختارة في هذه الصفحة" // KMK
     // KMK -->
     private const val MAX_READ_REGIONS = 90
     private const val REGION_SETTLE_GUARD = 300

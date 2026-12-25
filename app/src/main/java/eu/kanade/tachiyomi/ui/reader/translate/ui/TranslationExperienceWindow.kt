@@ -253,11 +253,11 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
         // KMK: the rescan button is gone; recovery of missed bubbles runs by itself, by reading mode.
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
-                PopupChooser("من", lang(source), listOf(TranslationLanguages.AUTO to auto) + TranslationLanguages.display) { prefs.sourceLanguage().set(it) }
+                PopupChooser("من", lang(source), listOf(TranslationLanguages.AUTO to auto) + TranslationLanguages.display) { prefs.chooseSourceLanguage(it) }
             }
             PopupButton("⇄") {
                 if (source != TranslationLanguages.AUTO) {
-                    prefs.sourceLanguage().set(target)
+                    prefs.chooseSourceLanguage(target)
                     prefs.targetLanguage().set(source)
                 }
             }
@@ -285,6 +285,8 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
         if (advancedOcr) {
             // KMK <--
             val ocrItems = listOf(
+                // KMK: the way back to automatic engine selection by language.
+                OcrEngineMode.ASCENT_AUTO.id to "تلقائي · حسب اللغة",
                 OcrEngineMode.PADDLE.id to "PP-OCRv6 · محلي",
                 OcrEngineMode.PADDLE_MANGA_V6.id to "PP-OCRv6 Manga · محلي",
                 OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
@@ -313,7 +315,7 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
                 )
             }
             Text(
-                "اختيار محرك OCR يدوي؛ لا يوجد تبديل تلقائي للمحرك حسب اللغة.",
+                "«تلقائي» يختار المحرك حسب اللغة؛ أما المحرك اليدوي فلا يتبدل.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 10.sp,
             )

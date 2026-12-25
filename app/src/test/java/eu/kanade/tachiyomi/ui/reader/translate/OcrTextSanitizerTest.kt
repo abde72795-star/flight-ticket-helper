@@ -102,4 +102,13 @@ class OcrTextSanitizerTest {
         org.junit.jupiter.api.Assertions.assertEquals("", OcrTextSanitizer.clean("CCCCCCCC"))
         org.junit.jupiter.api.Assertions.assertEquals("AAAAAAA!", OcrTextSanitizer.clean("AAAAAAA!"))
     }
+
+    @org.junit.jupiter.api.Test
+    fun `specks are dropped, real small or unscored text is kept`() {
+        org.junit.jupiter.api.Assertions.assertTrue(OcrTextSanitizer.isSpeck("1", 2, 6, 0.24f))
+        org.junit.jupiter.api.Assertions.assertTrue(OcrTextSanitizer.isSpeck("品", 20, 20, 0.07f))
+        org.junit.jupiter.api.Assertions.assertFalse(OcrTextSanitizer.isSpeck("一", 40, 8, 0.9f))
+        org.junit.jupiter.api.Assertions.assertFalse(OcrTextSanitizer.isSpeck("HELLO", 60, 20, 0.12f))
+        org.junit.jupiter.api.Assertions.assertFalse(OcrTextSanitizer.isSpeck("a", 6, 6, null))
+    }
 }

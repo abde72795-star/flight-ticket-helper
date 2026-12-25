@@ -117,6 +117,14 @@ class TranslationPreferences(
 
     fun popupIconY() = preferenceStore.getFloat(Preference.appStateKey("page_translation_popup_y"), 0.75f)
 
+    // KMK -->
+    /** A new source language takes its own OCR dictionary; an earlier dictionary pick must not stick. */
+    fun chooseSourceLanguage(code: String) {
+        ocrRecognitionLanguage().set(TranslationLanguages.AUTO)
+        sourceLanguage().set(code)
+    }
+    // KMK <--
+
     fun requestRetranslate() {
         val epoch = epoch()
         epoch.set(epoch.get() + 1)
