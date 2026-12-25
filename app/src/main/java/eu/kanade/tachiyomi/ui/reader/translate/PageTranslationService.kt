@@ -860,8 +860,8 @@ object PageTranslationService {
             "ocr-pipeline=multiscript-union-post-group-filter-per-row-direction-v6-thin-stroke-confidence-retry",
             // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
             // from their stored (incomplete) text.
-            "ocr-reading=ascent-levels-v15-dark-balloons",
-            "translation-quality=arabic-script-gate-v2-usable-fallback",
+            "ocr-reading=ascent-levels-v16-chinese-stock-recovery-merge",
+            "translation-quality=arabic-script-gate-v3-refusal-phonetic",
             "translation-scheduling=progressive-400-700-700-context-v4",
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
@@ -895,7 +895,7 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v18-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1"
+        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v19-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1"
         val blocksKey = TranslatedPageCache.sha256("$imageHash|$cacheOcrId$blockCacheSuffix")
         // A page can reach the reader from Ascent's quick lookahead pass. Its OCR and translated blocks
         // are still valid for the same image/settings, even when the visible-page OCR level differs.
@@ -3042,9 +3042,12 @@ object PageTranslationService {
         var skippedRegions = 0
         for ((planIndex, area) in plan.withIndex()) {
             // The page is shown meanwhile; recovery never holds it back past the mode's time budget.
-            if (SystemClock.elapsedRealtime() - started > budget.timeMs) {
-                skippedRegions = plan.size - planIndex
-                break
+            // Regions with no reading at all come first in the plan and get twice the time of doubtful ones.
+            val unread = missingGroups.any { it === area } || dark.any { it === area }
+            val limitMs = if (unread) budget.timeMs * 2 else budget.timeMs
+            if (SystemClock.elapsedRealtime() - started > limitMs) {
+                skippedRegions++
+                continue
             }
             val expectedForArea = expectedAreas.filter { it.centerX in area.left until area.right && it.centerY in area.top until area.bottom }
             attemptedRegions++
@@ -3116,18 +3119,22 @@ object PageTranslationService {
                 diagnostics?.add("recovery_region=${planIndex + 1} state=no-reading attempts=${regionReaders.size}")
                 continue
             }
-            recoveredRegions++
             diagnostics?.add("recovery_region=${planIndex + 1} state=read blocks=${best.size} unresolved_lines=$bestGap score=$bestScore")
             val old = result.filter { line ->
                 line.box.centerX() in area.left until area.right && line.box.centerY() in area.top until area.bottom
             }
             val oldScore = if (old.isEmpty()) -Float.MAX_VALUE else ocrQualityScore(filterOcr(bitmap, old))
-            if (old.isEmpty() || bestScore > oldScore + 0.01f) {
-                val rest = result.filterNot { it in old }
-                // The crop's margin may have re-read a neighbour the page already holds; only new lines are added.
-                val fresh = best.filter { line -> rest.none { PageWindows.overlaps(it.box, line.box) } }
-                result = rest + fresh
-            }
+            val merged = OcrRecovery.mergeRecovered(
+                current = result,
+                old = old,
+                best = best,
+                better = old.isEmpty() || bestScore > oldScore + 0.01f,
+                missing = missing,
+                area = { it.box.toArea() },
+            )
+            // Counted only when the page really changed.
+            if (merged != result) recoveredRegions++
+            result = merged
         }
         diagnostics?.add(
             "recovery_summary attempted=$attemptedRegions recovered=$recoveredRegions empty=$emptyRegions " +

@@ -93,7 +93,25 @@ class OcrRecoveryTest {
         val plan = OcrRecovery.plan(listOf(region), listOf(area(12, 12, 58, 38), area(200, 200, 260, 240)), OcrRecovery.budgetFor(0))
         plan.size shouldBe 2
         val many = (0 until 30).map { area(it * 100, 0, it * 100 + 50, 30) }
-        OcrRecovery.plan(many, emptyList(), OcrRecovery.budgetFor(1)).size shouldBe OcrRecovery.budgetFor(1).maxRegions
+        OcrRecovery.plan(emptyList(), many, OcrRecovery.budgetFor(1)).size shouldBe OcrRecovery.budgetFor(1).maxRegions
+        // Unread places are never dropped for the mode's budget.
+        OcrRecovery.plan(many, emptyList(), OcrRecovery.budgetFor(0)).size shouldBe 30
+    }
+
+    @Test
+    fun `a recovered line touching its neighbour is still added, a repeated one is not`() {
+        val held = area(10, 10, 110, 50)
+        val touching = area(10, 35, 110, 90)
+        val repeated = area(12, 12, 108, 48)
+        val merged = OcrRecovery.mergeRecovered(
+            current = listOf(held),
+            old = emptyList(),
+            best = listOf(repeated, touching),
+            better = true,
+            missing = listOf(area(10, 55, 110, 90)),
+            area = { it },
+        )
+        merged shouldBe listOf(held, touching)
     }
 
     @Test

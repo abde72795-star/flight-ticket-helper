@@ -49,6 +49,9 @@ object LlmPrompt {
         if (options.target.substringBefore('-') == "ar") {
             append("The target output MUST be written entirely in Arabic script. Translate character names, personal names, nicknames, place names, titles, and sound effects by natural Arabic transliteration; do not preserve their Latin spelling. Translate the meaning of onomatopoeia into readable Arabic sound words. Never leave an English/Japanese/Korean/Chinese word untranslated merely because it is a name or sound effect. Keep numbers and punctuation when meaningful. ")
         }
+        if (options.source.substringBefore('-') in setOf("zh", TranslationLanguages.AUTO)) {
+            append("For Chinese text, translate what each sentence MEANS. Never write how it is pronounced (no Pinyin, no sound-by-sound Arabic spelling); only personal and place names are transliterated. ")
+        }
         // KMK -->
         if (options.target.substringBefore('-') == "ar") {
             append("A name or word preceded by its own first sound (N-NAMJOO, W-WAIT) is a stammer: transliterate the whole name in Arabic script and keep the stammer as a repeated first letter. ")

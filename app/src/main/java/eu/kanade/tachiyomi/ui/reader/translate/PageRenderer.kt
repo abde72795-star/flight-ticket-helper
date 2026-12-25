@@ -51,7 +51,7 @@ object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
     // KMK -->
-    const val VERSION = 36 // Ascent multiscale inpainting and OCR-geometry repair.
+    const val VERSION = 37 // Lettering stays inside detected balloons.
     // KMK <--
 
     private const val PADDING_PX = 4
@@ -143,8 +143,10 @@ object PageRenderer {
         // Two texts found in one bubble must not both take the whole of it.
         // The room comes from the cleaned bubble around the text, never from the shape of the OCR lines.
         val page = if (written.isEmpty()) null else analysedPage?.takeIf { it.matches(out) } ?: CaptionRegion.page(out)
+        val rooms = written.map { room(page!!, it.area.toArea(), it.background, it.block.verticalSource, out.width) }
+        val inBalloon = written.indices.filter { rooms[it].second }.map { written[it] }.toSet()
         val separated = separateAreas(
-            written.map { room(page!!, it.area.toArea(), it.background, it.block.verticalSource, out.width) },
+            rooms.map { it.first },
             written.map { it.block.box.toArea() },
         )
         val textAreas = written.indices.associate {
@@ -210,6 +212,7 @@ object PageRenderer {
                 sizes.getValue(p),
                 p.rotationDegrees,
                 sourceEm(p.block), // KMK
+                inBalloon = p in inBalloon,
             )
         }
         return out
@@ -647,7 +650,14 @@ object PageRenderer {
         return result
     }
 
-    private fun room(page: CaptionRegion.Page, box: Area, background: Int, vertical: Boolean, pageWidth: Int): Area {
+    /** The place for the text, and whether it is the inside of a detected balloon or caption. */
+    private fun room(
+        page: CaptionRegion.Page,
+        box: Area,
+        background: Int,
+        vertical: Boolean,
+        pageWidth: Int,
+    ): Pair<Area, Boolean> {
         val found = CaptionRegion.room(page, box, background)
         if (found != null) {
             // Keep clear of the outline.
@@ -655,9 +665,9 @@ object PageRenderer {
             val y = ((found.bottom - found.top) * BUBBLE_MARGIN / 2).roundToInt()
             val inner = Area(found.left + x, found.top + y, found.right - x, found.bottom - y)
             val enough = (inner.right - inner.left) >= (box.right - box.left) * 0.7f
-            if (enough) return inner
+            if (enough) return inner to true
         }
-        return if (vertical) widen(box, pageWidth) else box
+        return (if (vertical) widen(box, pageWidth) else box) to false
     }
 
     /** Without a caption around it, a narrow column is widened about its centre. */
@@ -697,6 +707,7 @@ object PageRenderer {
         size: Float,
         rotationDegrees: Float = 0f,
         sourceEm: Float = 0f, // KMK
+        inBalloon: Boolean = false,
     ) {
         // KMK -->
         val rtl = isRtlTarget(targetLanguage, text)
@@ -769,7 +780,16 @@ object PageRenderer {
                 layout = buildLayout(text, paint, layoutWidth, style, targetLanguage)
             }
         }
-        if (rtl && (layout.height > height || paint.measureText(longestWord) > width)) {
+        // Inside a balloon the letters shrink; the room never grows past its outline.
+        fun overflows() = layout.height > height || paint.measureText(longestWord) > width
+        if (inBalloon) {
+            while (overflows() && paint.textSize > MIN_TEXT_PX) {
+                paint.textSize = max(MIN_TEXT_PX, paint.textSize - 1f)
+                layout = buildLayout(text, paint, layoutWidth, style, targetLanguage)
+            }
+        }
+        // Text on artwork (or too long even at the smallest size) may take a little more room.
+        if (rtl && overflows()) {
             val grown = growAround(area, text, paint, style, targetLanguage, canvas.width, canvas.height)
             inner = Rect(grown).apply { inset(PADDING_PX / 2, PADDING_PX / 2) }
             width = max(1, inner.width())

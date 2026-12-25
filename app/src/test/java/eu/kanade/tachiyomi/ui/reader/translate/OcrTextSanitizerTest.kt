@@ -96,4 +96,10 @@ class OcrTextSanitizerTest {
         OcrTextSanitizer.clean("ICON. GOMEZ") shouldBe "ICON. GOMEZ"
     }
     // KMK <--
+
+    @org.junit.jupiter.api.Test
+    fun `line art read as one repeated letter is dropped, screams are kept`() {
+        org.junit.jupiter.api.Assertions.assertEquals("", OcrTextSanitizer.clean("CCCCCCCC"))
+        org.junit.jupiter.api.Assertions.assertEquals("AAAAAAA!", OcrTextSanitizer.clean("AAAAAAA!"))
+    }
 }

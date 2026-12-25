@@ -10,6 +10,9 @@ internal object OcrTextSanitizer {
     )
     private val whitespace = Regex("""\s+""")
 
+    /** Line art read as "CCCCCCCC" or "IIIIII". Screams and hums (AAAA, HHHH, MMMM, SSSS) are kept. */
+    private val strokeNoise = Regex("""(?i)([cil|jktvx])\1{4,}[.,!?]*""")
+
     // KMK -->
     /** The word "com" on its own (not "come", "comic", "welcom"): everything before it on that line is a site name. */
     private val comWord = Regex("""(?i)^.*(?<![\p{L}\p{N}])com(?![\p{L}\p{N}])[\s.,;:!?/]*""")
@@ -60,6 +63,7 @@ internal object OcrTextSanitizer {
 
     fun clean(text: String): String {
         val withoutZeroWidth = text.replace('\u200B', ' ').replace('\uFEFF', ' ')
+        if (strokeNoise.matches(withoutZeroWidth.trim())) return ""
         if (recruitmentHeader.containsMatchIn(withoutZeroWidth)) return ""
         val withoutWatermark = watermark.replace(withoutZeroWidth, " ")
         val withoutUrl = urls.replace(withoutWatermark, " ")

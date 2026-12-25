@@ -65,6 +65,21 @@ class TranslationQualityGateTest {
         TranslationQualityGate.usable("hello", "", "ar", "en") shouldBe false
     }
 
+    @Test
+    fun `a refusal is not a translation, but a character may apologise`() {
+        val refusal = "أعتذر، لكنني لا أستطيع مساعدتك في هذا الأمر."
+        TranslationQualityGate.inspect("CCCCCCCC", refusal, "ar", "en").accepted shouldBe false
+        TranslationQualityGate.inspect("I'm sorry, I can't help you with this", refusal, "ar", "en").accepted shouldBe true
+    }
+
+    @Test
+    fun `Chinese spelled out by its sound is rejected`() {
+        TranslationQualityGate.inspect("你们快走吧", "تشي تشي تشي", "ar", "zh").accepted shouldBe false
+        TranslationQualityGate.inspect("他的剑很强", "تا دي جيان تشيانغ تشن", "ar", "zh").accepted shouldBe true
+        TranslationQualityGate.inspect("王天阳来了", "وانغ تيان يانغ تشن", "ar", "zh").accepted shouldBe false
+        TranslationQualityGate.inspect("哈哈哈", "ها ها ها", "ar", "zh").accepted shouldBe true
+    }
+
     // KMK -->
     @Test
     fun `amounts and units do not count as untranslated letters`() {

@@ -35,6 +35,8 @@ internal object TranslationQualityGate {
         val nonArabicLetters = codePoints.count { cp ->
             Character.isLetter(cp) && !ScriptDetector.isArabicCodePoint(cp)
         }
+        if (isRefusal(original, translated)) return Verdict(false, 0, "provider refusal, not a translation")
+        if (isPhoneticEcho(original, translated)) return Verdict(false, 0, "sounds spelled out, not translated")
         val same = normalize(original) == normalize(translated)
         val letters = codePoints.count { cp -> Character.isLetter(cp) }
         val score = when {
@@ -74,6 +76,38 @@ internal object TranslationQualityGate {
             else -> first
         }
     }
+
+    /** An assistant's refusal in place of a translation. A character who apologises is not one. */
+    private fun isRefusal(original: String, translated: String): Boolean =
+        REFUSAL.containsMatchIn(translated) && !SOURCE_REFUSES.containsMatchIn(original)
+
+    /**
+     * Chinese returned as how it sounds: mostly syllables no Arabic sentence is made of, or one word said
+     * three times over when the source repeats nothing.
+     */
+    private fun isPhoneticEcho(original: String, translated: String): Boolean {
+        val han = original.filter { it.code in 0x3400..0x9FFF }
+        if (han.length < 2) return false
+        val words = translated.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+        if (words.size >= 3 && words.windowed(3).any { it.distinct().size == 1 } &&
+            han.toList().windowed(2).none { it[0] == it[1] }
+        ) {
+            return true
+        }
+        return words.size >= 4 && words.count { it in PINYIN_SYLLABLES } * 100 / words.size >= 60
+    }
+
+    private val REFUSAL = Regex(
+        "(لا أستطيع|لا يمكنني|لن أتمكن من) (مساعدتك|المساعدة|تلبية|تنفيذ|الاستجابة)[^.]{0,20}(هذا|ذلك|الطلب)" +
+            "|(كنموذج|بصفتي نموذج|بصفتي مساعد)[^.]{0,20}(لغوي|ذكاء)" +
+            "|i('m| am) sorry, (but )?i (can('|no)t|am unable)|as an ai( language)? model",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SOURCE_REFUSES = Regex("(?i)\\b(sorry|can'?t|cannot|help|afraid)\\b|抱歉|对不起|無法|无法|ごめん|すみません|미안|죄송")
+    private val PINYIN_SYLLABLES = setOf(
+        "تشي", "تشين", "تشن", "تشا", "تشو", "تشانغ", "تشانغو", "تشينغ", "تشونغ", "شيا", "شيانغ", "شينغ",
+        "جيا", "جيان", "جيانغ", "جينغ", "يانغ", "وانغ", "لينغ", "فينغ", "فنغ", "هوانغ", "تيان", "ديان",
+    )
 
     // KMK -->
     /** Amounts and units ("10p", "20 G", "x2") are not words: their letters never count as untranslated text. */

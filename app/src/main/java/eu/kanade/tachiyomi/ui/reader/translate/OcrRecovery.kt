@@ -39,6 +39,7 @@ internal object OcrRecovery {
     )
 
     const val MAX_ENLARGE = 6f
+    const val MAX_MISSING = 32
     private const val ATTEMPT_STEP = 0.5f
     private const val MIN_SHARE = 0.25f
     private const val MIN_VERTICAL_OVERLAP = 0.45f
@@ -114,14 +115,60 @@ internal object OcrRecovery {
         }.sortedWith(compareBy({ it.top }, { it.left }))
     }
 
-    /** Every [suspect] region plus the [missing] ones, without repeats, within [budget]. */
+    /**
+     * Every [missing] region (up to [MAX_MISSING]: an unread balloon is never dropped for the mode's budget), then
+     * [suspect] ones while the budget has room, without repeats.
+     */
     fun plan(missing: List<Area>, suspect: List<Area>, budget: Budget): List<Area> {
         val all = ArrayList<Area>()
-        for (area in missing + suspect) {
-            if (area.width <= 0 || area.height <= 0) continue
+        fun add(area: Area, limit: Int) {
+            if (all.size >= limit || area.width <= 0 || area.height <= 0) return
             if (all.none { sameRegion(it, area) }) all += area
         }
-        return all.take(budget.maxRegions)
+        missing.forEach { add(it, MAX_MISSING) }
+        suspect.forEach { add(it, budget.maxRegions) }
+        return all
+    }
+
+    /**
+     * Puts the lines of a second reading among the [current] ones. [old] are the current lines of the region;
+     * they give way only when the new reading is [better]. A new line over a place nothing holds is always added,
+     * even when the crop's margin touches a neighbour; one that repeats a held place is skipped, unless it also
+     * covers a [missing] place that the held lines do not.
+     */
+    fun <T> mergeRecovered(
+        current: List<T>,
+        old: List<T>,
+        best: List<T>,
+        better: Boolean,
+        missing: List<Area>,
+        area: (T) -> Area,
+    ): List<T> {
+        val result = ArrayList(if (better) current.filterNot { it in old } else current)
+        for (line in best) {
+            val box = area(line)
+            val repeated = result.filter { samePlace(area(it), box) }
+            if (repeated.isEmpty()) {
+                result += line
+                continue
+            }
+            val fills = missing.any { gap -> shares(gap, box) && repeated.none { shares(gap, area(it)) } }
+            val holdsAll = repeated.all { samePlace(box, area(it)) && box.width * box.height >= area(it).width * area(it).height }
+            if (fills && holdsAll) {
+                result.removeAll(repeated.toSet())
+                result += line
+            }
+        }
+        return result
+    }
+
+    /** At least half of the smaller box is shared. */
+    private fun samePlace(a: Area, b: Area): Boolean {
+        val w = min(a.right, b.right) - max(a.left, b.left)
+        val h = min(a.bottom, b.bottom) - max(a.top, b.top)
+        if (w <= 0 || h <= 0) return false
+        val smaller = min(a.width.toLong() * a.height, b.width.toLong() * b.height)
+        return w.toLong() * h * 2 >= smaller
     }
 
     /** The crop read for [area]: a margin of half its short side (8..40 px), inside the page. */
