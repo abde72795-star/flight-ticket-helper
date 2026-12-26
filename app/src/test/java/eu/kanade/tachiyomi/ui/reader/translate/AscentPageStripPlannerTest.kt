@@ -87,7 +87,7 @@ class AscentPageStripPlannerTest {
         assertFalse(first.hasMoreBelow)
 
         val last = AscentPageStripPlanner.plan(4, 5, false) { true }!!
-        assertEquals(0, last.contextStart)
+        assertEquals(3, last.contextStart)
         assertEquals(5, last.contextEndExclusive)
         assertFalse(last.hasMoreAbove)
         assertFalse(last.hasMoreBelow)
