@@ -938,23 +938,24 @@ class PaddleOcrEngine(
             closeCachedSessions()
             throw error
         }
-        val detectorRepo = when (profile) {
-            PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
-            PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
-            else -> PaddleOcrMath.DET_REPO
-        }
+        val detectorRepo = PaddleOcrMath.DET_REPO
         val isDetector = PaddleOcrMath.isDetectorSession(repo, detectorRepo, modelPath)
-        if (isDetector) detectorSessionKey = key
+        if (isDetector) {
+            detectorSessionKey = key
+        }
         sessions[key] = created
-        while (sessions.size > 2) {
-            val victim = sessions.keys.firstOrNull { it != detectorSessionKey && it != key }
-                ?: sessions.keys.firstOrNull { it != detectorSessionKey }
-                ?: break
-            sessions.remove(victim)?.close()
-            // The dictionaries are small, but retain one per language profile otherwise.
-            // Ascent releases the recogniser objects as well; rebuild a dictionary lazily
-            // when that language family becomes active again.
-            dictionaries.clear()
+
+        // Ascent n9i.m30522b() keeps at most two script-specific recogniser
+        // instances. The shared detector is not counted as a recogniser instance.
+        if (!isDetector) {
+            val recogniserKeys = sessions.keys.filter { it != detectorSessionKey }
+            while (recogniserKeys.size > MAX_RECOGNISER_ENGINES) {
+                val victim = recogniserKeys.firstOrNull { it != key } ?: break
+                sessions.remove(victim)?.close()
+                val victimRepository = victim.substringBeforeLast('/')
+                dictionaries.remove(victimRepository)
+                recogniserKeys.drop(1)
+            }
         }
         return created
     }
@@ -1034,8 +1035,8 @@ class PaddleOcrEngine(
     }
 
     companion object {
-        // One process-wide registry, as in Ascent: at most the current detector and one recogniser
-        // are retained across every Ascent script-recogniser profile.
+        // One process-wide registry, as in Ascent n9i: the shared detector plus
+        // up to two script-specific recogniser sessions are retained.
         private val sessions = LinkedHashMap<String, OrtSession>(4, 0.75f, true)
         private var detectorSessionKey: String? = null
         private val dictionaries = HashMap<String, List<String>>()
@@ -1077,6 +1078,7 @@ class PaddleOcrEngine(
             SystemClock.elapsedRealtime() - lastSessionUseAtMs > 30_000L
 
         const val MIN_MODEL_BYTES = 1_024L
+        const val MAX_RECOGNISER_ENGINES = 2
         const val MIN_DICTIONARY_ENTRIES = 16
         const val DET_MAX_SIDE = 1280
 
