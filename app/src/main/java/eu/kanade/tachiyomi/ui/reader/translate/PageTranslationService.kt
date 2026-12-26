@@ -1091,7 +1091,6 @@ object PageTranslationService {
                         val progressive = publishStatus && !forceRetranslate && !quickPage && cachedPartial == null &&
                             bitmap.width.toLong() * bitmap.height <= MAX_EARLY_PIXELS
                         val readings = Channel<Reading>(Channel.CONFLATED)
-                        var cuts = emptyList<Int>() // rows between the bands of a page read in pieces
                         val onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { read, readDownTo, cleanCut, finalPage ->
                             metrics.sliceCompleted()
                             if (progressive) {
@@ -1145,7 +1144,6 @@ object PageTranslationService {
                                 // A page that would be read in one call is cut where no text crosses, to be translated early.
                                 // Region detection already ran when skipRegions is false. Avoid
                                 // launching bandCuts' detector a second time after a failed region pass.
-                                if (byRegions == null && progressive && skipRegions) cuts = bandCuts(bitmap, ocrLanguage)
                                 // KMK -->
                                 // Closer look: only the doubtful lines are cut from the original page and read again by
                                 // an independent engine; the better reading is kept. Off at the fastest level.
@@ -1157,7 +1155,6 @@ object PageTranslationService {
                                         readEngine,
                                         exhaustive = accurateRetranslate,
                                         sureThreshold = sureThreshold,
-                                        cuts = cuts,
                                         betweenStrips = yieldGate,
                                         onSliceCompleted = { read, readDownTo, cleanCut, finalPage ->
                                             val previouslyRead = regionResult?.takeIf { !it.complete }?.lines.orEmpty()
@@ -2437,22 +2434,12 @@ object PageTranslationService {
         it == Script.JAPANESE || it == Script.CHINESE
     }
 
-    private fun decode(bytes: ByteArray): Bitmap {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-            throw PageTranslationException("Unsupported image format")
-        }
-        if (bounds.outWidth.toLong() * bounds.outHeight > MAX_PIXELS) {
-            throw PageTranslationException("This image is too large to translate")
-        }
-        val options = BitmapFactory.Options().apply {
-            inMutable = true
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-            ?: throw PageTranslationException("Could not decode the image")
-    }
+    /**
+     * Ascent a5p.m264z(): sample to a 20,000,000-pixel budget and retry
+     * allocation failures with progressively larger power-of-two sampling.
+     */
+    private fun decode(bytes: ByteArray): Bitmap =
+        AscentPageBitmapDecoder.decode(bytes)
 
     // KMK -->
     private fun isSpeck(block: TextBlock) =
@@ -2484,15 +2471,22 @@ object PageTranslationService {
         exhaustive: Boolean = false,
         // KMK <--
         sureThreshold: Float = if (level >= OCR_LEVEL_ACCURATE) 0.97f else 0.85f,
-        onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> }, // KMK
-        cuts: List<Int> = emptyList(), // KMK
+        onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
         coverageGap: ((List<TextBlock>) -> Int)? = null,
         betweenStrips: suspend () -> Unit,
+        sourceBytes: ByteArray? = null,
     ): List<TextBlock> {
         // KMK -->
         if (exhaustive) return recogniseExhaustive(bitmap, source, engine)
         // KMK <--
-        val firstRaw = recogniseTall(bitmap, source, engine, betweenStrips, onSliceCompleted, cuts)
+        val firstRaw = recogniseTall(
+            bitmap = bitmap,
+            source = source,
+            engine = engine,
+            betweenStrips = betweenStrips,
+            onSliceCompleted = onSliceCompleted,
+            sourceBytes = sourceBytes,
+        )
         val first = filterOcr(bitmap, firstRaw)
         val firstCoverageGap = coverageGap?.invoke(firstRaw)?.coerceAtLeast(0) ?: 0
         // Whole-page FAST remains one pass. Detector-guided regions retry only when their own
@@ -3330,90 +3324,112 @@ object PageTranslationService {
     }
     // KMK <--
 
+    /**
+     * Ascent a5p.m238d()/m242k() geometry for tall-page slices.
+     *
+     * Original bytes use p4p-equivalent region decoding at source resolution.
+     * OCR results are transformed into the page bitmap coordinates consumed by
+     * Shinpo's renderer. If original-byte decoding is unavailable, use the
+     * already decoded bitmap and map only its local Y offset.
+     */
     private suspend fun recogniseTall(
         bitmap: Bitmap,
         source: String,
         engine: OcrEngine = ocr,
         betweenStrips: suspend () -> Unit = {},
-        onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> }, // KMK
-        cuts: List<Int> = emptyList(), // KMK
+        onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
+        sourceBytes: ByteArray? = null,
     ): List<TextBlock> {
-        if (cuts.isNotEmpty()) {
-            val lines = ArrayList<TextBlock>()
-            var top = 0
-            for (bottom in cuts + bitmap.height) {
-                val band = Bitmap.createBitmap(bitmap, 0, top, bitmap.width, bottom - top)
-                try {
-                    engine.recognise(band, source).forEach { lines += it.offsetBy(0, top) }
-                } finally {
-                    band.recycle()
-                }
-                onSliceCompleted(lines.toList(), bottom, bottom in cuts, false)
-                if (bottom < bitmap.height) betweenStrips()
-                top = bottom
-            }
-            return lines
+        val regionSource = sourceBytes?.let { runCatching { AscentRegionBitmapSource(it) }.getOrNull() }
+        val sourceWidth = regionSource?.width ?: bitmap.width
+        val sourceHeight = regionSource?.height ?: bitmap.height
+        val slices = AscentTallPagePlanner.plan(sourceWidth, sourceHeight)
+        if (slices.isEmpty()) {
+            regionSource?.close()
+            return emptyList()
         }
 
-        if (bitmap.height <= STRIP_HEIGHT + STRIP_OVERLAP) {
+        if (slices.size == 1) {
+            regionSource?.close()
             val lines = engine.recognise(bitmap, source)
-            onSliceCompleted(lines, bitmap.height, false, false)
+            onSliceCompleted(lines, bitmap.height, false, true)
             return lines
         }
 
+        val scaleX = bitmap.width.toFloat() / sourceWidth
+        val scaleY = bitmap.height.toFloat() / sourceHeight
         val all = ArrayList<TextBlock>()
-        var y = 0
-        while (y < bitmap.height) {
-            val last = y + STRIP_HEIGHT + STRIP_OVERLAP >= bitmap.height
-            val stripHeight = if (last) bitmap.height - y else STRIP_HEIGHT + STRIP_OVERLAP
-            val strip = Bitmap.createBitmap(bitmap, 0, y, bitmap.width, stripHeight)
-            try {
-                for (block in engine.recognise(strip, source)) {
-                    val center = block.box.centerY()
-                    val keepFrom = if (y > 0) STRIP_OVERLAP / 2 else 0
-                    val keepTo = if (last) stripHeight else stripHeight - STRIP_OVERLAP / 2
-                    if (center in keepFrom until keepTo) all += block.offsetBy(0, y)
-                }
-            } finally {
-                strip.recycle()
-            }
-            val readDownTo = if (last) {
-                bitmap.height
-            } else {
-                (y + STRIP_HEIGHT + STRIP_OVERLAP / 2).coerceAtMost(bitmap.height)
-            }
-            onSliceCompleted(all.toList(), readDownTo, false, false)
-            if (last) break
-            betweenStrips()
-            y += STRIP_HEIGHT
-        }
-        return all
-    }
 
-    // KMK -->
-    /**
-     * Where a normal page can be cut into bands: the gutters between panels, else rows the quick text
-     * locator finds no lettering on. Tall pages are already read in strips.
-     */
-    private suspend fun bandCuts(bitmap: Bitmap, source: String): List<Int> {
-        if (bitmap.height > STRIP_HEIGHT + STRIP_OVERLAP) return emptyList()
-        val row = IntArray(bitmap.width)
-        val edge = bitmap.width / 50
-        val flat = BooleanArray(bitmap.height) { y ->
-            bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
-            ProgressiveReading.uniform(row, edge, bitmap.width - edge)
+        try {
+            slices.forEachIndexed { index, slice ->
+                currentCoroutineContext().ensureActive()
+
+                val originalRegion = regionSource?.decode(
+                    top = slice.top,
+                    bottom = slice.bottom,
+                    requestedWidth = sourceWidth,
+                )
+                val fromOriginal = originalRegion != null
+                val targetTop = (slice.top * scaleY).toInt().coerceIn(0, bitmap.height - 1)
+                val targetBottom = (slice.bottom * scaleY).toInt().coerceIn(targetTop + 1, bitmap.height)
+                val crop = originalRegion ?: Bitmap.createBitmap(
+                    bitmap,
+                    0,
+                    targetTop,
+                    bitmap.width,
+                    targetBottom - targetTop,
+                )
+
+                try {
+                    val recognised = engine.recognise(crop, source)
+                    recognised.forEach { block ->
+                        if (fromOriginal) {
+                            val box = block.box
+                            val mappedCorners = if (block.corners.size == 8) {
+                                block.corners.mapIndexed { coordinate, value ->
+                                    if (coordinate % 2 == 0) value * scaleX
+                                    else (slice.top + value) * scaleY
+                                }
+                            } else {
+                                emptyList()
+                            }
+                            all += block.copy(
+                                box = Rect(
+                                    (box.left * scaleX).toInt(),
+                                    ((slice.top + box.top) * scaleY).toInt(),
+                                    (box.right * scaleX).toInt(),
+                                    ((slice.top + box.bottom) * scaleY).toInt(),
+                                ),
+                                angle = if (mappedCorners.size == 8) {
+                                    TextGeometry.scaleAngle(block.angle, scaleX, scaleY)
+                                } else {
+                                    block.angle
+                                },
+                                corners = mappedCorners,
+                            )
+                        } else {
+                            all += block.offsetBy(0, targetTop)
+                        }
+                    }
+                } finally {
+                    if (crop !== bitmap && !crop.isRecycled) crop.recycle()
+                }
+
+                val finalSlice = index == slices.lastIndex
+                onSliceCompleted(
+                    PaddleOcrMath.orderBlocks(all),
+                    targetBottom,
+                    false,
+                    finalSlice,
+                )
+                if (!finalSlice) betweenStrips()
+            }
+        } finally {
+            regionSource?.close()
         }
-        val gutters = ProgressiveReading.cutRows(flat)
-        if (gutters.isNotEmpty()) return gutters
-        val boxes = paddleOcr.locate(bitmap, source)
-        if (boxes.isNullOrEmpty()) return emptyList()
-        val clear = BooleanArray(bitmap.height) { true }
-        for (box in boxes) {
-            for (y in max(0, box.top - 4) until min(bitmap.height, box.bottom + 4)) clear[y] = false
-        }
-        return ProgressiveReading.cutRows(clear)
+
+        return PaddleOcrMath.orderBlocks(all)
     }
-    // KMK <--
 
     private fun encode(bitmap: Bitmap): ByteArray {
         val out = ByteArrayOutputStream(bitmap.byteCount / 8)
