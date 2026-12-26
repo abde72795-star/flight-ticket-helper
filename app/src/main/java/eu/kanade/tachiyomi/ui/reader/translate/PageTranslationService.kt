@@ -2351,6 +2351,9 @@ object PageTranslationService {
     // MangaTextDetector is deliberately not part of the automatic OCR pipeline.
     // Keep its model/class available for isolated Diagnostics experiments only.
 
+    private fun ocrLevel(): Int =
+        preferences.translationSpeed().get().coerceIn(0, 2)
+
     /**
      * Ascent's page OCR is a single page-controller pass. The controller owns
      * script selection and the slice/read state. Shinpo's old contrast,
