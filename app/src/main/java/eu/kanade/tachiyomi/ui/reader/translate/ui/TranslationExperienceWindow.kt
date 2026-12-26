@@ -325,6 +325,16 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
                 PopupSwitch(stringResource(KMR.strings.translate_ocr_ncnn_vulkan), ncnnVulkan) {
                     prefs.ocrNcnnVulkan().set(it)
                 }
+            } else if (ocr != OcrEngineMode.MLKIT.id) {
+                val onnxBackend by prefs.ocrOnnxBackend().collectAsState()
+                val backends = listOf("cpu" to "CPU", "xnnpack" to "XNNPACK", "nnapi" to "NNAPI")
+                PopupChooser(
+                    stringResource(KMR.strings.translate_ocr_onnx_backend),
+                    backends.firstOrNull { it.first == onnxBackend }?.second ?: "CPU",
+                    backends,
+                ) {
+                    prefs.ocrOnnxBackend().set(it)
+                }
             }
             // KMK <--
             if (ocr == OcrEngineMode.PADDLE.id || ocr == OcrEngineMode.PADDLE_V5.id) {

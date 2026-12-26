@@ -2,6 +2,8 @@ package eu.kanade.tachiyomi.ui.reader.translate
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtException
+import ai.onnxruntime.OrtProvider
 import ai.onnxruntime.OrtSession
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
@@ -16,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,6 +27,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
+import uy.kohesive.injekt.injectLazy
 import java.io.File
 import java.nio.FloatBuffer
 import java.util.LinkedHashMap
@@ -56,7 +60,17 @@ class PaddleOcrEngine(
         }
     }
 
-    override val id = when (profile) {
+    // KMK -->
+    private val preferences: TranslationPreferences by injectLazy()
+
+    /** A provider trial keeps its own cache entries, so its results can be compared with the CPU's. */
+    override val id: String
+        get() {
+            val chosen = PaddleExecutionBackend.fromId(preferences.ocrOnnxBackend().get())
+            return if (chosen == PaddleExecutionBackend.CPU) baseId else "$baseId+${chosen.id}"
+        }
+
+    private val baseId = when (profile) {
         PaddleOcrModelProfile.V5_MOBILE -> "pp-ocrv5-mobile-onnx-r3"
         PaddleOcrModelProfile.MANGA_V6 -> "pp-ocrv6-manga-v0.3-onnx-r1"
         PaddleOcrModelProfile.V6_TINY_QUICK -> "pp-ocrv6-tiny-quick-onnx-r1"
@@ -64,6 +78,7 @@ class PaddleOcrEngine(
         PaddleOcrModelProfile.V6_SMALL -> "pp-ocrv6-small-onnx-r1"
         PaddleOcrModelProfile.V6 -> "paddle-v6-ort1.32.0-r3"
     }
+    // KMK <--
 
     @Volatile
     private var latestOcrDiagnostics: OcrRunDiagnostics? = null
@@ -108,7 +123,10 @@ class PaddleOcrEngine(
             lock.withLock {
                 withIOContext {
                     val recogniser = recogniserRepository(sourceLanguage)
-                    val wanted = listOf("${detectorRepository()}/$detectorFile", "$recogniser/$recogniserFile")
+                    val wanted = listOf(
+                        sessionKey(detectorRepository(), detectorFile),
+                        sessionKey(recogniser, recogniserFile),
+                    )
                     // A warm-up never pushes out a session another page is using.
                     if (sessions.size + wanted.count { it !in sessions.keys } <= MAX_SESSIONS) {
                         session(detectorRepository(), detectorFile)
@@ -127,13 +145,15 @@ class PaddleOcrEngine(
         try {
             val blocks = try {
                 withMemoryRecovery {
-                    lock.withLock {
-                        latestOcrDiagnostics = null
-                        withIOContext {
-                            run(bitmap, sourceLanguage, sensitivity).also {
-                                // KMK
-                                latestOcrDiagnostics?.let { diagnostics ->
-                                    currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
+                    withBackendFallback { // KMK
+                        lock.withLock {
+                            latestOcrDiagnostics = null
+                            withIOContext {
+                                run(bitmap, sourceLanguage, sensitivity).also {
+                                    // KMK
+                                    latestOcrDiagnostics?.let { diagnostics ->
+                                        currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
+                                    }
                                 }
                             }
                         }
@@ -176,6 +196,27 @@ class PaddleOcrEngine(
             }
         }
     }
+
+    // KMK -->
+    /** A provider that fails while running is switched off and the page is read once more on the CPU. */
+    private suspend fun <T> withBackendFallback(operation: suspend () -> T): T =
+        try {
+            operation()
+        } catch (error: OrtException) {
+            val released = lock.withLock {
+                val accelerated = sessions.keys.any { !it.endsWith("/${PaddleExecutionBackend.CPU.name}") }
+                if (accelerated) {
+                    acceleratorsFailed = true
+                    closeCachedSessions()
+                }
+                accelerated
+            }
+            if (!released) throw error
+            logcat(LogPriority.WARN, error) { "ONNX provider failed while running; reading the page on the CPU" }
+            currentCoroutineContext().ensureActive()
+            operation()
+        }
+    // KMK <--
 
     private fun run(bitmap: Bitmap, language: String, sensitivity: Int = 0): List<TextBlock> { // KMK
         val detectorRepository = detectorRepository()
@@ -242,26 +283,33 @@ class PaddleOcrEngine(
         var quickKept = 0
         var rereads = 0
         // KMK <--
-        for (box in boxes) {
-            // KMK -->
-            var (text, confidence) = if (cascade && !quickFirst) {
+        // KMK -->
+        // The cache holds two sessions, so loading the full recogniser closes the quick one:
+        // every quick reading is taken before any line is read again.
+        val readings = boxes.map { box ->
+            if (cascade && !quickFirst) {
                 full?.let { recognise(it.first, bitmap, box, it.second) } ?: recognise(rec, bitmap, box, dictionary)
             } else {
                 recognise(rec, bitmap, box, dictionary)
             }
-            if (quickFirst) {
-                if (PaddleOcrMath.keepQuickReading(text, confidence, sensitivity)) {
-                    quickKept++
-                } else {
-                    full?.let {
+        }.toMutableList()
+        if (quickFirst) {
+            val unsure = readings.indices.filterNot {
+                PaddleOcrMath.keepQuickReading(readings[it].first, readings[it].second, sensitivity)
+            }
+            quickKept = readings.size - unsure.size
+            if (unsure.isNotEmpty()) {
+                full?.let { better ->
+                    for (index in unsure) {
+                        readings[index] = recognise(better.first, bitmap, boxes[index], better.second)
                         rereads++
-                        val again = recognise(it.first, bitmap, box, it.second)
-                        text = again.first
-                        confidence = again.second
                     }
                 }
             }
-            // KMK <--
+        }
+        for ((index, box) in boxes.withIndex()) {
+            val (text, confidence) = readings[index]
+        // KMK <--
             val clean = text.trim()
             if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) continue
             // KMK -->
@@ -286,6 +334,12 @@ class PaddleOcrEngine(
         }
         val ordered = PaddleOcrMath.orderBlocks(lines)
         if (quickFirst) logcat(LogPriority.INFO) { "OCR quick pass: kept $quickKept, read again $rereads, level $sensitivity" } // KMK
+        // KMK -->
+        logcat(LogPriority.INFO) {
+            "ONNX page: backend=${effectiveBackend(recogniserRepository, recogniserFile).name} detector=${detectorMs}ms " +
+                "recogniser=${SystemClock.elapsedRealtime() - recogniserStarted}ms"
+        }
+        // KMK <--
         latestOcrDiagnostics = OcrRunDiagnostics(
             engineId = id,
             profile = profile.name,
@@ -322,212 +376,214 @@ class PaddleOcrEngine(
     ): List<TextBlock>? = try {
         withMemoryRecovery {
             val sensitivity = currentCoroutineContext()[DetectionLevel]?.level ?: 0 // KMK
-            lock.withLock {
-                latestOcrDiagnostics = null
-                withIOContext {
-                    val detRepo = detectorRepository()
-                    val recRepo = recogniserRepository(sourceLanguage)
-                    val modelStarted = SystemClock.elapsedRealtime()
-                    val det = session(detRepo, if (manga) "det/manga_det.onnx" else "inference.onnx")
-                    var modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
-                    val detectorStarted = SystemClock.elapsedRealtime()
-                    val regionTrace = currentCoroutineContext()[OcrRegionDiagnosticsCollector]
-                    val detectedPageBoxes = ArrayList<PaddleOcrMath.Box>()
-                    var stripTop = 0
-                    var stripIndex = 0
-                    while (stripTop < bitmap.height) {
-                        val lastStrip = stripTop + AUTO_DETECT_STRIP_HEIGHT + AUTO_DETECT_STRIP_OVERLAP >= bitmap.height
-                        val stripHeight = if (lastStrip) bitmap.height - stripTop else AUTO_DETECT_STRIP_HEIGHT + AUTO_DETECT_STRIP_OVERLAP
-                        val strip = if (stripTop == 0 && lastStrip) {
-                            bitmap
-                        } else {
-                            Bitmap.createBitmap(bitmap, 0, stripTop, bitmap.width, stripHeight)
-                        }
-                        try {
-                            val stripBoxes = try {
-                                detect(
-                                    det,
-                                    strip,
-                                    confidenceThresholdPercent().coerceIn(0, 100) / 100f,
-                                    sensitivity, // KMK
+            withBackendFallback { // KMK
+                lock.withLock {
+                    latestOcrDiagnostics = null
+                    withIOContext {
+                        val detRepo = detectorRepository()
+                        val recRepo = recogniserRepository(sourceLanguage)
+                        val modelStarted = SystemClock.elapsedRealtime()
+                        val det = session(detRepo, if (manga) "det/manga_det.onnx" else "inference.onnx")
+                        var modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
+                        val detectorStarted = SystemClock.elapsedRealtime()
+                        val regionTrace = currentCoroutineContext()[OcrRegionDiagnosticsCollector]
+                        val detectedPageBoxes = ArrayList<PaddleOcrMath.Box>()
+                        var stripTop = 0
+                        var stripIndex = 0
+                        while (stripTop < bitmap.height) {
+                            val lastStrip = stripTop + AUTO_DETECT_STRIP_HEIGHT + AUTO_DETECT_STRIP_OVERLAP >= bitmap.height
+                            val stripHeight = if (lastStrip) bitmap.height - stripTop else AUTO_DETECT_STRIP_HEIGHT + AUTO_DETECT_STRIP_OVERLAP
+                            val strip = if (stripTop == 0 && lastStrip) {
+                                bitmap
+                            } else {
+                                Bitmap.createBitmap(bitmap, 0, stripTop, bitmap.width, stripHeight)
+                            }
+                            try {
+                                val stripBoxes = try {
+                                    detect(
+                                        det,
+                                        strip,
+                                        confidenceThresholdPercent().coerceIn(0, 100) / 100f,
+                                        sensitivity, // KMK
+                                    )
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (error: Throwable) {
+                                    regionTrace?.add(
+                                        "auto_strip=$stripIndex top=$stripTop height=$stripHeight outcome=detector-error " +
+                                            "type=${error.javaClass.simpleName} fallback=full-page",
+                                    )
+                                    throw error
+                                }
+                                regionTrace?.add(
+                                    "auto_strip=$stripIndex top=$stripTop height=$stripHeight detector_boxes=${stripBoxes.size}",
                                 )
+                                stripBoxes.filter { it.width > 0 && it.height > 0 }.forEach { box ->
+                                    detectedPageBoxes += PaddleOcrMath.Box(
+                                        box.left,
+                                        box.top + stripTop,
+                                        box.right,
+                                        box.bottom + stripTop,
+                                        box.angle,
+                                    )
+                                }
+                            } finally {
+                                if (strip !== bitmap) strip.recycle()
+                            }
+                            if (lastStrip) break
+                            stripTop += AUTO_DETECT_STRIP_HEIGHT
+                            stripIndex++
+                        }
+                        // Adjacent strips overlap deliberately. Merge only near-identical boxes from that overlap,
+                        // retaining the detector angle from the best-matching original box.
+                        val uniqueRects = RegionPlanner.deduplicateBoxes(
+                            detectedPageBoxes.map { Rect(it.left, it.top, it.right, it.bottom) },
+                        )
+                        val candidates = uniqueRects.map { rect ->
+                            val best = detectedPageBoxes.maxByOrNull { box ->
+                                val width = (min(rect.right, box.right) - max(rect.left, box.left)).coerceAtLeast(0)
+                                val height = (min(rect.bottom, box.bottom) - max(rect.top, box.top)).coerceAtLeast(0)
+                                val shared = width.toLong() * height
+                                val smaller = min(
+                                    rect.width().toLong() * rect.height(),
+                                    box.width.toLong() * box.height,
+                                )
+                                if (smaller <= 0L) 0f else shared.toFloat() / smaller.toFloat()
+                            }
+                            PaddleOcrMath.Box(rect.left, rect.top, rect.right, rect.bottom, best?.angle ?: 0f)
+                        }
+                        val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
+                        val uncovered = ArrayList<Pair<Int, PaddleOcrMath.Box>>()
+                        var coveredByMlKit = 0
+                        candidates.forEachIndexed { candidateIndex, candidate ->
+                            if (isCoveredByExisting(candidate, alreadyRead)) {
+                                coveredByMlKit++
+                                regionTrace?.add(
+                                    "auto_candidate=${candidateIndex + 1} box=[${candidate.left},${candidate.top},${candidate.right},${candidate.bottom}] outcome=already-covered-by-mlkit",
+                                )
+                            } else {
+                                uncovered += candidateIndex to candidate
+                            }
+                        }
+                        regionTrace?.add(
+                            "auto_detection detected=${candidates.size} covered_by_mlkit=$coveredByMlKit uncovered=${uncovered.size} mlkit_lines=${alreadyRead.size}",
+                        )
+                        if (uncovered.isEmpty()) {
+                            latestOcrDiagnostics = OcrRunDiagnostics(
+                                engineId = id,
+                                profile = profile.name,
+                                language = sourceLanguage,
+                                detectorRepository = detRepo,
+                                recogniserRepository = "not-run",
+                                imageWidth = bitmap.width,
+                                imageHeight = bitmap.height,
+                                modelLoadMs = modelLoadMs,
+                                detectorMs = detectorMs,
+                                recogniserMs = 0L,
+                                detectedBoxes = candidates.size,
+                                recogniserBoxes = 0,
+                                recognisedBlocks = 0,
+                                partialPass = true,
+                            )
+                            latestOcrDiagnostics?.let { diagnostics ->
+                                currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
+                            }
+                            markSessionUse()
+                            return@withIOContext emptyList()
+                        }
+                        val recogniserLoadStarted = SystemClock.elapsedRealtime()
+                        val rec = session(recRepo, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
+                        val dictionary = dictionary(recRepo, manga)
+                        modelLoadMs += SystemClock.elapsedRealtime() - recogniserLoadStarted
+                        val recogniserStarted = SystemClock.elapsedRealtime()
+                        val lines = ArrayList<TextBlock>(uncovered.size)
+                        var emptyRecognitions = 0
+                        var invalidRecognitions = 0
+                        var fallbackCrops = 0
+                        var fallbackBlocks = 0
+                        for ((ordinal, candidate) in uncovered.withIndex()) {
+                            val (candidateIndex, box) = candidate
+                            regionTrace?.add(
+                                "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] state=sent-to-pp-recognizer",
+                            )
+                            val (text, confidence) = try {
+                                recognise(rec, bitmap, box, dictionary)
                             } catch (error: CancellationException) {
                                 throw error
                             } catch (error: Throwable) {
                                 regionTrace?.add(
-                                    "auto_strip=$stripIndex top=$stripTop height=$stripHeight outcome=detector-error " +
-                                        "type=${error.javaClass.simpleName} fallback=full-page",
+                                    "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] " +
+                                        "outcome=recognizer-error remaining_unprocessed=${uncovered.size - ordinal} type=${error.javaClass.simpleName}",
                                 )
                                 throw error
                             }
-                            regionTrace?.add(
-                                "auto_strip=$stripIndex top=$stripTop height=$stripHeight detector_boxes=${stripBoxes.size}",
-                            )
-                            stripBoxes.filter { it.width > 0 && it.height > 0 }.forEach { box ->
-                                detectedPageBoxes += PaddleOcrMath.Box(
-                                    box.left,
-                                    box.top + stripTop,
-                                    box.right,
-                                    box.bottom + stripTop,
-                                    box.angle,
+                            val clean = text.trim()
+                            if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) {
+                                if (clean.isEmpty()) emptyRecognitions++ else invalidRecognitions++
+                                regionTrace?.add(
+                                    "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] " +
+                                        "outcome=${if (clean.isEmpty()) "recognizer-empty" else "recognizer-symbol-only"} fallback=mlkit-roi",
                                 )
+                                // Keep PP-OCR's detected geometry as a guide, but let the configured
+                                // local fallback engine read this exact expanded ROI before discarding it.
+                                val recovered = recogniseFallbackCrop(bitmap, box, sourceLanguage)
+                                fallbackCrops++
+                                fallbackBlocks += recovered.size
+                                lines += recovered
+                                regionTrace?.add(
+                                    "auto_candidate=${candidateIndex + 1} fallback=mlkit-roi blocks=${recovered.size}",
+                                )
+                                continue
                             }
-                        } finally {
-                            if (strip !== bitmap) strip.recycle()
-                        }
-                        if (lastStrip) break
-                        stripTop += AUTO_DETECT_STRIP_HEIGHT
-                        stripIndex++
-                    }
-                    // Adjacent strips overlap deliberately. Merge only near-identical boxes from that overlap,
-                    // retaining the detector angle from the best-matching original box.
-                    val uniqueRects = RegionPlanner.deduplicateBoxes(
-                        detectedPageBoxes.map { Rect(it.left, it.top, it.right, it.bottom) },
-                    )
-                    val candidates = uniqueRects.map { rect ->
-                        val best = detectedPageBoxes.maxByOrNull { box ->
-                            val width = (min(rect.right, box.right) - max(rect.left, box.left)).coerceAtLeast(0)
-                            val height = (min(rect.bottom, box.bottom) - max(rect.top, box.top)).coerceAtLeast(0)
-                            val shared = width.toLong() * height
-                            val smaller = min(
-                                rect.width().toLong() * rect.height(),
-                                box.width.toLong() * box.height,
+                            val outline = TextGeometry.cornersFromBounds(
+                                box.left.toFloat(),
+                                box.top.toFloat(),
+                                box.right.toFloat(),
+                                box.bottom.toFloat(),
+                                box.angle,
                             )
-                            if (smaller <= 0L) 0f else shared.toFloat() / smaller.toFloat()
-                        }
-                        PaddleOcrMath.Box(rect.left, rect.top, rect.right, rect.bottom, best?.angle ?: 0f)
-                    }
-                    val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
-                    val uncovered = ArrayList<Pair<Int, PaddleOcrMath.Box>>()
-                    var coveredByMlKit = 0
-                    candidates.forEachIndexed { candidateIndex, candidate ->
-                        if (isCoveredByExisting(candidate, alreadyRead)) {
-                            coveredByMlKit++
+                            lines += TextBlock(
+                                Rect(box.left, box.top, box.right, box.bottom),
+                                clean,
+                                confidence = confidence,
+                                angle = TextGeometry.angleOf(outline),
+                                corners = outline,
+                            )
                             regionTrace?.add(
-                                "auto_candidate=${candidateIndex + 1} box=[${candidate.left},${candidate.top},${candidate.right},${candidate.bottom}] outcome=already-covered-by-mlkit",
+                                "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] " +
+                                    "outcome=recognized chars=${clean.length} confidence=${confidence ?: -1f}",
                             )
-                        } else {
-                            uncovered += candidateIndex to candidate
                         }
-                    }
-                    regionTrace?.add(
-                        "auto_detection detected=${candidates.size} covered_by_mlkit=$coveredByMlKit uncovered=${uncovered.size} mlkit_lines=${alreadyRead.size}",
-                    )
-                    if (uncovered.isEmpty()) {
+                        val ordered = PaddleOcrMath.orderBlocks(lines)
+                        regionTrace?.add(
+                            "auto_recognition_summary detected=${candidates.size} covered=${coveredByMlKit} sent=${uncovered.size} " +
+                                "empty=$emptyRecognitions symbol_only=$invalidRecognitions fallback_crops=$fallbackCrops " +
+                                "fallback_blocks=$fallbackBlocks final_blocks=${ordered.size}",
+                        )
                         latestOcrDiagnostics = OcrRunDiagnostics(
                             engineId = id,
                             profile = profile.name,
                             language = sourceLanguage,
                             detectorRepository = detRepo,
-                            recogniserRepository = "not-run",
+                            recogniserRepository = recRepo,
                             imageWidth = bitmap.width,
                             imageHeight = bitmap.height,
                             modelLoadMs = modelLoadMs,
                             detectorMs = detectorMs,
-                            recogniserMs = 0L,
+                            recogniserMs = SystemClock.elapsedRealtime() - recogniserStarted,
                             detectedBoxes = candidates.size,
-                            recogniserBoxes = 0,
-                            recognisedBlocks = 0,
+                            recogniserBoxes = uncovered.size,
+                            recognisedBlocks = ordered.size,
                             partialPass = true,
                         )
                         latestOcrDiagnostics?.let { diagnostics ->
                             currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
                         }
                         markSessionUse()
-                        return@withIOContext emptyList()
+                        ordered
                     }
-                    val recogniserLoadStarted = SystemClock.elapsedRealtime()
-                    val rec = session(recRepo, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
-                    val dictionary = dictionary(recRepo, manga)
-                    modelLoadMs += SystemClock.elapsedRealtime() - recogniserLoadStarted
-                    val recogniserStarted = SystemClock.elapsedRealtime()
-                    val lines = ArrayList<TextBlock>(uncovered.size)
-                    var emptyRecognitions = 0
-                    var invalidRecognitions = 0
-                    var fallbackCrops = 0
-                    var fallbackBlocks = 0
-                    for ((ordinal, candidate) in uncovered.withIndex()) {
-                        val (candidateIndex, box) = candidate
-                        regionTrace?.add(
-                            "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] state=sent-to-pp-recognizer",
-                        )
-                        val (text, confidence) = try {
-                            recognise(rec, bitmap, box, dictionary)
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (error: Throwable) {
-                            regionTrace?.add(
-                                "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] " +
-                                    "outcome=recognizer-error remaining_unprocessed=${uncovered.size - ordinal} type=${error.javaClass.simpleName}",
-                            )
-                            throw error
-                        }
-                        val clean = text.trim()
-                        if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) {
-                            if (clean.isEmpty()) emptyRecognitions++ else invalidRecognitions++
-                            regionTrace?.add(
-                                "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] " +
-                                    "outcome=${if (clean.isEmpty()) "recognizer-empty" else "recognizer-symbol-only"} fallback=mlkit-roi",
-                            )
-                            // Keep PP-OCR's detected geometry as a guide, but let the configured
-                            // local fallback engine read this exact expanded ROI before discarding it.
-                            val recovered = recogniseFallbackCrop(bitmap, box, sourceLanguage)
-                            fallbackCrops++
-                            fallbackBlocks += recovered.size
-                            lines += recovered
-                            regionTrace?.add(
-                                "auto_candidate=${candidateIndex + 1} fallback=mlkit-roi blocks=${recovered.size}",
-                            )
-                            continue
-                        }
-                        val outline = TextGeometry.cornersFromBounds(
-                            box.left.toFloat(),
-                            box.top.toFloat(),
-                            box.right.toFloat(),
-                            box.bottom.toFloat(),
-                            box.angle,
-                        )
-                        lines += TextBlock(
-                            Rect(box.left, box.top, box.right, box.bottom),
-                            clean,
-                            confidence = confidence,
-                            angle = TextGeometry.angleOf(outline),
-                            corners = outline,
-                        )
-                        regionTrace?.add(
-                            "auto_candidate=${candidateIndex + 1} box=[${box.left},${box.top},${box.right},${box.bottom}] " +
-                                "outcome=recognized chars=${clean.length} confidence=${confidence ?: -1f}",
-                        )
-                    }
-                    val ordered = PaddleOcrMath.orderBlocks(lines)
-                    regionTrace?.add(
-                        "auto_recognition_summary detected=${candidates.size} covered=${coveredByMlKit} sent=${uncovered.size} " +
-                            "empty=$emptyRecognitions symbol_only=$invalidRecognitions fallback_crops=$fallbackCrops " +
-                            "fallback_blocks=$fallbackBlocks final_blocks=${ordered.size}",
-                    )
-                    latestOcrDiagnostics = OcrRunDiagnostics(
-                        engineId = id,
-                        profile = profile.name,
-                        language = sourceLanguage,
-                        detectorRepository = detRepo,
-                        recogniserRepository = recRepo,
-                        imageWidth = bitmap.width,
-                        imageHeight = bitmap.height,
-                        modelLoadMs = modelLoadMs,
-                        detectorMs = detectorMs,
-                        recogniserMs = SystemClock.elapsedRealtime() - recogniserStarted,
-                        detectedBoxes = candidates.size,
-                        recogniserBoxes = uncovered.size,
-                        recognisedBlocks = ordered.size,
-                        partialPass = true,
-                    )
-                    latestOcrDiagnostics?.let { diagnostics ->
-                        currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
-                    }
-                    markSessionUse()
-                    ordered
                 }
-            }
+            } // KMK
         }
     } catch (e: CancellationException) {
         throw e
@@ -650,37 +706,39 @@ class PaddleOcrEngine(
     ): List<Rect>? = try {
         withMemoryRecovery {
             val sensitivity = currentCoroutineContext()[DetectionLevel]?.level ?: 0 // KMK
-            lock.withLock {
-                latestOcrDiagnostics = null
-                withIOContext {
-                    val modelStarted = SystemClock.elapsedRealtime()
-                    val detector = session(PaddleOcrMath.DET_REPO, "inference.onnx")
-                    val modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
-                    val detectorStarted = SystemClock.elapsedRealtime()
-                    val boxes = detect(detector, bitmap, 0f, sensitivity) // KMK
-                    val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
-                    latestOcrDiagnostics = OcrRunDiagnostics(
-                        engineId = id,
-                        profile = profile.name,
-                        language = sourceLanguage,
-                        detectorRepository = PaddleOcrMath.DET_REPO,
-                        recogniserRepository = "not-run",
-                        imageWidth = bitmap.width,
-                        imageHeight = bitmap.height,
-                        modelLoadMs = modelLoadMs,
-                        detectorMs = detectorMs,
-                        recogniserMs = 0L,
-                        detectedBoxes = boxes.size,
-                        recogniserBoxes = 0,
-                        recognisedBlocks = 0,
-                        partialPass = true,
-                    )
-                    latestOcrDiagnostics?.let { diagnostics ->
-                        currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
+            withBackendFallback { // KMK
+                lock.withLock {
+                    latestOcrDiagnostics = null
+                    withIOContext {
+                        val modelStarted = SystemClock.elapsedRealtime()
+                        val detector = session(PaddleOcrMath.DET_REPO, "inference.onnx")
+                        val modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
+                        val detectorStarted = SystemClock.elapsedRealtime()
+                        val boxes = detect(detector, bitmap, 0f, sensitivity) // KMK
+                        val detectorMs = SystemClock.elapsedRealtime() - detectorStarted
+                        latestOcrDiagnostics = OcrRunDiagnostics(
+                            engineId = id,
+                            profile = profile.name,
+                            language = sourceLanguage,
+                            detectorRepository = PaddleOcrMath.DET_REPO,
+                            recogniserRepository = "not-run",
+                            imageWidth = bitmap.width,
+                            imageHeight = bitmap.height,
+                            modelLoadMs = modelLoadMs,
+                            detectorMs = detectorMs,
+                            recogniserMs = 0L,
+                            detectedBoxes = boxes.size,
+                            recogniserBoxes = 0,
+                            recognisedBlocks = 0,
+                            partialPass = true,
+                        )
+                        latestOcrDiagnostics?.let { diagnostics ->
+                            currentCoroutineContext()[OcrRunDiagnosticsCollector]?.add(diagnostics)
+                        }
+                        boxes.map { Rect(it.left, it.top, it.right, it.bottom) }
                     }
-                    boxes.map { Rect(it.left, it.top, it.right, it.bottom) }
                 }
-            }
+            } // KMK
         }.also { markSessionUse() }
     } catch (e: CancellationException) {
         throw e
@@ -934,16 +992,79 @@ class PaddleOcrEngine(
             }
         }
 
+    // KMK -->
+    private fun effectiveBackend(repo: String, modelPath: String): PaddleExecutionBackend {
+        val chosen = PaddleExecutionBackend.fromId(preferences.ocrOnnxBackend().get())
+        val unusable = acceleratorsFailed || "$repo/$modelPath/${chosen.name}" in unusableSessions
+        return if (unusable) PaddleExecutionBackend.CPU else chosen
+    }
+
+    private fun sessionKey(repo: String, modelPath: String) =
+        "$repo/$modelPath/${effectiveBackend(repo, modelPath).name}"
+
+    private fun configure(options: OrtSession.SessionOptions, backend: PaddleExecutionBackend) {
+        options.setInterOpNumThreads(1)
+        options.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
+        options.addConfigEntry("session.intra_op.allow_spinning", "0")
+        options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        val cores = Runtime.getRuntime().availableProcessors()
+        when (backend) {
+            PaddleExecutionBackend.CPU -> options.setIntraOpNumThreads(cores.coerceIn(2, 4))
+            PaddleExecutionBackend.XNNPACK -> {
+                // XNNPACK has its own thread pool; ORT's must not compete with it.
+                options.setIntraOpNumThreads(1)
+                options.addXnnpack(mapOf("intra_op_num_threads" to cores.coerceIn(1, 4).toString()))
+            }
+            PaddleExecutionBackend.NNAPI -> {
+                options.setIntraOpNumThreads(cores.coerceIn(2, 4)) // for the nodes left on the CPU
+                options.addNnapi() // no flags: no FP16, CPU fallback inside NNAPI stays allowed
+            }
+        }
+    }
+
+    /** Null when the provider cannot build this model; the caller then uses the CPU. */
+    private fun createAcceleratedSession(model: File, backend: PaddleExecutionBackend): OrtSession? {
+        val started = SystemClock.elapsedRealtime()
+        return try {
+            val provider = if (backend == PaddleExecutionBackend.XNNPACK) OrtProvider.XNNPACK else OrtProvider.NNAPI
+            check(provider in OrtEnvironment.getAvailableProviders()) { "$provider is not in this ONNX Runtime build" }
+            OrtSession.SessionOptions().use { options ->
+                configure(options, backend)
+                env.createSession(model.absolutePath, options)
+            }.also {
+                logcat(LogPriority.INFO) {
+                    "ONNX session ${model.parentFile?.name}/${model.name}: ${backend.name} created in " +
+                        "${SystemClock.elapsedRealtime() - started}ms"
+                }
+            }
+        } catch (error: LinkageError) {
+            logcat(LogPriority.WARN, error) { "ONNX ${backend.name} unavailable for ${model.name}; using the CPU" }
+            null
+        } catch (error: Exception) {
+            logcat(LogPriority.WARN, error) { "ONNX ${backend.name} unavailable for ${model.name}; using the CPU" }
+            null
+        }
+    }
+    // KMK <--
+
     private fun session(repo: String, modelPath: String = "inference.onnx"): OrtSession {
         runtimeUnavailableReason?.let { error("ONNX Runtime is unavailable in this app build: $it") }
-        val key = "$repo/$modelPath"
+        // KMK -->
+        val backend = effectiveBackend(repo, modelPath)
+        val key = "$repo/$modelPath/${backend.name}"
         sessions[key]?.let { return it }
+        if (backend != PaddleExecutionBackend.CPU) {
+            // Downloaded outside the attempt: a download failure says nothing about the provider.
+            val accelerated = createAcceleratedSession(file(repo, modelPath), backend)
+            if (accelerated != null) return cache(repo, modelPath, key, accelerated)
+            unusableSessions.add(key)
+            return session(repo, modelPath) // now resolves to the CPU, under the CPU key
+        }
+        val started = SystemClock.elapsedRealtime()
+        // KMK <--
         val created = try {
             OrtSession.SessionOptions().use { options ->
-                val cpuThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-                options.setIntraOpNumThreads(cpuThreads)
-                options.setInterOpNumThreads(1)
-                options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                configure(options, PaddleExecutionBackend.CPU) // KMK
                 env.createSession(file(repo, modelPath).absolutePath, options)
             }
         } catch (error: LinkageError) {
@@ -966,6 +1087,15 @@ class PaddleOcrEngine(
             closeCachedSessions()
             throw error
         }
+        // KMK -->
+        logcat(LogPriority.INFO) {
+            "ONNX session $repo/$modelPath: CPU created in ${SystemClock.elapsedRealtime() - started}ms"
+        }
+        return cache(repo, modelPath, key, created)
+    }
+
+    private fun cache(repo: String, modelPath: String, key: String, created: OrtSession): OrtSession {
+        // KMK <--
         val detectorRepo = detectorRepository()
         val isDetector = PaddleOcrMath.isDetectorSession(repo, detectorRepo, modelPath)
         if (isDetector) detectorSessionKey = key
@@ -1059,6 +1189,13 @@ class PaddleOcrEngine(
         private val fileLocks = ConcurrentHashMap<String, Any>()
 
         @Volatile private var runtimeUnavailableReason: String? = null
+
+        // KMK -->
+        /** Session keys a provider could not build, and whether one failed while running. Not retried. */
+        private val unusableSessions: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        @Volatile private var acceleratorsFailed = false
+        // KMK <--
         private val lock = Mutex()
         private val memoryCallbacksRegistered = AtomicBoolean(false)
         private val memoryReleaseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -1129,6 +1266,20 @@ private object PaddleOcrMemoryCallbacks : ComponentCallbacks2 {
         }
     }
 }
+
+// KMK -->
+/** ONNX Runtime execution provider of the Paddle sessions. One per session, never combined. */
+private enum class PaddleExecutionBackend(val id: String) {
+    CPU("cpu"),
+    XNNPACK("xnnpack"),
+    NNAPI("nnapi"),
+    ;
+
+    companion object {
+        fun fromId(id: String) = entries.firstOrNull { it.id == id } ?: CPU
+    }
+}
+// KMK <--
 
 enum class PaddleOcrModelProfile { V6, V5_MOBILE, MANGA_V6, V6_TINY_QUICK, V6_TINY_DETECTOR, V6_SMALL }
 

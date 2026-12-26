@@ -85,6 +85,8 @@ class TranslationPreferences(
     fun ocrDiagnostics() = preferenceStore.getBoolean("pref_page_translation_ocr_diagnostics", false)
     /** Experimental: run the NCNN engine on the GPU through Vulkan. */
     fun ocrNcnnVulkan() = preferenceStore.getBoolean("pref_page_translation_ocr_ncnn_vulkan", false)
+    /** Experimental ONNX Runtime provider of the Paddle models: cpu, xnnpack or nnapi. */
+    fun ocrOnnxBackend() = preferenceStore.getString("pref_page_translation_ocr_onnx_backend", "cpu")
     /** How many pages with text are kept translated ahead of the reader. */
     fun textPagesAhead() = preferenceStore.getInt("pref_page_translation_text_pages_ahead", 3)
     /** Strength of the first, quick reading of the pages ahead: 0 fast, 1 medium. */
@@ -154,6 +156,7 @@ class TranslationPreferences(
         epoch().changes(),
         batchChars().changes(), // KMK
         ocrNcnnVulkan().changes(), // KMK
+        ocrOnnxBackend().changes(), // KMK
         extra,
     ) { values -> values.toList() }.debounce(RELOAD_DEBOUNCE_MS)
 

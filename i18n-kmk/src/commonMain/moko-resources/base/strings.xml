@@ -414,6 +414,7 @@
     <string name="translate_ocr_paddle">PaddleOCR</string>
     <string name="translate_ocr_mlkit">Google ML Kit</string>
     <string name="translate_ocr_ncnn_vulkan">Vulkan acceleration (experimental)</string>
+    <string name="translate_ocr_onnx_backend">ONNX acceleration (experimental)</string>
     <string name="translate_ocr_filter_title">OCR filtering and false-positive control</string>
     <string name="translate_ocr_background_sensitivity">Background filter sensitivity</string>
     <string name="translate_ocr_background_sensitivity_summary">Lower the slider for stricter filtering. Raise it to accept text on more complex artwork backgrounds.</string>
