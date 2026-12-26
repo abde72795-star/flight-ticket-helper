@@ -920,6 +920,10 @@ class PaddleOcrEngine(
                 val cpuThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
                 options.setIntraOpNumThreads(cpuThreads)
                 options.setInterOpNumThreads(1)
+                // Both settings are present in Ascent b2k.g(File,...):
+                // avoid spinning idle intra-op workers and disable the MLAS KleidiAI path.
+                options.addConfigEntry("session.intra_op.allow_spinning", "0")
+                options.addConfigEntry("mlas.disable_kleidiai", "1")
                 options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
                 env.createSession(file(repo, modelPath).absolutePath, options)
             }
@@ -977,10 +981,28 @@ class PaddleOcrEngine(
      */
     private fun file(repo: String, name: String): File {
         val target = File(directory, "${repo.substringAfter('/')}/$name")
-        if (target.isFile && target.length() > MIN_MODEL_BYTES) return target
+        val asset = AscentOcrModelRegistry.find(repo, name)
+        val mangaAsset = profile == PaddleOcrModelProfile.MANGA_V6 && asset == null
+
+        if (target.isFile) {
+            when {
+                asset != null -> {
+                    val valid = runCatching { AscentOcrModelRegistry.verify(target, asset) }.isSuccess
+                    if (valid) return target
+                    check(target.delete()) { "Could not remove an invalid Ascent OCR model $repo/$name" }
+                }
+                mangaAsset && target.length() > MIN_MODEL_BYTES -> return target
+                else -> error("No pinned Ascent model descriptor exists for $repo/$name")
+            }
+        }
+
+        check(asset != null || mangaAsset) {
+            "No pinned Ascent model descriptor exists for $repo/$name"
+        }
         check(target.parentFile?.exists() == true || target.parentFile?.mkdirs() == true) {
             "Could not create model directory for $repo"
         }
+
         val key = "$repo/$name"
         val now = SystemClock.elapsedRealtime()
         failedModelDownloads[key]?.let { failure ->
@@ -993,14 +1015,10 @@ class PaddleOcrEngine(
         val temporary = File(target.parentFile, "${target.name}.part")
 
         try {
-            // OCR weights are deliberately never loaded from APK assets; the app downloads
-            // each model into app-private files on first use, as Ascent does.
+            // Ascent model revisions are immutable and every downloaded asset is
+            // checked against the embedded byte length and SHA-256 before publish.
             temporary.delete()
-            val url = if (profile == PaddleOcrModelProfile.MANGA_V6) {
-                PaddleOcrMath.mangaModelUrl(name)
-            } else {
-                PaddleOcrMath.modelUrl(repo, name)
-            }
+            val url = asset?.url ?: PaddleOcrMath.mangaModelUrl(name)
             val request = Request.Builder().url(url).build()
             client.newCall(request).execute().use { response ->
                 check(response.isSuccessful) { "Model download failed: HTTP ${response.code} ($repo)" }
@@ -1010,9 +1028,14 @@ class PaddleOcrEngine(
                 }
             }
 
-            check(temporary.isFile && temporary.length() > MIN_MODEL_BYTES) {
-                "Downloaded model $repo/$name is empty or truncated."
+            if (asset != null) {
+                AscentOcrModelRegistry.verify(temporary, asset)
+            } else {
+                check(temporary.isFile && temporary.length() > MIN_MODEL_BYTES) {
+                    "Downloaded non-Ascent Manga model $repo/$name is empty or truncated."
+                }
             }
+
             if (target.exists()) check(target.delete()) { "Could not replace damaged model $repo/$name" }
             check(temporary.renameTo(target)) { "Could not publish model $repo/$name" }
             failedModelDownloads.remove(key)
