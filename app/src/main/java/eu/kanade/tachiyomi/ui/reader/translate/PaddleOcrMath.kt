@@ -10,6 +10,7 @@ object PaddleOcrMath {
 
     const val DET_REPO = "PaddlePaddle/PP-OCRv6_tiny_det_onnx"
     const val DEFAULT_REC_REPO = "PaddlePaddle/PP-OCRv6_tiny_rec_onnx"
+    const val QUICK_REC_REPO = "PaddlePaddle/PP-OCRv6_tiny_rec_onnx"
     // Ascent a9i uses one shared PP-OCRv6 tiny detector for every recognition script.
     const val V6_SMALL_DET_REPO = DET_REPO
     const val V5_DET_REPO = DET_REPO
