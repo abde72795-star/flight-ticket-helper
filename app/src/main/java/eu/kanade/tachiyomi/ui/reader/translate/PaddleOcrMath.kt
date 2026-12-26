@@ -10,10 +10,11 @@ object PaddleOcrMath {
 
     const val DET_REPO = "PaddlePaddle/PP-OCRv6_tiny_det_onnx"
     const val DEFAULT_REC_REPO = "PaddlePaddle/PP-OCRv6_tiny_rec_onnx"
-    const val V6_SMALL_DET_REPO = "PaddlePaddle/PP-OCRv6_small_det_onnx"
+    // Ascent a9i uses one shared PP-OCRv6 tiny detector for every recognition script.
+    const val V6_SMALL_DET_REPO = DET_REPO
+    const val V5_DET_REPO = DET_REPO
     const val V6_SMALL_REC_REPO = "PaddlePaddle/PP-OCRv6_small_rec_onnx"
-    const val V5_DET_REPO = "PaddlePaddle/PP-OCRv5_mobile_det_onnx"
-    const val V5_DEFAULT_REC_REPO = "PaddlePaddle/PP-OCRv5_mobile_rec_onnx"
+    const val V5_DEFAULT_REC_REPO = "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
     // FP32 mirror of Kellenok PP-OCRv6 Manga v0.3. ONNX Runtime CPU does not execute FP16 ops.
     const val MANGA_REPO = "neavo/PP-OCRv6-Manga"
     const val MANGA_REVISION = "851eb0e"
@@ -33,7 +34,9 @@ object PaddleOcrMath {
     fun recognitionRepo(language: String, mobileV5: Boolean = false): String =
         OcrLanguageProfiles.recognitionRepository(language, mobileV5)
 
-    fun modelUrl(repo: String, file: String) = "https://huggingface.co/$repo/resolve/main/$file"
+    fun modelUrl(repo: String, file: String): String =
+        AscentOcrModelRegistry.find(repo, file)?.url
+            ?: error("No pinned Ascent OCR model asset exists for $repo/$file")
 
     fun mangaModelUrl(file: String) = "https://huggingface.co/$MANGA_REPO/resolve/$MANGA_REVISION/$file"
 
