@@ -136,6 +136,19 @@ internal object CaptionRegion {
         return PageRenderer.Area(left, top, right, bottom)
     }
 
+    // KMK -->
+    /**
+     * Whether [box] sits in a caption: a confident balloon, or its own colour running all around it.
+     * Stricter than [room], whose tolerant fallback also answers for artwork.
+     */
+    fun inCaption(page: Page, box: PageRenderer.Area, background: Int): Boolean {
+        if (page.balloons?.let { balloonRoom(it, box) } != null) return true
+        val f = page.factor
+        val seed = PageRenderer.Area(box.left / f, box.top / f, box.right / f, box.bottom / f)
+        return grow(page.pixels, page.width, page.height, seed, background) != null
+    }
+    // KMK <--
+
     /**
      * The room the translation may use: a rectangle grown from the erased text while every new edge
      * stays on the bubble's own colour, so it cannot cross the outline whatever the bubble's shape.

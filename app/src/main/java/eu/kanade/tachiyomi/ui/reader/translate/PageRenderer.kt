@@ -158,6 +158,7 @@ object PageRenderer {
         // The reader's zoom applies on top; drawFitted wraps and then shrinks whatever would leave the bubble.
         val sizes = written.indices.associate { written[it] to unifiedTextSize(fitted[it], common) * scale }
         val restored = HashSet<Prepared>()
+        val keptOriginal = HashSet<Prepared>() // art whose repair failed: nothing is painted or written there
         // KMK <--
         for (p in prepared) {
             // Empty translations stay untouched; every recognized text category is eligible for translation.
@@ -171,6 +172,11 @@ object PageRenderer {
                     continue
                 }
                 onModelFailed()
+                // A block of an estimated colour destroys a drawing; outside a caption the original stays.
+                if (!CaptionRegion.inCaption(page!!, p.area.toArea(), p.background)) {
+                    keptOriginal.add(p)
+                    continue
+                }
             }
             // KMK <--
             fill.color = p.background
@@ -185,6 +191,7 @@ object PageRenderer {
             // KMK <--
         }
         for (p in written) {
+            if (p in keptOriginal) continue // KMK
             // KMK: text placed back on artwork always gets an outline to stay readable.
             var textStyle = if (p in restored) style.copy(strokeEnabled = true) else style
             // KMK -->
