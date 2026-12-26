@@ -933,6 +933,13 @@ class PaddleOcrEngine(
             }
             return it
         }
+        val now = SystemClock.elapsedRealtime()
+        failedRecognizerLoads[key]?.let { failure ->
+            if (now < failure.retryAtMs) {
+                val waitSeconds = ((failure.retryAtMs - now) / 1000L).coerceAtLeast(1L)
+                error("OCR runtime for $repo/$modelPath is temporarily unavailable; retry in ${waitSeconds}s.")
+            }
+        }
         val created = try {
             OrtSession.SessionOptions().use { options ->
                 val cpuThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
@@ -950,21 +957,31 @@ class PaddleOcrEngine(
             closeCachedSessions()
             throw error
         } catch (error: Exception) {
-            // A non-empty but invalid ONNX file must be removed before the next download attempt.
             val modelFile = File(directory, "${repo.substringAfter('/')}/$modelPath")
-            if (modelFile.isFile) {
-                modelFile.delete()
-                val failureKey = "$repo/$modelPath"
-                val now = SystemClock.elapsedRealtime()
-                val previous = failedModelDownloads[failureKey]
-                if (previous == null) {
-                    failedModelDownloads[failureKey] = ModelFailure(now + 30_000L, 30_000L)
+            val asset = AscentOcrModelRegistry.find(repo, modelPath)
+            // Do not delete a correctly pinned model merely because this ORT build
+            // cannot initialise it. Only corrupted or unexpected bytes are removable.
+            if (modelFile.isFile && asset != null) {
+                val valid = runCatching { AscentOcrModelRegistry.verify(modelFile, asset) }.isSuccess
+                if (!valid) check(modelFile.delete()) {
+                    "Could not remove an invalid OCR model after runtime initialisation failed."
                 }
             }
-            // Ascent releases cached recognisers after a model load failure before backing off.
+            val previous = failedRecognizerLoads[key]
+            val delay = if (previous == null) 30_000L else {
+                (previous.retryDelayMs * 2L).coerceAtMost(600_000L)
+            }
+            failedRecognizerLoads[key] = ModelFailure(now + delay, delay)
+
+            // Ascent n9i closes cached recognisers after a runtime construction failure,
+            // then backs off before attempting to construct the recogniser again.
             closeCachedSessions()
-            throw error
+            throw IllegalStateException(
+                "Could not initialise Ascent OCR runtime for $repo/$modelPath; retry in ${delay / 1000L}s.",
+                error,
+            )
         }
+        failedRecognizerLoads.remove(key)
         val detectorRepo = PaddleOcrMath.DET_REPO
         val isDetector = PaddleOcrMath.isDetectorSession(repo, detectorRepo, modelPath)
         if (isDetector) {
@@ -1083,6 +1100,7 @@ class PaddleOcrEngine(
         private val dictionaries = HashMap<String, List<String>>()
         private data class ModelFailure(val retryAtMs: Long, val retryDelayMs: Long)
         private val failedModelDownloads = HashMap<String, ModelFailure>()
+        private val failedRecognizerLoads = HashMap<String, ModelFailure>()
 
         @Volatile private var runtimeUnavailableReason: String? = null
         private val lock = Mutex()
