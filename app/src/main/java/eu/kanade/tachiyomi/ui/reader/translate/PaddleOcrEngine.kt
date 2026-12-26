@@ -138,8 +138,9 @@ class PaddleOcrEngine(
         }
         val recogniserRepository = when (profile) {
             PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
-            PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_REC_REPO
-            PaddleOcrModelProfile.V6_TINY_DETECTOR -> PaddleOcrMath.DEFAULT_REC_REPO.replace("tiny", "small")
+            PaddleOcrModelProfile.V6_SMALL,
+            PaddleOcrModelProfile.V6_TINY_DETECTOR ->
+                PaddleOcrMath.recognitionRepo(language, mobileV5 = false)
             else -> PaddleOcrMath.recognitionRepo(language, mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE)
         }
         val manga = profile == PaddleOcrModelProfile.MANGA_V6
@@ -300,8 +301,9 @@ class PaddleOcrEngine(
                     }
                     val recRepo = when (profile) {
                         PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
-                        PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_REC_REPO
-                        PaddleOcrModelProfile.V6_TINY_DETECTOR -> PaddleOcrMath.DEFAULT_REC_REPO.replace("tiny", "small")
+                        PaddleOcrModelProfile.V6_SMALL,
+                        PaddleOcrModelProfile.V6_TINY_DETECTOR ->
+                            PaddleOcrMath.recognitionRepo(sourceLanguage, mobileV5 = false)
                         else -> PaddleOcrMath.recognitionRepo(
                             sourceLanguage,
                             mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE,
