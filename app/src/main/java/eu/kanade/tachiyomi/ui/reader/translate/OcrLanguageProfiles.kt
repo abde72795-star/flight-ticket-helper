@@ -50,13 +50,14 @@ internal object OcrLanguageProfiles {
         return LanguageTag(language, script, legacy)
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun recognitionRepository(language: String, mobileV5: Boolean): String {
         val tag = parse(language)
         val code = tag.language
         val family = when (tag.script) {
             "arab" -> "arabic"
             "latn" -> "latin"
-            "cyrl" -> if (code in eastSlavicLanguages) "eslav" else "cyrillic"
+            "cyrl" -> "cyrillic"
             else -> null
         }
 
@@ -65,23 +66,23 @@ internal object OcrLanguageProfiles {
             family != null -> family
             tag.legacyCode == "rs_latin" -> "latin"
             tag.legacyCode == "rs_cyrillic" -> "cyrillic"
-            code in eastSlavicLanguages -> "eslav"
+            code in eastSlavicLanguages -> "cyrillic"
             code in arabicLanguages -> "arabic"
             code in cyrillicLanguages -> "cyrillic"
-            code in latinLanguages -> "latin"
+            code in latinLanguages || code == "en" -> "latin"
             code in devanagariLanguages -> "devanagari"
+            code in setOf("ja", "jpn", "zh", "cmn", "yue", "ch", "chinese") -> "han"
             code == "th" -> "th"
             code == "el" -> "el"
             code == "ta" -> "ta"
             code == "te" -> "te"
-            code == "en" && mobileV5 -> "en"
             else -> null
         }
 
         return when (model) {
+            "han" -> PaddleOcrMath.V6_SMALL_REC_REPO
             "korean" -> PREFIX + "korean_PP-OCRv5_mobile_rec_onnx"
             "arabic" -> PREFIX + "arabic_PP-OCRv5_mobile_rec_onnx"
-            "eslav" -> PREFIX + "eslav_PP-OCRv5_mobile_rec_onnx"
             "cyrillic" -> PREFIX + "cyrillic_PP-OCRv5_mobile_rec_onnx"
             "latin" -> PREFIX + "latin_PP-OCRv5_mobile_rec_onnx"
             "devanagari" -> PREFIX + "devanagari_PP-OCRv5_mobile_rec_onnx"
@@ -89,8 +90,7 @@ internal object OcrLanguageProfiles {
             "el" -> PREFIX + "el_PP-OCRv5_mobile_rec_onnx"
             "ta" -> PREFIX + "ta_PP-OCRv5_mobile_rec_onnx"
             "te" -> PREFIX + "te_PP-OCRv5_mobile_rec_onnx"
-            "en" -> PREFIX + "en_PP-OCRv5_mobile_rec_onnx"
-            else -> if (mobileV5) PaddleOcrMath.V5_DEFAULT_REC_REPO else PaddleOcrMath.DEFAULT_REC_REPO
+            else -> PaddleOcrMath.DEFAULT_REC_REPO
         }
     }
 
@@ -123,16 +123,11 @@ internal object OcrLanguageProfiles {
     }
 
     /**
-     * The manga-trained FP32 recogniser is for Japanese only: on Chinese comics it answers with look-alike
-     * Japanese forms at high confidence. Chinese goes to the stock PP-OCR recognisers.
+     * Ascent a9i has a shared Han recogniser; it does not route Japanese pages
+     * through Shinpo's separately added PP-OCRv6 Manga model.
      */
-    fun prefersManga(language: String, blocks: List<TextBlock> = emptyList()): Boolean {
-        val code = parse(language).language
-        if (code in setOf("ja", "jpn", "japan")) return true
-        if (code in setOf("zh", "cmn", "yue", "ch", "chinese")) return false
-        // Automatic: kana proves Japanese; Han characters alone are treated as Chinese.
-        return blocks.any { ScriptDetector.detect(it.text) == Script.JAPANESE }
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun prefersManga(language: String, blocks: List<TextBlock> = emptyList()): Boolean = false
 
     fun profileLabel(language: String, mobileV5: Boolean = false): String {
         val repository = recognitionRepository(language, mobileV5)
@@ -149,7 +144,7 @@ internal object OcrLanguageProfiles {
             repository.contains("te_PP-") -> "Telugu recogniser"
             repository.contains("en_PP-") -> "English recogniser"
             else -> if (parse(language).language in setOf("ja", "zh")) {
-                "CJK default recogniser; Manga profile is preferred for Japanese/Chinese comics"
+                "Ascent PP-OCRv6 small Han recogniser"
             } else {
                 "Default multilingual recogniser"
             }
