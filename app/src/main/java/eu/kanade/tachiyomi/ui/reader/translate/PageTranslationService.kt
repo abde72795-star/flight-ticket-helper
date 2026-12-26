@@ -1156,6 +1156,7 @@ object PageTranslationService {
                                         exhaustive = accurateRetranslate,
                                         sureThreshold = sureThreshold,
                                         betweenStrips = yieldGate,
+                                        sourceBytes = bytes,
                                         onSliceCompleted = { read, readDownTo, cleanCut, finalPage ->
                                             val previouslyRead = regionResult?.takeIf { !it.complete }?.lines.orEmpty()
                                             val cumulative = if (previouslyRead.isEmpty()) read else PageWindows.addUnseen(previouslyRead, read)
@@ -2477,7 +2478,7 @@ object PageTranslationService {
         sourceBytes: ByteArray? = null,
     ): List<TextBlock> {
         // KMK -->
-        if (exhaustive) return recogniseExhaustive(bitmap, source, engine)
+        if (exhaustive) return recogniseExhaustive(bitmap, source, engine, sourceBytes)
         // KMK <--
         val firstRaw = recogniseTall(
             bitmap = bitmap,
@@ -2597,7 +2598,12 @@ object PageTranslationService {
      * The most accurate reading of one page, for the retranslate button: the chosen engine and the bundled
      * ML Kit recognisers each read the page as is, with raised contrast and enlarged; the best reading wins.
      */
-    private suspend fun recogniseExhaustive(bitmap: Bitmap, source: String, engine: OcrEngine): List<TextBlock> {
+    private suspend fun recogniseExhaustive(
+        bitmap: Bitmap,
+        source: String,
+        engine: OcrEngine,
+        sourceBytes: ByteArray? = null,
+    ): List<TextBlock> {
         val engines = if (engine === mlKitOcr) listOf(engine) else listOf(engine, mlKitOcr)
         var bestRaw = emptyList<TextBlock>()
         var bestScore = -Float.MAX_VALUE
@@ -2609,8 +2615,16 @@ object PageTranslationService {
             }
         }
         for (reader in engines) {
-            runCatching { consider(recogniseTall(bitmap, source, reader)) }
-                .onFailure { if (it is CancellationException) throw it }
+            runCatching {
+                consider(
+                    recogniseTall(
+                        bitmap = bitmap,
+                        source = source,
+                        engine = reader,
+                        sourceBytes = sourceBytes,
+                    ),
+                )
+            }.onFailure { if (it is CancellationException) throw it }
             val enhanced = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
             try {
                 val contrast = ColorMatrix(
@@ -3340,7 +3354,15 @@ object PageTranslationService {
         onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
         sourceBytes: ByteArray? = null,
     ): List<TextBlock> {
-        val regionSource = sourceBytes?.let { runCatching { AscentRegionBitmapSource(it) }.getOrNull() }
+        val candidateSource = sourceBytes?.let { runCatching { AscentRegionBitmapSource(it) }.getOrNull() }
+        // Ascent a5p.m263r() rejects the regional-slice path above 20 MP; those
+        // pages are handled through m264z()'s sampled bitmap path instead.
+        val regionSource = candidateSource?.takeIf {
+            it.width.toLong() * it.height.toLong() <= 20_000_000L
+        } ?: run {
+            candidateSource?.close()
+            null
+        }
         val sourceWidth = regionSource?.width ?: bitmap.width
         val sourceHeight = regionSource?.height ?: bitmap.height
         val slices = AscentTallPagePlanner.plan(sourceWidth, sourceHeight)
