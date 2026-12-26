@@ -36,8 +36,8 @@ class OcrLanguageProfilesTest {
     }
 
     @Test
-    fun `East Slavic languages use their dedicated recogniser`() {
-        val expected = prefix + "eslav_PP-OCRv5_mobile_rec_onnx"
+    fun `East Slavic languages use the Ascent Cyrillic recogniser`() {
+        val expected = prefix + "cyrillic_PP-OCRv5_mobile_rec_onnx"
         listOf("ru", "uk", "be", "ru-Cyrl", "uk-Cyrl").forEach {
             OcrLanguageProfiles.recognitionRepository(it, false) shouldBe expected
         }
@@ -56,12 +56,14 @@ class OcrLanguageProfilesTest {
     }
 
     @Test
-    fun `Manga profile is selected for Japanese and Chinese language tags or detected CJK text`() {
-        OcrLanguageProfiles.prefersManga("ja") shouldBe true
-        OcrLanguageProfiles.prefersManga("ja-JP") shouldBe true
-        OcrLanguageProfiles.prefersManga("zh-Hant") shouldBe false
-        OcrLanguageProfiles.prefersManga("japan") shouldBe true
-        OcrLanguageProfiles.prefersManga("auto", listOf(TextBlock(android.graphics.Rect(0, 0, 10, 10), "こんにちは"))) shouldBe true
+    fun `Japanese and Chinese route to the Ascent Han recogniser and never Manga`() {
+        OcrLanguageProfiles.recognitionRepository("ja", false) shouldBe PaddleOcrMath.V6_SMALL_REC_REPO
+        OcrLanguageProfiles.recognitionRepository("ja-JP", false) shouldBe PaddleOcrMath.V6_SMALL_REC_REPO
+        OcrLanguageProfiles.recognitionRepository("zh-Hant", false) shouldBe PaddleOcrMath.V6_SMALL_REC_REPO
+        OcrLanguageProfiles.recognitionRepository("zh", false) shouldBe PaddleOcrMath.V6_SMALL_REC_REPO
+        OcrLanguageProfiles.prefersManga("ja") shouldBe false
+        OcrLanguageProfiles.prefersManga("ja-JP") shouldBe false
+        OcrLanguageProfiles.prefersManga("auto", listOf(TextBlock(android.graphics.Rect(0, 0, 10, 10), "こんにちは"))) shouldBe false
         OcrLanguageProfiles.prefersManga("auto", listOf(TextBlock(android.graphics.Rect(0, 0, 10, 10), "漢字"))) shouldBe false
         OcrLanguageProfiles.prefersManga("ar", listOf(TextBlock(android.graphics.Rect(0, 0, 10, 10), "سلام"))) shouldBe false
         OcrLanguageProfiles.prefersManga("en", listOf(TextBlock(android.graphics.Rect(0, 0, 10, 10), "Hello"))) shouldBe false
@@ -83,18 +85,19 @@ class OcrLanguageProfilesTest {
     fun `Paddle legacy language aliases select the expected script family or default recogniser`() {
         OcrLanguageProfiles.recognitionRepository("korean", false) shouldBe prefix + "korean_PP-OCRv5_mobile_rec_onnx"
         OcrLanguageProfiles.recognitionRepository("japan", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
-        OcrLanguageProfiles.recognitionRepository("ch", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
+        OcrLanguageProfiles.recognitionRepository("ch", false) shouldBe PaddleOcrMath.V6_SMALL_REC_REPO
         OcrLanguageProfiles.recognitionRepository("chinese_cht", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
         OcrLanguageProfiles.recognitionRepository("korean", true) shouldBe prefix + "korean_PP-OCRv5_mobile_rec_onnx"
     }
 
     @Test
-    fun `English has a dedicated V5 head and CJK keeps the configured default`() {
-        OcrLanguageProfiles.recognitionRepository("en", true) shouldBe prefix + "en_PP-OCRv5_mobile_rec_onnx"
-        OcrLanguageProfiles.recognitionRepository("ja", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
-        OcrLanguageProfiles.recognitionRepository("zh", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
+    fun `English and Japanese use the exact Ascent script families`() {
+        val latin = prefix + "latin_PP-OCRv5_mobile_rec_onnx"
+        OcrLanguageProfiles.recognitionRepository("en", true) shouldBe latin
+        OcrLanguageProfiles.recognitionRepository("en", false) shouldBe latin
+        OcrLanguageProfiles.recognitionRepository("ja", false) shouldBe PaddleOcrMath.V6_SMALL_REC_REPO
+        OcrLanguageProfiles.recognitionRepository("ja", true) shouldBe PaddleOcrMath.V6_SMALL_REC_REPO
         OcrLanguageProfiles.recognitionRepository("auto", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
-        OcrLanguageProfiles.recognitionRepository("ja", true) shouldBe PaddleOcrMath.V5_DEFAULT_REC_REPO
     }
 
     @Test
