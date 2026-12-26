@@ -133,7 +133,7 @@ class AscentAutoOcrEngineTest {
     }
 
     @Test
-    fun `Japanese and Chinese pages use the Manga recogniser for uncovered regions`() = runBlocking {
+    fun `Japanese and Chinese pages use the Ascent Han model for uncovered regions`() = runBlocking {
         val japaneseText = block(1, 1, "こんにちは", confidence = 0.95f)
         val missedCjk = block(25, 25, "世界")
         val mlKit = FakeMlKit { _, _ -> listOf(japaneseText) }
@@ -142,22 +142,20 @@ class AscentAutoOcrEngineTest {
             uncovered = { _, _, _ -> error("Latin PP-OCR must not be used for a detected CJK page") },
         )
         val mangaPp = FakePaddle(
-            fullPage = { _, _ -> error("Manga full-page fallback is not expected when the missed-region pass succeeds") },
+            fullPage = { _, _ -> error("Full-page fallback is not expected when the missed-region pass succeeds") },
             uncovered = { _, _, existing ->
                 assertEquals(listOf(japaneseText), existing)
                 listOf(missedCjk)
             },
             id = "pp-ocrv6-manga-test",
         )
-        val engine = AscentAutoOcrEngine(mlKit, latinPp, mangaPp)
+        val engine = AscentAutoOcrEngine(mlKit, mangaPp)
 
         val result = engine.recognise(page(), TranslationLanguages.AUTO)
 
         assertEquals(setOf("こんにちは", "世界"), result.map { it.text }.toSet())
         assertEquals(1, mangaPp.uncoveredCalls)
         assertEquals(0, mangaPp.fullPageCalls)
-        assertEquals(0, latinPp.uncoveredCalls)
-        assertEquals(0, latinPp.fullPageCalls)
         assertTrue(engine.lastDecision?.engineId?.contains(mangaPp.id) == true)
     }
 
@@ -177,7 +175,7 @@ class AscentAutoOcrEngineTest {
             },
             id = "pp-ocrv6-manga-test",
         )
-        val engine = AscentAutoOcrEngine(mlKit, latinPp, mangaPp)
+        val engine = AscentAutoOcrEngine(mlKit, mangaPp)
 
         assertTrue(DoubtedReading.isDoubted(japaneseText, TranslationLanguages.AUTO))
         val result = engine.recognise(page(), TranslationLanguages.AUTO)
@@ -185,12 +183,10 @@ class AscentAutoOcrEngineTest {
         assertEquals(listOf("こんにちは"), result.map { it.text })
         assertEquals(1, mangaPp.uncoveredCalls)
         assertEquals(0, mangaPp.fullPageCalls)
-        assertEquals(0, latinPp.uncoveredCalls)
-        assertEquals(0, latinPp.fullPageCalls)
     }
 
     @Test
-    fun `CJK language tag selects Manga fallback even when ML Kit has no text`() = runBlocking {
+    fun `CJK language tag selects the Ascent script-routed fallback even when ML Kit has no text`() = runBlocking {
         val recovered = block(18, 18, "漢字")
         val mlKit = FakeMlKit { _, _ -> emptyList() }
         val latinPp = FakePaddle(
@@ -198,16 +194,15 @@ class AscentAutoOcrEngineTest {
             uncovered = { _, _, _ -> error("Latin PP-OCR must not be selected for Japanese") },
         )
         val mangaPp = FakePaddle(
-            fullPage = { _, _ -> error("Manga partial pass should succeed") },
+            fullPage = { _, _ -> error("Script-routed partial pass should succeed") },
             uncovered = { _, _, _ -> listOf(recovered) },
         )
-        val engine = AscentAutoOcrEngine(mlKit, latinPp, mangaPp)
+        val engine = AscentAutoOcrEngine(mlKit, mangaPp)
 
         val result = engine.recognise(page(), "ja-JP")
 
         assertEquals(listOf("漢字"), result.map { it.text })
         assertEquals(1, mangaPp.uncoveredCalls)
-        assertEquals(0, latinPp.uncoveredCalls)
     }
 
     @Test
@@ -364,3 +359,4 @@ class AscentAutoOcrEngineTest {
         assertEquals("und-Latn", paddle.lastLanguage)
     }
 }
+
