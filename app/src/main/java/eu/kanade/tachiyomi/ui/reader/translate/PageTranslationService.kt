@@ -540,7 +540,7 @@ object PageTranslationService {
             confidenceThresholdPercent = { 0 },
         )
     }
-    private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcr, paddleOcr) }
+    private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcr) }
     private val ncnnOcr by lazy {
         // NCNN model weights are downloaded once to app-private storage on first use.
         NcnnPaddleOcrEngine(application, Injekt.get<NetworkHelper>().client) { 0 }
