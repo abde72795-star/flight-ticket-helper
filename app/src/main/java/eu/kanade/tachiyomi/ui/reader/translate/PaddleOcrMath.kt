@@ -16,10 +16,6 @@ object PaddleOcrMath {
     const val V5_DET_REPO = DET_REPO
     const val V6_SMALL_REC_REPO = "PaddlePaddle/PP-OCRv6_small_rec_onnx"
     const val V5_DEFAULT_REC_REPO = "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
-    // FP32 mirror of Kellenok PP-OCRv6 Manga v0.3. ONNX Runtime CPU does not execute FP16 ops.
-    const val MANGA_REPO = "neavo/PP-OCRv6-Manga"
-    const val MANGA_REVISION = "851eb0e"
-
     /**
      * Distinguish Manga's detector and recogniser even though both live in one repository.
      * Other profiles use the repository identity because both model filenames are inference.onnx.
@@ -38,8 +34,6 @@ object PaddleOcrMath {
     fun modelUrl(repo: String, file: String): String =
         AscentOcrModelRegistry.find(repo, file)?.url
             ?: error("No pinned Ascent OCR model asset exists for $repo/$file")
-
-    fun mangaModelUrl(file: String) = "https://huggingface.co/$MANGA_REPO/resolve/$MANGA_REVISION/$file"
 
     /** Reads the `character_dict` list of a PaddleOCR `inference.yml`. */
     fun parseDictionary(yml: String): List<String> {
@@ -162,39 +156,9 @@ object PaddleOcrMath {
     private const val LEADING_INK_GAP = 60
     // KMK <--
 
-    // KMK -->
-    /**
-     * Confidence at which the small, fast recogniser's reading of a line is kept instead of reading the
-     * line again with the full recogniser (0 fast, 1 medium, 2 accurate). Above 1.0 means never keep it.
-     */
-    fun quickKeepThreshold(level: Int): Float = when (level) {
-        0 -> ReadingMode.ML_KIT.sure
-        1 -> ReadingMode.PP_TINY.sure
-        else -> ReadingMode.PP_FAST.sure
-    }
+    // Ascent n9i.m30522b() uses sure=0.97 for its optional quick recogniser.
+    const val QUICK_SURE_THRESHOLD = 0.97f
 
-    /**
-     * A quick reading is trusted only when it is plain Latin text and punctuation, and no letter sits
-     * directly against a digit (the usual O/0 and I/1 confusions), so doubtful readings are read again.
-     */
-    fun isCleanQuickText(text: String): Boolean {
-        if (text.isBlank()) return false
-        // Short numeric-only decodes can be letter confusions (TO -> 10, IS -> 15).
-        // Force the larger recogniser to inspect the original crop; never rewrite digits to letters.
-        if (text.length in 1..2 && text.all(Char::isDigit)) return false
-        var previous = ' '
-        for (c in text) {
-            val plain = c.code < 0x250 || c.code in 0x2000 until 0x2058
-            if (!plain) return false
-            if ((c.isDigit() && previous.isLetter()) || (c.isLetter() && previous.isDigit())) return false
-            previous = c
-        }
-        return true
-    }
-
-    fun keepQuickReading(text: String, confidence: Float, level: Int): Boolean =
-        confidence >= quickKeepThreshold(level) && isCleanQuickText(text)
-    // KMK <--
 
     // KMK -->
     /**
