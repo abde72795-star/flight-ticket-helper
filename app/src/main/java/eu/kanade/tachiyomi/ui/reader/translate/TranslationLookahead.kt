@@ -110,19 +110,32 @@ class TranslationLookahead(
         frontier = request.page.index
         // KMK <--
         val mode = OcrScheduleMode.fromId(preferences.ocrScheduleMode().get())
-        val work = Channel<Target>() // Rendezvous: never queue a third decoded-page job behind the visible page.
+
+        // Ascent ReaderHost.getAheadTier$app() clamps the phone tier to 0..2 and
+        // forces tier 0 on metered networks. Shinpo has no verified equivalent
+        // of Ascent's phoneTier source yet, so use Ascent's conservative tier 0.
+        val aheadTier = 0
+        val aheadWindow = AscentPageAheadPolicy.plan(
+            currentIndex = request.page.index,
+            pageCount = pages.size,
+            nextPageCount = request.next?.pages?.size,
+            aheadTier = aheadTier,
+        )
+        val work = Channel<Target>() // Rendezvous: hold only the next page, not a chapter-sized queue.
 
         val producer = launch {
             try {
-                // The open page belongs to the foreground holder; background workers start immediately after it.
-                for (index in request.page.index + 1 until pages.size) {
+                // Ascent PageTranslation schedules a finite AHEAD_PAGES window,
+                // not every remaining page in the chapter.
+                for (index in aheadWindow.currentChapterIndexes) {
                     currentCoroutineContext().ensureActive()
                     visible.first { it }
-                    frontier = index // KMK
+                    frontier = index
                     load(current, index, inNext = false)?.let { work.send(it) }
                 }
+
                 val next = request.next
-                if (next != null) {
+                if (aheadWindow.shouldPrepareNextChapter && next != null) {
                     preload(next)
                     if (next.state is ReaderChapter.State.Loading) {
                         val state = withTimeoutOrNull(CHAPTER_LOAD_TIMEOUT_MS) {
@@ -133,14 +146,12 @@ class TranslationLookahead(
                         if (state !is ReaderChapter.State.Loaded) return@launch
                     }
                     if (next.state is ReaderChapter.State.Loaded) {
-                        // KMK -->
-                        // A few pages, not only the first: the reader should not wait at page 2 of the new chapter.
-                        for (index in 0 until NEXT_CHAPTER_PAGES) {
+                        val nextCount = next.pages?.size ?: 0
+                        for (index in AscentPageAheadPolicy.nextChapterIndexes(nextCount, aheadTier)) {
                             currentCoroutineContext().ensureActive()
                             visible.first { it }
                             load(next, index, inNext = true)?.let { work.send(it) }
                         }
-                        // KMK <--
                     }
                 }
             } catch (error: CancellationException) {
@@ -152,12 +163,10 @@ class TranslationLookahead(
             }
         }
 
-        // KMK -->
-        // Two pages at once overlap the OCR of the next page with the network wait of the previous one.
-        // PageTranslationService still allows only two background pages (prefetchPermit) and one OCR at a time.
-        val workers = if (Runtime.getRuntime().maxMemory() >= TWO_WORKERS_MIN_HEAP_BYTES) WINDOW_PAGES else 1
-        // KMK <--
-        repeat(workers) {
+        // Ascent PageTranslation owns a single ahead executor. Its OCR slice
+        // controller is also serial, so a second page worker would only race
+        // for the same recogniser/bitmap resources rather than reproduce Ascent.
+        repeat(1) {
             launch(Dispatchers.IO) {
                 for (target in work) {
                     currentCoroutineContext().ensureActive()
@@ -246,14 +255,6 @@ class TranslationLookahead(
     private companion object {
         const val LOAD_TIMEOUT_MS = 20_000L
         const val QUICK_PAGES = 2
-        // KMK: was 1.
-        const val WINDOW_PAGES = 2
-
-        /** A device with less heap than this keeps reading one page ahead at a time. */
-        const val TWO_WORKERS_MIN_HEAP_BYTES = 384L * 1024 * 1024
-
-        // KMK: pages of the next chapter read ahead once the current chapter's pages are done.
-        const val NEXT_CHAPTER_PAGES = 4
         const val CHAPTER_LOAD_TIMEOUT_MS = 45_000L
         const val QUICK_LEVEL = 0
         const val ACCURATE_LEVEL = 2
