@@ -26,6 +26,7 @@ on:
       - claude/ascent-speed-logic-2
       - ascent/checkmate-ocr-routing
       - ascent/checkmate-ocr-completion
+      - codex/ascent-faithful-port-2026-12-26
     paths:
       - 'app/**'
       - 'i18n-kmk/**'
