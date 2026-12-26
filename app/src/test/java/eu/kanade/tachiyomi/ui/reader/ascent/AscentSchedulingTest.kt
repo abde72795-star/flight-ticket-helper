@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.ascent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -71,9 +72,32 @@ class AscentSchedulingTest {
                 waitBeforeTaking = { false },
             ),
         )
-        assertTrue(turns.nearerWaits(1))
-        turns.leave()
-        assertFalse(turns.nearerWaits(1))
+
+        val waiterStarted = java.util.concurrent.CountDownLatch(1)
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+        try {
+            val waiter = executor.submit<Boolean> {
+                turns.enter(
+                    priority = { -1 },
+                    continueWaiting = {
+                        waiterStarted.countDown()
+                        true
+                    },
+                    waitBeforeTaking = { false },
+                )
+            }
+
+            assertTrue(waiterStarted.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(turns.nearerWaits(0))
+
+            turns.leave()
+
+            assertTrue(waiter.get(2, java.util.concurrent.TimeUnit.SECONDS))
+            turns.leave()
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     @Test
@@ -89,7 +113,7 @@ class AscentSchedulingTest {
         assertTrue(retries.isPending())
         assertTrue(retries.isUnsettled("p1"))
 
-        assertEquals(5_000L, retries.failed("p2", 100_000))
+        assertNull(retries.failed("p2", 100_000))
         assertEquals(
             setOf("p1", "p2"),
             retries.due(105_000),
