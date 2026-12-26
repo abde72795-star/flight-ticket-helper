@@ -171,8 +171,12 @@ class PaddleOcrEngine(
         }
         // The manga-specialised PP-OCRv6 detector/recogniser is trained for Japanese and
         // Chinese manga, including vertical columns; it stays a manually selected engine.
-        if (profile == PaddleOcrModelProfile.V6 && PaddleOcrMath.shouldFallbackForVerticalText(boxes)) {
-            error("This PP-OCRv6 model is horizontal-only; choose PP-OCRv6 Manga for vertical Japanese/Chinese pages.")
+        if (
+            profile == PaddleOcrModelProfile.V6 &&
+            recogniserRepository == PaddleOcrMath.DEFAULT_REC_REPO &&
+            PaddleOcrMath.shouldFallbackForVerticalText(boxes)
+        ) {
+            error("The default tiny recogniser is horizontal-only; select a script-specific Ascent OCR language.")
         }
 
         // Load recognition weights only after detection proves there is text to read.
