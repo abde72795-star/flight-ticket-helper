@@ -199,7 +199,7 @@ class PaddleOcrEngine(
         // KMK -->
         // Quick pass first, full recogniser only for lines the quick one is unsure about (Ascent's `sure`).
         val cascade = profile == PaddleOcrModelProfile.V6_TINY_QUICK && recogniserRepository == PaddleOcrMath.QUICK_REC_REPO
-        val quickFirst = cascade && PaddleOcrMath.quickKeepThreshold(sensitivity) <= 1f
+        val quickFirst = cascade
         val full: Pair<OrtSession, List<String>>? by lazy {
             if (!cascade) {
                 null
@@ -227,7 +227,7 @@ class PaddleOcrEngine(
                 recognise(rec, bitmap, box, dictionary)
             }
             if (quickFirst) {
-                if (PaddleOcrMath.keepQuickReading(text, confidence, sensitivity)) {
+                if (confidence >= PaddleOcrMath.QUICK_SURE_THRESHOLD) {
                     quickKept++
                 } else {
                     full?.let {
