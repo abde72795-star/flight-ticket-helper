@@ -17,6 +17,7 @@ import android.graphics.RectF
 import android.os.Debug
 import android.os.Process
 import android.os.SystemClock
+import android.util.LruCache
 import android.widget.Toast
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.ui.reader.translate.ai.AiProfileStore
@@ -476,12 +477,16 @@ object PageTranslationService {
     }
 
     fun clearCaches() {
-        cleanBackground.clear() // KMK
-        manualCache.clear() // KMK
+        cleanBackground.clear()
+        manualCache.clear()
         cache.clear()
         blocksCache.clear()
+        translatedImageMemory.evictAll()
+        partialImageMemory.evictAll()
         noTextPages.clear()
-        logoMemory.clear() // KMK
+        blankPages.clear()
+        readyPages.clear()
+        logoMemory.clear()
     }
 
     private val mlKitOcr by lazy { MlKitOcrEngine() }
@@ -575,8 +580,39 @@ object PageTranslationService {
         TranslatedPageCache(
             directory = File(application.cacheDir, "translated_pages"),
             maxBytes = { preferences.cacheMaxMb().get().toLong() * 1024L * 1024L },
-            maxAgeMs = CACHE_MAX_AGE_MS, // KMK
+            maxAgeMs = CACHE_MAX_AGE_MS,
         )
+    }
+
+    // Ascent PageTranslation: separate byte-weighted LRU caches for final and partial page images.
+    private val translatedImageMemory = object : LruCache<String, ByteArray>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size
+    }
+
+    private val partialImageMemory = object : LruCache<String, ByteArray>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size
+    }
+
+    private fun getTranslatedPageImage(key: String): ByteArray? {
+        translatedImageMemory.get(key)?.let { return it }
+        val bytes = cache.get(key) ?: return null
+        translatedImageMemory.put(key, bytes)
+        return bytes
+    }
+
+    private fun putTranslatedPageImage(key: String, bytes: ByteArray) {
+        cache.put(key, bytes)
+        translatedImageMemory.put(key, bytes)
+        partialImageMemory.remove(key)
+    }
+
+    private suspend fun publishPartialPageImage(
+        key: String,
+        bytes: ByteArray,
+        publish: suspend (ByteArray) -> Unit,
+    ) {
+        partialImageMemory.put(key, bytes)
+        publish(bytes)
     }
 
     private val _status = MutableStateFlow<Status>(Status.Idle)
@@ -862,6 +898,9 @@ object PageTranslationService {
         val pageKey = TranslatedPageCache.key(imageHash, cacheOcrId, source, target, "$signature|manual=${manual.hashCode()}", PageRenderer.VERSION, style)
         // KMK -->
         val readyKey = TranslatedPageCache.key(imageHash, "any-pass", source, target, "$signature|manual=${manual.hashCode()}", PageRenderer.VERSION, style)
+        val publishPartial: suspend (ByteArray) -> Unit = { partial ->
+            publishPartialPageImage(pageKey, partial, onPartialImage)
+        }
         if (!forceRetranslate && manual.isEmpty() && imageHash in blankPages) {
             scan?.onBlank?.invoke()
             scan?.onRecognised?.invoke(false)
@@ -870,7 +909,7 @@ object PageTranslationService {
             return null
         }
         if (!forceRetranslate) {
-            readyPages[readyKey]?.takeIf { it != pageKey }?.let { cache.get(it) }?.let {
+            readyPages[readyKey]?.takeIf { it != pageKey }?.let { getTranslatedPageImage(it) }?.let {
                 scan?.onRecognised?.invoke(true)
                 report(job, Status.Done(cached = true)) // KMK
                 return it
@@ -878,7 +917,7 @@ object PageTranslationService {
         }
         // KMK <--
         if (!forceRetranslate) {
-            cache.get(pageKey)?.let {
+            getTranslatedPageImage(pageKey)?.let {
                 // A cached pretranslation still counts as a successful lookahead result.
                 scan?.onRecognised?.invoke(true)
                 report(job, Status.Done(cached = true)) // KMK
@@ -929,7 +968,7 @@ object PageTranslationService {
                 metrics.mark("lock") // KMK
                 // Another request for this page may have finished while this one waited for the gate.
                 if (!forceRetranslate) {
-                    cache.get(pageKey)?.let {
+                    getTranslatedPageImage(pageKey)?.let {
                         // Another worker may have populated this page while we waited for the page lock.
                         scan?.onRecognised?.invoke(true)
                         report(job, Status.Done(cached = true)) // KMK
@@ -1037,7 +1076,7 @@ object PageTranslationService {
                                     renderBlocksInto(early, saved, style, target, imageHash, priority, ready, publishStatus)
                                     ensureVisiblePage(publishStatus, priority)
                                     metrics.mark("saved_drawn")
-                                    onPartialImage(encode(early))
+                                    publishPartial(encode(early))
                                 } finally {
                                     early.recycle()
                                 }
@@ -1092,7 +1131,7 @@ object PageTranslationService {
                                 launch {
                                     translateWhileReading(
                                         early, readings, bitmap, source, target, style, imageHash, manual,
-                                        priority, pageAnalysis, metrics, onPartialImage,
+                                        priority, pageAnalysis, metrics, publishPartial,
                                     )
                                 }
                             } else {
@@ -1405,7 +1444,7 @@ object PageTranslationService {
                                 // A retranslate keeps the old page on screen until the new one is complete.
                                 if (publishStatus && !accurateRetranslate) {
                                     metrics.drawn()
-                                    onPartialImage(encode(page))
+                                    publishPartial(encode(page))
                                 }
                             }
                         }
@@ -1507,7 +1546,7 @@ object PageTranslationService {
                                             ensureVisiblePage(publishStatus, priority)
                                             if (!accurateRetranslate) {
                                                 metrics.drawn()
-                                                onPartialImage(encode(page))
+                                                publishPartial(encode(page))
                                             }
                                         }
                                     }
@@ -1632,8 +1671,8 @@ object PageTranslationService {
                     val out = encode(surface ?: bitmap)
                     metrics.mark("encoded") // KMK
                     if (complete && renderSuccessful) {
-                        cache.put(pageKey, out)
-                        readyPages[readyKey] = pageKey // KMK
+                        putTranslatedPageImage(pageKey, out)
+                        readyPages[readyKey] = pageKey
                     }
                     report(job, Status.Done(cached = false)) // KMK
                     // KMK -->
