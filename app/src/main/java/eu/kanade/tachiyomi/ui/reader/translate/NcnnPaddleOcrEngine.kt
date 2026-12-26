@@ -29,6 +29,7 @@ class NcnnPaddleOcrEngine(
 ) : OcrEngine {
     override val id = "pp-ocrv5-mobile-ncnn-20261211-r3"
 
+    private val appContext = context.applicationContext // KMK
     private val modelDirectory = File(context.applicationContext.filesDir, "ocr-models/ppocrv5-ncnn")
     private val memoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -112,6 +113,12 @@ class NcnnPaddleOcrEngine(
         }
     }
 
+    // KMK -->
+    override suspend fun warm(sourceLanguage: String) {
+        withIOContext { ensureReady() }
+    }
+    // KMK <--
+
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> = try {
         withIOContext {
             if (!nativeAvailable) {
@@ -156,10 +163,11 @@ class NcnnPaddleOcrEngine(
         throw PageTranslationException("PP-OCRv5 NCNN could not read this page: ${e.message ?: e.javaClass.simpleName}", e)
     }
 
-    /** Download to .part, validate, then atomically publish each model file. */
+    /** Download to .part, validate against the pinned SHA-256, then atomically publish each model file. */
     private fun downloadModels() {
         check(modelDirectory.exists() || modelDirectory.mkdirs()) { "Could not create NCNN model directory" }
-        val base = "https://raw.githubusercontent.com/nihui/ncnn-android-ppocrv5/671ac4a/app/src/main/assets"
+        // KMK -->
+        val manifest = OcrModelManifest.get(appContext)
         val names = listOf(
             "PP_OCRv5_mobile_det.ncnn.param",
             "PP_OCRv5_mobile_det.ncnn.bin",
@@ -167,11 +175,12 @@ class NcnnPaddleOcrEngine(
             "PP_OCRv5_mobile_rec.ncnn.bin",
         )
         for (name in names) {
+            val model = manifest.require(NCNN_REPO, "app/src/main/assets/$name")
             val target = File(modelDirectory, name)
-            if (target.isFile && target.length() > MIN_MODEL_BYTES) continue
+            if (target.length() > MIN_MODEL_BYTES && OcrModelIntegrity.isTrusted(target, model.sha256)) continue
             val temporary = File(modelDirectory, "$name.part")
             try {
-                val request = Request.Builder().url("$base/$name").build()
+                val request = Request.Builder().url(model.url).build()
                 client.newCall(request).execute().use { response ->
                     check(response.isSuccessful) { "NCNN model download failed: HTTP ${response.code} ($name)" }
                     val body = response.body ?: error("Empty NCNN model response: $name")
@@ -180,13 +189,13 @@ class NcnnPaddleOcrEngine(
                     }
                 }
                 check(temporary.isFile && temporary.length() > MIN_MODEL_BYTES) { "Downloaded NCNN model is empty or truncated: $name" }
-                if (target.exists()) check(target.delete()) { "Could not replace damaged model: $name" }
-                check(temporary.renameTo(target)) { "Could not publish NCNN model: $name" }
+                OcrModelIntegrity.publish(temporary, target, model.sha256)
             } catch (error: Throwable) {
                 temporary.delete()
                 throw error
             }
         }
+        // KMK <--
     }
 
     private external fun nativeInit(modelDirectory: String): Boolean
@@ -195,6 +204,7 @@ class NcnnPaddleOcrEngine(
 
     companion object {
         private const val MIN_MODEL_BYTES = 1024L
+        private const val NCNN_REPO = "nihui/ncnn-android-ppocrv5" // KMK
         private const val INITIAL_RETRY_DELAY_MS = 30_000L
         private const val MAX_RETRY_DELAY_MS = 600_000L
         private val nativeAvailable = runCatching { System.loadLibrary("kodomo_ppocr_ncnn") }.isSuccess

@@ -4,7 +4,9 @@ import android.app.ActivityManager
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -17,6 +19,7 @@ import android.graphics.RectF
 import android.os.Debug
 import android.os.Process
 import android.os.SystemClock
+import android.util.LruCache
 import android.widget.Toast
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.ui.reader.translate.ai.AiProfileStore
@@ -34,6 +37,7 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -194,6 +198,7 @@ object PageTranslationService {
                 if (readerVisible) return@launch
                 if (running.value == 0 && _lookaheadInProgress.value == 0) {
                     PaddleOcrEngine.releaseForMemoryPressure("reader out of sight")
+                    imageMemory.evictAll()
                     return@launch
                 }
             }
@@ -473,6 +478,7 @@ object PageTranslationService {
     fun clearRestorations() {
         cleanBackground.clear()
         cache.clear()
+        imageMemory.evictAll() // KMK
     }
 
     fun clearCaches() {
@@ -481,6 +487,12 @@ object PageTranslationService {
         cache.clear()
         blocksCache.clear()
         noTextPages.clear()
+        // KMK -->
+        blankPages.clear()
+        readyPages.clear()
+        aheadReports.clear()
+        imageMemory.evictAll()
+        // KMK <--
         logoMemory.clear() // KMK
     }
 
@@ -590,6 +602,34 @@ object PageTranslationService {
         )
     }
 
+    // KMK -->
+    /** Compressed pages of the last visits, so turning back does not read the disk. The disk stays the truth. */
+    private val imageMemory: LruCache<String, ByteArray> by lazy {
+        application.registerComponentCallbacks(
+            object : ComponentCallbacks2 {
+                override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+                override fun onLowMemory() = imageMemory.evictAll()
+
+                override fun onTrimMemory(level: Int) {
+                    if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) imageMemory.evictAll()
+                }
+            },
+        )
+        object : LruCache<String, ByteArray>(IMAGE_MEMORY_BYTES) {
+            override fun sizeOf(key: String, value: ByteArray): Int = value.size
+        }
+    }
+
+    private fun getPageImage(key: String): ByteArray? =
+        imageMemory.get(key) ?: cache.get(key)?.also { imageMemory.put(key, it) }
+
+    private fun putPageImage(key: String, bytes: ByteArray) {
+        cache.put(key, bytes)
+        imageMemory.put(key, bytes)
+    }
+    // KMK <--
+
     private val _status = MutableStateFlow<Status>(Status.Idle)
 
     /**
@@ -628,17 +668,17 @@ object PageTranslationService {
     private val _lookaheadInProgress = MutableStateFlow(0)
     val lookaheadInProgress: StateFlow<Int> = _lookaheadInProgress
 
-    private val noTextPages = ConcurrentHashMap.newKeySet<String>()
+    private val noTextPages = BoundedLruSet<String>(MAX_PAGE_MARKS) // KMK
 
     // KMK -->
     /** Page images (by hash) found blank: skipped at once, with no OCR, on every later visit. */
-    private val blankPages = ConcurrentHashMap.newKeySet<String>()
+    private val blankPages = BoundedLruSet<String>(MAX_PAGE_MARKS)
 
     /**
      * The drawn page for the same image and settings, whatever OCR pass produced it: a page translated
      * ahead (quick or accurate pass) is shown as is when the reader reaches it, never translated again.
      */
-    private val readyPages = ConcurrentHashMap<String, String>()
+    private val readyPages = BoundedLruMap<String, String>(MAX_READY_PAGES)
 
     // KMK -->
     /** OCR reports of pages read ahead, by image hash, copied once the reader reaches the page. */
@@ -665,7 +705,7 @@ object PageTranslationService {
     private val renderGate = PriorityGate()
     /** Two pages ahead, so the next one is read while the previous waits for its translation. */
     private val prefetchPermit = Semaphore(2)
-    private val pageLocks = ConcurrentHashMap<String, Mutex>()
+    private val pageLocks = KeyedMutex<String>() // KMK
 
     /** How a page ahead is read: [level] overrides the chosen strength, [final] remembers an empty page. */
     class Scan(
@@ -687,6 +727,31 @@ object PageTranslationService {
             if (result != null) scan.onRecognised(true)
         } finally {
             _lookaheadInProgress.update { (it - 1).coerceAtLeast(0) }
+        }
+    }
+    // KMK <--
+
+    // KMK -->
+    /**
+     * Prepares the recogniser the next pages ahead are likely to need, behind every real page. Model files are
+     * fetched without holding the OCR permit, so a slow download never keeps the page on screen waiting.
+     */
+    suspend fun warmOcrForLookahead(quickAhead: Boolean = false) {
+        if (!preferences.enabled().get()) return
+        val source = preferences.sourceLanguage().get()
+        val language = preferences.ocrRecognitionLanguage().get().let { if (it == TranslationLanguages.AUTO) source else it }
+        val autoMode = OcrEngineMode.fromId(preferences.ocrEngine().get()) == OcrEngineMode.ASCENT_AUTO
+        val selected = when {
+            autoMode && quickAhead -> paddleTinyQuickOcr
+            autoMode -> engineFor(ReadingMode.forLevel(ocrLevel(), language), language)
+            else -> ocr
+        }
+        selected.prefetchModels(language)
+        gate.acquire { Int.MAX_VALUE }
+        try {
+            selected.warm(language)
+        } finally {
+            gate.release()
         }
     }
     // KMK <--
@@ -881,7 +946,7 @@ object PageTranslationService {
             return null
         }
         if (!forceRetranslate) {
-            readyPages[readyKey]?.takeIf { it != pageKey }?.let { cache.get(it) }?.let {
+            readyPages[readyKey]?.takeIf { it != pageKey }?.let { getPageImage(it) }?.let {
                 scan?.onRecognised?.invoke(true)
                 report(job, Status.Done(cached = true)) // KMK
                 return it
@@ -889,7 +954,7 @@ object PageTranslationService {
         }
         // KMK <--
         if (!forceRetranslate) {
-            cache.get(pageKey)?.let {
+            getPageImage(pageKey)?.let {
                 // A cached pretranslation still counts as a successful lookahead result.
                 scan?.onRecognised?.invoke(true)
                 report(job, Status.Done(cached = true)) // KMK
@@ -933,14 +998,13 @@ object PageTranslationService {
         if (!publishStatus) prefetchPermit.acquire()
         // Use the stable OCR/translation identity: manual overlay changes must join the existing
         // page job rather than launching a second OCR pass for the same image and settings.
-        val pageLock = pageLocks.getOrPut(blocksKey) { Mutex() }
         // KMK <--
         return try {
-            pageLock.withLock {
+            pageLocks.withLock(blocksKey) {
                 metrics.mark("lock") // KMK
                 // Another request for this page may have finished while this one waited for the gate.
                 if (!forceRetranslate) {
-                    cache.get(pageKey)?.let {
+                    getPageImage(pageKey)?.let {
                         // Another worker may have populated this page while we waited for the page lock.
                         scan?.onRecognised?.invoke(true)
                         report(job, Status.Done(cached = true)) // KMK
@@ -994,6 +1058,9 @@ object PageTranslationService {
                 val renderedBlockIds = HashSet<String>()
                 var restorationCacheCleared = false
                 var renderSuccessful = true
+                val autoDiagnostics = AscentAutoOcrEngine.DiagnosticCollector()
+                val modelDiagnostics = OcrRunDiagnosticsCollector()
+                val regionDiagnostics = OcrRegionDiagnosticsCollector(enabled = diagnose)
                 // KMK: what was translated and drawn while the page was still being read.
                 val early = EarlyDraw()
                 var surface: Bitmap? = null
@@ -1004,6 +1071,24 @@ object PageTranslationService {
                 metrics.mark("gate") // KMK
                 // KMK <--
                 try {
+                    // KMK -->
+                    // A very large page, or a tall page read ahead by the quick strip pass, gets its first
+                    // reading from regions of the encoded image; the full bitmap is decoded only afterwards.
+                    val sliced: List<TextBlock>? = if (stored == null && !forceRetranslate) {
+                        val strips = scan != null && readingMode != null && selectedLevel < 1
+                        withContext(
+                            autoDiagnostics + modelDiagnostics + regionDiagnostics +
+                                DetectionLevel(selectedLevel) + ScriptVoteScope(seriesId),
+                        ) {
+                            recogniseLargePageByRegions(bytes, ocrLanguage, scanOcr, strips) {
+                                ensureVisiblePage(publishStatus, priority)
+                                gate.yieldToNearer(priority) { gateHeld = false }
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                    // KMK <--
                     val bitmap = decode(bytes).also { decoded = it }
                     metrics.mark("decode") // KMK
                     surface = bitmap // KMK
@@ -1081,14 +1166,10 @@ object PageTranslationService {
                             if (waited >= HANDOVER_MIN_MS) metrics.handedOver(waited)
                             ensureVisiblePage(publishStatus, priority)
                         }
-                        // Each page owns its diagnostics collector. OCR may yield between regions while
-                        // another prefetched page runs, so counters must not live on the shared engine.
-                        val autoDiagnostics = AscentAutoOcrEngine.DiagnosticCollector()
-                        val modelDiagnostics = OcrRunDiagnosticsCollector()
-                        val regionDiagnostics = OcrRegionDiagnosticsCollector(enabled = diagnose)
                         var regionCount = 0
                         // KMK --> Progressive reading: a long page, or one read by regions, is translated as it is read.
-                        val progressive = publishStatus && !forceRetranslate && !quickPage && cachedPartial == null &&
+                        val progressive = sliced == null && publishStatus && !forceRetranslate && !quickPage &&
+                            cachedPartial == null &&
                             bitmap.width.toLong() * bitmap.height <= MAX_EARLY_PIXELS
                         val readings = Channel<Reading>(Channel.CONFLATED)
                         var cuts = emptyList<Int>() // rows between the bands of a page read in pieces
@@ -1128,7 +1209,7 @@ object PageTranslationService {
                                 // ML Kit inside Auto) performs recognition on those crops.
                                 val skipRegions = !accurateRetranslate && readingMode != null && readLevel < 1
                                 val sureThreshold = if (accurateRetranslate) 2.0f else readingMode?.sure ?: if (readLevel >= OCR_LEVEL_ACCURATE) 0.97f else 0.85f
-                                val regionResult = if (skipRegions) {
+                                val regionResult = if (skipRegions || sliced != null) {
                                     null
                                 } else {
                                     recogniseByRegions(
@@ -1149,7 +1230,7 @@ object PageTranslationService {
                                 // KMK -->
                                 // Closer look: only the doubtful lines are cut from the original page and read again by
                                 // an independent engine; the better reading is kept. Off at the fastest level.
-                                var lines = byRegions ?: run {
+                                var lines = byRegions ?: sliced ?: run {
                                     val fullPageLines = recogniseWithRetry(
                                         bitmap,
                                         ocrLanguage,
@@ -1173,10 +1254,21 @@ object PageTranslationService {
                                 if (byRegions == null) {
                                     lines = recoverRegions(bitmap, ocrLanguage, readLevel, readEngine, emptyList(), lines, sureThreshold, yieldGate)
                                 }
-                                // Windows: at the careful level and for the retranslate button, bands of the page are also read
-                                // enlarged, each alone; lines the first reading missed are added.
+                                // Windows: bands of the page are read enlarged, each alone, and lines the first reading
+                                // missed are added. The careful level reads only bands holding unread lettering; the
+                                // retranslate button reads those first and then the rest.
                                 if (accurateRetranslate || (readLevel >= OCR_LEVEL_ACCURATE && ocrLevel() >= OCR_LEVEL_ACCURATE)) {
-                                    val windowed = recogniseByWindows(bitmap, ocrLanguage, readLevel, readEngine, sureThreshold, yieldGate)
+                                    val windowed = recogniseByWindows(
+                                        bitmap,
+                                        ocrLanguage,
+                                        readLevel,
+                                        readEngine,
+                                        sureThreshold,
+                                        base = lines,
+                                        visibleArea = visibleArea,
+                                        everyWindow = accurateRetranslate,
+                                        betweenWindows = yieldGate,
+                                    )
                                     lines = PageWindows.addMissed(lines, windowed)
                                 }
                                 // Balanced/Careful re-read uncertain dialogue with an independent engine. Fastest
@@ -1742,7 +1834,7 @@ object PageTranslationService {
                     val out = encode(surface ?: bitmap)
                     metrics.mark("encoded") // KMK
                     if (complete && renderSuccessful) {
-                        cache.put(pageKey, out)
+                        putPageImage(pageKey, out)
                         readyPages[readyKey] = pageKey // KMK
                     }
                     report(job, Status.Done(cached = false)) // KMK
@@ -2697,6 +2789,44 @@ object PageTranslationService {
         return confidence * 0.70f + lexicalRatio * 0.20f + min(1f, letters / 80f) * 0.10f
     }
 
+    // KMK -->
+    /**
+     * The first reading of a large page, slice by slice from the encoded bytes. Null when the page is not
+     * large enough, its format has no region decoding, or it is beyond [MAX_PIXELS]; it is then read as usual.
+     * [tallStrips] also sends a merely tall page this way.
+     */
+    private suspend fun recogniseLargePageByRegions(
+        bytes: ByteArray,
+        source: String,
+        engine: OcrEngine,
+        tallStrips: Boolean,
+        betweenSlices: suspend () -> Unit,
+    ): List<TextBlock>? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val pixels = bounds.outWidth.toLong() * bounds.outHeight
+        val tall = bounds.outHeight > STRIP_HEIGHT + STRIP_OVERLAP
+        if (!tall || pixels > MAX_PIXELS || (pixels <= MAX_EARLY_PIXELS && !tallStrips)) return null
+        val decoder = RegionPageDecoder.open(bytes) ?: return null
+        return decoder.use {
+            val slices = OcrSlicePlanner.plan(it.width, it.height)
+            val read = slices.mapIndexed { index, slice ->
+                currentCoroutineContext().ensureActive()
+                if (index > 0) betweenSlices()
+                // A region that cannot be decoded sends the whole page down the usual path.
+                val crop = runCatching { it.decodeRegion(slice.readArea) }.getOrNull() ?: return null
+                try {
+                    if (BlankPageDetector.isBlank(crop)) emptyList() else engine.recognise(crop, source)
+                } finally {
+                    crop.recycle()
+                }
+            }
+            // Nothing read is not proof of an empty page: the usual path, with its retries, decides that.
+            OcrSlicePlanner.merge(slices, read).takeIf { lines -> lines.isNotEmpty() }
+        }
+    }
+    // KMK <--
+
     /** OCR in vertical strips so very long webtoon pages stay within ML Kit and memory limits. */
     // KMK -->
     // Region-first reading. Auto's PP detector locates lines across the page in native-resolution strips.
@@ -3274,15 +3404,33 @@ object PageTranslationService {
         source: String,
         level: Int,
         engine: OcrEngine,
-        sureThreshold: Float = 0.97f,
+        sureThreshold: Float,
+        base: List<TextBlock>,
+        visibleArea: RectF?,
+        everyWindow: Boolean,
         betweenWindows: suspend () -> Unit,
     ): List<TextBlock> {
-        val windows = PageWindows.plan(bitmap.width, bitmap.height)
-        if (windows.isEmpty() || windows.size > PageWindows.MAX_WINDOWS) return emptyList()
-        val first = windows.first().area
+        val planned = PageWindows.plan(bitmap.width, bitmap.height)
+        if (planned.isEmpty()) return emptyList()
+        val first = planned.first().area
         if (PageWindows.factor(first.width(), first.height(), maxOcrRegionPixels) < PageWindows.MIN_ENLARGE) return emptyList()
         val lines = ArrayList<TextBlock>()
         try {
+            val unread = unreadAreas(bitmap, source, base, betweenWindows)
+            val windows = if (unread == null) {
+                // No locator, so nothing tells where lines were missed: a page of few windows is read whole.
+                if (planned.size > PageWindows.MAX_WINDOWS) return emptyList()
+                planned
+            } else {
+                val focus = visibleArea ?: currentCoroutineContext()[PageFocus]?.area?.invoke()
+                PageWindows.select(
+                    windows = planned,
+                    unreadRows = unread.map { it.centerY },
+                    focusRow = focus?.let { ((it.top + it.bottom) / 2f * bitmap.height).toInt() },
+                    limit = if (everyWindow) PageWindows.MAX_WINDOWS else PageWindows.GAP_WINDOWS,
+                    everyWindow = everyWindow,
+                )
+            }
             for ((index, window) in windows.withIndex()) {
                 if (index > 0) betweenWindows()
                 val area = window.area
@@ -3315,6 +3463,33 @@ object PageTranslationService {
             logcat(LogPriority.WARN, error) { "Window reading stopped; the first reading is kept" }
         }
         return lines
+    }
+
+    /** Places the detector finds lettering where [read] has no line; null when the detector is not available. */
+    private suspend fun unreadAreas(
+        bitmap: Bitmap,
+        source: String,
+        read: List<TextBlock>,
+        betweenStrips: suspend () -> Unit,
+    ): List<OcrRecovery.Area>? {
+        val found = ArrayList<OcrRecovery.Area>()
+        OcrSlicePlanner.plan(bitmap.width, bitmap.height).forEachIndexed { index, slice ->
+            if (index > 0) betweenStrips()
+            val area = slice.readArea
+            val strip = Bitmap.createBitmap(bitmap, area.left, area.top, area.width(), area.height())
+            val boxes = try {
+                paddleOcr.locate(strip, source)
+            } finally {
+                if (strip !== bitmap) strip.recycle()
+            } ?: return null
+            for (box in boxes) {
+                val row = box.centerY() + area.top
+                if (row >= slice.coreArea.top && row < slice.coreArea.bottom) {
+                    found += OcrRecovery.Area(box.left, box.top + area.top, box.right, box.bottom + area.top)
+                }
+            }
+        }
+        return OcrRecovery.unresolved(found, read.map { it.box.toArea() })
     }
 
     /** A line read in an enlarged crop, mapped back to original-page pixels. */
@@ -3441,6 +3616,11 @@ object PageTranslationService {
     private const val IDLE_RELEASE_STEP_MS = 10_000L // KMK
     private const val IDLE_RELEASE_TRIES = 12 // KMK
     private const val MAX_PIXELS = 40_000_000L
+    // KMK -->
+    private const val MAX_PAGE_MARKS = 4096
+    private const val MAX_READY_PAGES = 1024
+    private const val IMAGE_MEMORY_BYTES = 16 * 1024 * 1024
+    // KMK <--
     private const val BLOCKS_CACHE_BYTES = 32L * 1024 * 1024
     private const val CACHE_MAX_AGE_MS = 14L * 24 * 60 * 60 * 1000 // KMK
     private const val MAX_RETRY_PIXELS = 12_000_000L

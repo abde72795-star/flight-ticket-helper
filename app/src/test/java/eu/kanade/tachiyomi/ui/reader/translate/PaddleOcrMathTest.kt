@@ -40,11 +40,12 @@ class PaddleOcrMathTest {
     fun `manga model URLs select pinned FP32 files for the ONNX CPU runtime`() {
         PaddleOcrMath.MANGA_REPO shouldBe "neavo/PP-OCRv6-Manga"
         PaddleOcrMath.MANGA_REVISION shouldBe "851eb0e"
-        PaddleOcrMath.mangaModelUrl("det/manga_det.onnx") shouldBe
+        fun manga(file: String) = PaddleOcrMath.modelUrl(PaddleOcrMath.MANGA_REPO, PaddleOcrMath.MANGA_REVISION, file)
+        manga("det/manga_det.onnx") shouldBe
             "https://huggingface.co/neavo/PP-OCRv6-Manga/resolve/851eb0e/det/manga_det.onnx"
-        PaddleOcrMath.mangaModelUrl("rec/manga_rec.onnx") shouldBe
+        manga("rec/manga_rec.onnx") shouldBe
             "https://huggingface.co/neavo/PP-OCRv6-Manga/resolve/851eb0e/rec/manga_rec.onnx"
-        PaddleOcrMath.mangaModelUrl("ppocrv6_dict.txt") shouldBe
+        manga("ppocrv6_dict.txt") shouldBe
             "https://huggingface.co/neavo/PP-OCRv6-Manga/resolve/851eb0e/ppocrv6_dict.txt"
     }
 
@@ -423,7 +424,7 @@ class PaddleOcrMathTest {
         PaddleOcrMath.recognitionRepo("ko") shouldBe "PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx"
         PaddleOcrMath.recognitionRepo("fr") shouldBe "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
         PaddleOcrMath.recognitionRepo("auto") shouldBe PaddleOcrMath.DEFAULT_REC_REPO
-        PaddleOcrMath.modelUrl("A/b", "x.onnx") shouldBe "https://huggingface.co/A/b/resolve/main/x.onnx"
+        PaddleOcrMath.modelUrl("A/b", "abc", "x.onnx") shouldBe "https://huggingface.co/A/b/resolve/abc/x.onnx"
     }
 
     @Test

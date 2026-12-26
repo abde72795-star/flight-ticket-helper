@@ -27,6 +27,7 @@ import tachiyomi.core.common.util.system.logcat
 import java.io.File
 import java.nio.FloatBuffer
 import java.util.LinkedHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.ceil
 import kotlin.math.max
@@ -73,6 +74,53 @@ class PaddleOcrEngine(
         context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memory)
         if (!Process.is64Bit() || memory.totalMem < 5L * 1024L * 1024L * 1024L) 700_000L else 2_000_000L
     }
+
+    // KMK -->
+    private val manga get() = profile == PaddleOcrModelProfile.MANGA_V6
+    private val detectorFile get() = if (manga) "det/manga_det.onnx" else "inference.onnx"
+    private val recogniserFile get() = if (manga) "rec/manga_rec.onnx" else "inference.onnx"
+    private val dictionaryFile get() = if (manga) "ppocrv6_dict.txt" else "inference.yml"
+
+    private fun detectorRepository() = when (profile) {
+        PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
+        PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
+        PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
+        else -> PaddleOcrMath.DET_REPO
+    }
+
+    private fun recogniserRepository(language: String) = when (profile) {
+        PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
+        PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_REC_REPO
+        PaddleOcrModelProfile.V6_TINY_DETECTOR -> PaddleOcrMath.DEFAULT_REC_REPO.replace("tiny", "small")
+        else -> PaddleOcrMath.recognitionRepo(language, mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE)
+    }
+
+    override suspend fun prefetchModels(sourceLanguage: String) = withIOContext {
+        file(detectorRepository(), detectorFile)
+        val recogniser = recogniserRepository(sourceLanguage)
+        file(recogniser, recogniserFile)
+        file(recogniser, dictionaryFile)
+        Unit
+    }
+
+    override suspend fun warm(sourceLanguage: String) {
+        withMemoryRecovery {
+            lock.withLock {
+                withIOContext {
+                    val recogniser = recogniserRepository(sourceLanguage)
+                    val wanted = listOf("${detectorRepository()}/$detectorFile", "$recogniser/$recogniserFile")
+                    // A warm-up never pushes out a session another page is using.
+                    if (sessions.size + wanted.count { it !in sessions.keys } <= MAX_SESSIONS) {
+                        session(detectorRepository(), detectorFile)
+                        session(recogniser, recogniserFile)
+                        dictionary(recogniser, manga)
+                    }
+                }
+            }
+        }
+        markSessionUse()
+    }
+    // KMK <--
 
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         val sensitivity = currentCoroutineContext()[DetectionLevel]?.level ?: 0 // KMK
@@ -130,19 +178,8 @@ class PaddleOcrEngine(
     }
 
     private fun run(bitmap: Bitmap, language: String, sensitivity: Int = 0): List<TextBlock> { // KMK
-        val detectorRepository = when (profile) {
-            PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
-            PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
-            PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
-            else -> PaddleOcrMath.DET_REPO
-        }
-        val recogniserRepository = when (profile) {
-            PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
-            PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_REC_REPO
-            PaddleOcrModelProfile.V6_TINY_DETECTOR -> PaddleOcrMath.DEFAULT_REC_REPO.replace("tiny", "small")
-            else -> PaddleOcrMath.recognitionRepo(language, mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE)
-        }
-        val manga = profile == PaddleOcrModelProfile.MANGA_V6
+        val detectorRepository = detectorRepository()
+        val recogniserRepository = recogniserRepository(language)
         val modelStarted = SystemClock.elapsedRealtime()
         val det = session(detectorRepository, if (manga) "det/manga_det.onnx" else "inference.onnx")
         var modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
@@ -288,22 +325,8 @@ class PaddleOcrEngine(
             lock.withLock {
                 latestOcrDiagnostics = null
                 withIOContext {
-                    val detRepo = when (profile) {
-                        PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
-                        PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
-                        PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
-                        else -> PaddleOcrMath.DET_REPO
-                    }
-                    val recRepo = when (profile) {
-                        PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
-                        PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_REC_REPO
-                        PaddleOcrModelProfile.V6_TINY_DETECTOR -> PaddleOcrMath.DEFAULT_REC_REPO.replace("tiny", "small")
-                        else -> PaddleOcrMath.recognitionRepo(
-                            sourceLanguage,
-                            mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE,
-                        )
-                    }
-                    val manga = profile == PaddleOcrModelProfile.MANGA_V6
+                    val detRepo = detectorRepository()
+                    val recRepo = recogniserRepository(sourceLanguage)
                     val modelStarted = SystemClock.elapsedRealtime()
                     val det = session(detRepo, if (manga) "det/manga_det.onnx" else "inference.onnx")
                     var modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
@@ -943,16 +966,11 @@ class PaddleOcrEngine(
             closeCachedSessions()
             throw error
         }
-        val detectorRepo = when (profile) {
-            PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
-            PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
-            PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
-            else -> PaddleOcrMath.DET_REPO
-        }
+        val detectorRepo = detectorRepository()
         val isDetector = PaddleOcrMath.isDetectorSession(repo, detectorRepo, modelPath)
         if (isDetector) detectorSessionKey = key
         sessions[key] = created
-        while (sessions.size > 2) {
+        while (sessions.size > MAX_SESSIONS) {
             val victim = sessions.keys.firstOrNull { it != detectorSessionKey && it != key }
                 ?: sessions.keys.firstOrNull { it != detectorSessionKey }
                 ?: break
@@ -977,7 +995,14 @@ class PaddleOcrEngine(
      */
     private fun file(repo: String, name: String): File {
         val target = File(directory, "${repo.substringAfter('/')}/$name")
-        if (target.isFile && target.length() > MIN_MODEL_BYTES) return target
+        // KMK --> One download per file at a time: warm-up fetches outside the OCR lock.
+        return synchronized(fileLocks.getOrPut(target.absolutePath) { Any() }) { prepareFile(repo, name, target) }
+    }
+
+    private fun prepareFile(repo: String, name: String, target: File): File {
+        val model = OcrModelManifest.get(context).require(repo, name)
+        if (target.length() > MIN_MODEL_BYTES && OcrModelIntegrity.isTrusted(target, model.sha256)) return target
+        // KMK <--
         check(target.parentFile?.exists() == true || target.parentFile?.mkdirs() == true) {
             "Could not create model directory for $repo"
         }
@@ -996,12 +1021,7 @@ class PaddleOcrEngine(
             // OCR weights are deliberately never loaded from APK assets; the app downloads
             // each model into app-private files on first use, as Ascent does.
             temporary.delete()
-            val url = if (profile == PaddleOcrModelProfile.MANGA_V6) {
-                PaddleOcrMath.mangaModelUrl(name)
-            } else {
-                PaddleOcrMath.modelUrl(repo, name)
-            }
-            val request = Request.Builder().url(url).build()
+            val request = Request.Builder().url(model.url).build()
             client.newCall(request).execute().use { response ->
                 check(response.isSuccessful) { "Model download failed: HTTP ${response.code} ($repo)" }
                 val body = response.body ?: error("Empty model download response ($repo/$name)")
@@ -1013,8 +1033,7 @@ class PaddleOcrEngine(
             check(temporary.isFile && temporary.length() > MIN_MODEL_BYTES) {
                 "Downloaded model $repo/$name is empty or truncated."
             }
-            if (target.exists()) check(target.delete()) { "Could not replace damaged model $repo/$name" }
-            check(temporary.renameTo(target)) { "Could not publish model $repo/$name" }
+            OcrModelIntegrity.publish(temporary, target, model.sha256) // KMK
             failedModelDownloads.remove(key)
             return target
         } catch (error: Exception) {
@@ -1036,7 +1055,8 @@ class PaddleOcrEngine(
         private var detectorSessionKey: String? = null
         private val dictionaries = HashMap<String, List<String>>()
         private data class ModelFailure(val retryAtMs: Long, val retryDelayMs: Long)
-        private val failedModelDownloads = HashMap<String, ModelFailure>()
+        private val failedModelDownloads = ConcurrentHashMap<String, ModelFailure>()
+        private val fileLocks = ConcurrentHashMap<String, Any>()
 
         @Volatile private var runtimeUnavailableReason: String? = null
         private val lock = Mutex()
@@ -1073,6 +1093,7 @@ class PaddleOcrEngine(
             SystemClock.elapsedRealtime() - lastSessionUseAtMs > 30_000L
 
         const val MIN_MODEL_BYTES = 1_024L
+        const val MAX_SESSIONS = 2
         const val MIN_DICTIONARY_ENTRIES = 16
         const val DET_MAX_SIDE = 1280
         const val MANGA_DET_MAX_SIDE = 960

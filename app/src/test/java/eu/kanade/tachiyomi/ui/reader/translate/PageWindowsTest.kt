@@ -50,5 +50,28 @@ class PageWindowsTest {
         val merged = PageWindows.addUnseen(listOf(known), listOf(repeated, shortWeak))
         merged.map { it.text }.toSet() shouldBe setOf("known", "I")
     }
+
+    @Test
+    fun `only windows with unread lettering are picked, most misses first`() {
+        val windows = PageWindows.plan(800, PageWindows.CORE_HEIGHT * 20)
+        val row = { window: Int -> PageWindows.CORE_HEIGHT * window + 10 }
+        val picked = PageWindows.select(windows, listOf(row(3), row(12), row(12)), focusRow = null, limit = 4)
+        picked.map { it.core.top / PageWindows.CORE_HEIGHT } shouldBe listOf(12, 3)
+    }
+
+    @Test
+    fun `equal misses are ordered by nearness to the screen and capped`() {
+        val windows = PageWindows.plan(800, PageWindows.CORE_HEIGHT * 20)
+        val rows = listOf(2, 8, 15).map { PageWindows.CORE_HEIGHT * it + 10 }
+        val picked = PageWindows.select(windows, rows, focusRow = PageWindows.CORE_HEIGHT * 14, limit = 2)
+        picked.map { it.core.top / PageWindows.CORE_HEIGHT } shouldBe listOf(15, 8)
+    }
+
+    @Test
+    fun `nothing unread reads no window unless every window is asked for`() {
+        val windows = PageWindows.plan(800, PageWindows.CORE_HEIGHT * 3)
+        PageWindows.select(windows, emptyList(), null, 4) shouldBe emptyList()
+        PageWindows.select(windows, emptyList(), null, 10, everyWindow = true).size shouldBe 3
+    }
 }
 // KMK <--

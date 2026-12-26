@@ -73,9 +73,10 @@ jobs:
         shell: bash
         run: bash .github/scripts/prepare_ocr_native.sh
 
-      - name: Verify every runtime OCR model and dictionary URL
+      # Fills any unpinned revision/SHA-256 from the real files and fails on a mismatch.
+      - name: Pin and verify OCR model checksums
         shell: bash
-        run: bash .github/scripts/verify_ocr_model_urls.sh
+        run: python3 .github/scripts/lock_ocr_models.py
 
       - name: Prepare bandrs launcher artwork
         shell: bash

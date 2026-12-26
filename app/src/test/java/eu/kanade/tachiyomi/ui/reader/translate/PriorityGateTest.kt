@@ -112,6 +112,21 @@ class PriorityGateTest {
         near.join()
         order shouldBe listOf("near", "far")
     }
+
+    @Test
+    fun theWarmUpWaitsBehindThePageOnScreen() = runBlocking {
+        val gate = PriorityGate()
+        val order = mutableListOf<String>()
+        gate.acquire { 1 }
+        val warm = launch { gate.acquire { Int.MAX_VALUE }; order += "warm"; gate.release() }
+        delay(50)
+        val page = launch { gate.acquire { 0 }; order += "page"; gate.release() }
+        delay(50)
+        gate.release()
+        warm.join()
+        page.join()
+        order shouldBe listOf("page", "warm")
+    }
     // KMK <--
 }
 // KMK <--

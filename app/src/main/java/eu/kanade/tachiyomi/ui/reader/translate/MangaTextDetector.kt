@@ -102,7 +102,7 @@ internal class MangaTextDetector(
         val partial = File(modelFile.parentFile, modelFile.name + ".part")
         partial.delete()
         val digest = MessageDigest.getInstance("SHA-256")
-        client.newCall(Request.Builder().url(MODEL_URL).build()).execute().use { response ->
+        client.newCall(Request.Builder().url(OcrModelManifest.get(application).require(MODEL_REPO, MODEL_FILE).url).build()).execute().use { response ->
             check(response.isSuccessful) { "Manga Text Detector download failed: HTTP \${response.code}" }
             val body = checkNotNull(response.body) { "Manga Text Detector returned an empty response" }
             body.byteStream().use { input ->
@@ -234,8 +234,8 @@ internal class MangaTextDetector(
     }
 
     companion object {
-        private const val MODEL_URL =
-            "https://huggingface.co/mayocream/comic-text-detector-onnx/resolve/main/comic-text-detector.onnx"
+        private const val MODEL_REPO = "mayocream/comic-text-detector-onnx" // KMK
+        private const val MODEL_FILE = "comic-text-detector.onnx"
         private const val MODEL_SHA256 = "1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f"
         private const val MIN_MODEL_BYTES = 50_000_000L
         private const val INPUT_SIZE = 1024

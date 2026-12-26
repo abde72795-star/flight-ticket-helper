@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Check availability only. Never download OCR weights in CI or put them in the APK.
+# Availability check. OCR weights are never put in the APK; lock_ocr_models.py hashes them separately.
 check_url() {
   local url="$1"
   echo "Checking OCR model: $url"

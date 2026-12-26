@@ -112,6 +112,22 @@ class TranslationLookahead(
         val mode = OcrScheduleMode.fromId(preferences.ocrScheduleMode().get())
         val work = Channel<Target>() // Rendezvous: never queue a third decoded-page job behind the visible page.
 
+        // KMK --> Ready the recogniser of the coming pages; recognition still works if this fails.
+        launch(Dispatchers.IO) {
+            val quickAhead = when (mode) {
+                OcrScheduleMode.HYBRID_LOOKAHEAD -> true
+                OcrScheduleMode.SEQUENTIAL, OcrScheduleMode.FAST_CHAPTER -> request.page.index + 1 < QUICK_PAGES
+            }
+            try {
+                PageTranslationService.warmOcrForLookahead(quickAhead)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                logcat(LogPriority.WARN, error) { "OCR warm-up failed; normal recognition will continue" }
+            }
+        }
+        // KMK <--
+
         val producer = launch {
             try {
                 // The open page belongs to the foreground holder; background workers start immediately after it.

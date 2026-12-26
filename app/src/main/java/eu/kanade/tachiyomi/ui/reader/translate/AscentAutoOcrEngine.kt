@@ -82,6 +82,25 @@ class AscentAutoOcrEngine(
     @Volatile
     private var mlKitMarkedUnavailable = false
 
+    // KMK -->
+    override suspend fun prefetchModels(sourceLanguage: String) =
+        paddleFor(sourceLanguage).prefetchModels(sourceLanguage)
+
+    override suspend fun warm(sourceLanguage: String) {
+        try {
+            mlKit.warm(sourceLanguage)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // Optional: recognition keeps its normal fallback path.
+        }
+        paddleFor(sourceLanguage).warm(sourceLanguage)
+    }
+
+    private fun paddleFor(sourceLanguage: String) =
+        if (OcrLanguageProfiles.prefersManga(sourceLanguage)) paddleManga else paddleV5
+    // KMK <--
+
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         val started = SystemClock.elapsedRealtime()
         val failures = mutableListOf<String>()

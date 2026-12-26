@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader.translate
 
 // KMK -->
 import android.graphics.Rect
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -31,6 +32,9 @@ internal object PageWindows {
     /** A line read this surely is added when no line of the first reading covers it. */
     const val ADD_CONFIDENCE = 0.40f
 
+    /** At most this many windows are read again when they are picked by what the first reading missed. */
+    const val GAP_WINDOWS = 4
+
     class Window(val area: Rect, val core: Rect)
 
     fun plan(width: Int, height: Int): List<Window> {
@@ -49,6 +53,28 @@ internal object PageWindows {
         }
         return windows
     }
+
+    /**
+     * The windows worth an enlarged reading: those whose core holds lettering left unread ([unreadRows] are the
+     * centre rows of such places), most misses first, then nearest to [focusRow]. With [everyWindow] the rest
+     * follow in the same order.
+     */
+    fun select(
+        windows: List<Window>,
+        unreadRows: List<Int>,
+        focusRow: Int?,
+        limit: Int,
+        everyWindow: Boolean = false,
+    ): List<Window> = windows
+        .map { window -> window to unreadRows.count { it >= window.core.top && it < window.core.bottom } }
+        .filter { (_, misses) -> everyWindow || misses > 0 }
+        .sortedWith(
+            compareByDescending<Pair<Window, Int>> { it.second }
+                .thenBy { (window, _) -> focusRow?.let { abs((window.core.top + window.core.bottom) / 2 - it) } ?: 0 }
+                .thenBy { it.first.core.top },
+        )
+        .take(limit.coerceAtLeast(0))
+        .map { it.first }
 
     /** The enlargement of a window, within the pixel budget of one read. */
     fun factor(areaWidth: Int, areaHeight: Int, budgetPixels: Long): Float {

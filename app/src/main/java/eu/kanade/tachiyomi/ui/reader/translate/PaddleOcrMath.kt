@@ -33,9 +33,13 @@ object PaddleOcrMath {
     fun recognitionRepo(language: String, mobileV5: Boolean = false): String =
         OcrLanguageProfiles.recognitionRepository(language, mobileV5)
 
-    fun modelUrl(repo: String, file: String) = "https://huggingface.co/$repo/resolve/main/$file"
-
-    fun mangaModelUrl(file: String) = "https://huggingface.co/$MANGA_REPO/resolve/$MANGA_REVISION/$file"
+    // KMK -->
+    /** Always an immutable revision, taken from the model manifest. */
+    fun modelUrl(repo: String, revision: String, file: String): String {
+        require(revision.isNotBlank()) { "A model download needs a pinned revision" }
+        return "https://huggingface.co/$repo/resolve/$revision/$file"
+    }
+    // KMK <--
 
     /** Reads the `character_dict` list of a PaddleOCR `inference.yml`. */
     fun parseDictionary(yml: String): List<String> {

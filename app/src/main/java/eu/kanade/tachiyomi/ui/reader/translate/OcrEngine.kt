@@ -12,8 +12,10 @@ import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
@@ -22,6 +24,14 @@ import kotlin.coroutines.resumeWithException
 interface OcrEngine {
     /** Identifier and version, part of the cache key. */
     val id: String
+
+    // KMK -->
+    /** Fetches the model files [warm] will need. Runs without the OCR permit; reads no page. */
+    suspend fun prefetchModels(sourceLanguage: String) = Unit
+
+    /** Loads the recogniser that is likely to be used next. Reads no page. */
+    suspend fun warm(sourceLanguage: String) = Unit
+    // KMK <--
 
     /** Recognise the text blocks of [bitmap]. [sourceLanguage] may be [TranslationLanguages.AUTO]. */
     suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock>
@@ -161,6 +171,14 @@ class MlKitOcrEngine : OcrEngine {
             }
         }
     }
+
+    // KMK -->
+    /** Creates the client only; an optional Play-services pack may still be missing, PP-OCR covers that. */
+    override suspend fun warm(sourceLanguage: String) = withContext(Dispatchers.IO) {
+        recogniser(ScriptVote.scriptFor(sourceLanguage) ?: Script.LATIN)
+        Unit
+    }
+    // KMK <--
 
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         // OCR discovery is independent from the translation source-language setting.
