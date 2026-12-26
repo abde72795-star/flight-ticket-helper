@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
 import android.graphics.Rect
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -49,6 +50,15 @@ internal object RegionPlanner {
 
     /** Fragments smaller than this (both sides) are noise, not letters. */
     private const val MIN_SIDE = 3
+
+    /** Smaller detector boxes are specks of art, not lettering. */
+    private const val MIN_TEXT_SIDE = 11
+
+    /** Centred lines of one size this many line heights apart are read together, with what lies between them. */
+    private const val BRIDGE_GAP = 5f
+    private const val BRIDGE_RATIO = 1.3f
+
+    fun isTextSized(box: Rect): Boolean = min(box.width(), box.height()) >= MIN_TEXT_SIDE
 
     /** Removes near-identical detector boxes returned by adjacent overlapping strips. */
     fun deduplicateBoxes(lines: List<Rect>): List<Rect> {
@@ -139,7 +149,11 @@ internal object RegionPlanner {
         // Lines of different sizes are different texts (a title above a paragraph stays apart only by gap).
         val ratio = max(thickness(a), thickness(b)).toFloat() / size
         if (ratio > 2.2f) return false
+        // The detector can miss the middle lines of a bubble; its first and last must not be read apart.
+        val bridged = overlapX > 0 && ratio <= BRIDGE_RATIO && verticalGap <= size * BRIDGE_GAP &&
+            a.width() > a.height() && b.width() > b.height() && abs(a.centerX() - b.centerX()) <= size
         return when {
+            bridged -> true
             // Stacked lines of one paragraph: they share some width and sit close.
             overlapX > 0 && verticalGap <= size * LINE_GAP -> true
             // Words or columns side by side on the same line.

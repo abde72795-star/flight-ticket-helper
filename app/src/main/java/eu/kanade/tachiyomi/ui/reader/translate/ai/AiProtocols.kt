@@ -47,12 +47,12 @@ object AiProtocols {
                 body = openAiBody(model, message, image),
             )
             AiProtocol.GEMINI -> HttpCall(
-                url = if (base.contains(":generateContent")) base else "$base/models/$model:generateContent",
+                url = if (base.contains(":generateContent")) base else "$base/models/${model.removePrefix("models/")}:generateContent",
                 headers = mapOf("x-goog-api-key" to apiKey),
                 body = geminiBody(message, image),
             )
             AiProtocol.CLAUDE -> HttpCall(
-                url = if (base.endsWith("/v1/messages")) base else "$base/v1/messages",
+                url = if (base.endsWith("/v1/messages")) base else "${base.removeSuffix("/v1")}/v1/messages",
                 headers = mapOf("x-api-key" to apiKey, "anthropic-version" to ANTHROPIC_VERSION),
                 body = claudeBody(model, message, image),
             )
@@ -61,8 +61,8 @@ object AiProtocols {
 
     private fun openAiBody(model: String, message: ChatMessage, image: String?): String = buildJsonObject {
         put("model", model)
-        // GPT-5 and later reject a custom temperature.
-        if (!Regex("(^|/)gpt-[5-9]").containsMatchIn(model)) put("temperature", 0.2)
+        // GPT-5 and later, and the o-series, reject a custom temperature.
+        if (!Regex("(^|/)(gpt-[5-9]|o[1-9](-|$))").containsMatchIn(model)) put("temperature", 0.2)
         putJsonArray("messages") {
             add(
                 buildJsonObject {

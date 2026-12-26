@@ -40,3 +40,11 @@ Severity: **race** = only under a thread-timing window, **minor** = small user i
 - **What happens:** `intercept` creates an entry for every host the shared client contacts, before knowing whether a challenge happens, and nothing removes it. Every CDN and image host the app ever reaches keeps a lock object for the life of the process.
 - **Fix:** only keep state for hosts that returned a challenge (take the lock only when an entry exists, create it on the first challenge), or use a bounded or weak-valued map.
 - **Upstream:** not fixed in mihon/main.
+
+## Page translation: ML Kit misreads some stylised lettering
+
+- **Severity:** quality
+- **Where:** `OcrEngine.kt` (ML Kit), seen in an 800 px wide webtoon.
+- **What happens:** a large "HUH?" is read as "¿HNH" and a middle caption line as noise, so those stay untranslated. The PP detector also misses closely spaced lines inside a bubble; `RegionPlanner` only covers the case where the lines above and below were found.
+- **Fix:** test another recogniser or a detector input scale on those pages; not verifiable without a device and the models.
+- **Upstream:** not applicable.

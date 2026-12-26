@@ -57,14 +57,24 @@ internal object TranslationQualityGate {
      * page than the untouched English beside it: Arabic must be most of its letters. Used only after the retry.
      */
     fun usable(original: String, translated: String, target: String, source: String = TranslationLanguages.AUTO): Boolean {
-        if (target.substringBefore('-') != "ar") return false
         val verdict = inspect(original, translated, target, source)
         if (verdict.accepted) return true
-        if (verdict.reason != NON_ARABIC_REMAIN) return false
+        if (target.substringBefore('-') != "ar" || verdict.reason != NON_ARABIC_REMAIN) return false
         val letters = withoutUnits(translated).codePoints().toArray().filter { Character.isLetter(it) }
         val arabic = letters.count { ScriptDetector.isArabicCodePoint(it) }
         return letters.isNotEmpty() && arabic * 100 / letters.size >= USABLE_ARABIC_SHARE
     }
+
+    // KMK -->
+    /** Whether a second request is worth its time: not for a usable translation with one stray letter ("H.13"). */
+    fun worthRetry(original: String, translated: String, target: String, source: String = TranslationLanguages.AUTO): Boolean {
+        if (inspect(original, translated, target, source).accepted) return false
+        if (!usable(original, translated, target, source)) return true
+        val stray = withoutUnits(translated).codePoints().toArray()
+            .count { Character.isLetter(it) && !ScriptDetector.isArabicCodePoint(it) }
+        return stray > 1
+    }
+    // KMK <--
 
     fun choose(original: String, first: String, retry: String, target: String, source: String = TranslationLanguages.AUTO): String {
         val a = inspect(original, first, target, source)

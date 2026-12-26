@@ -66,6 +66,16 @@ class TranslationQualityGateTest {
     }
 
     @Test
+    fun `one stray letter is drawn without a second request`() {
+        val original = "YOU SCORED H.13 ON YOUR VERY FIRST TEST"
+        val translated = "لقد حصلت على H.13 في أول اختبار لك"
+        TranslationQualityGate.usable(original, translated, "ar", "en") shouldBe true
+        TranslationQualityGate.worthRetry(original, translated, "ar", "en") shouldBe false
+        TranslationQualityGate.worthRetry(original, original, "ar", "en") shouldBe true
+        TranslationQualityGate.usable("Hello", "Bonjour", "fr", "en") shouldBe true
+    }
+
+    @Test
     fun `a refusal is not a translation, but a character may apologise`() {
         val refusal = "أعتذر، لكنني لا أستطيع مساعدتك في هذا الأمر."
         TranslationQualityGate.inspect("CCCCCCCC", refusal, "ar", "en").accepted shouldBe false

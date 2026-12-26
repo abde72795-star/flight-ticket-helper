@@ -22,6 +22,7 @@ import android.os.SystemClock
 import android.util.LruCache
 import android.widget.Toast
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.ui.reader.translate.ai.AiException
 import eu.kanade.tachiyomi.ui.reader.translate.ai.AiProfileStore
 import eu.kanade.tachiyomi.ui.reader.translate.font.FontStore
 import kotlinx.coroutines.CancellationException
@@ -1480,7 +1481,7 @@ object PageTranslationService {
                                     saved != null &&
                                     saved.original == block.text &&
                                     saved.translated.isNotBlank() &&
-                                    TranslationQualityGate.inspect(block.text, saved.translated, target, blockSources[index]).accepted
+                                    TranslationQualityGate.usable(block.text, saved.translated, target, blockSources[index]) // KMK
                                 ) {
                                     translatedTexts[index] = saved.translated
                                     reusedTitleIndexes.add(index)
@@ -1531,9 +1532,11 @@ object PageTranslationService {
                             )
                             matches.forEachIndexed { index, savedIndex ->
                                 val saved = previous.getOrNull(savedIndex) ?: return@forEachIndexed
-                                val verdict = TranslationQualityGate
-                                    .inspect(saved.original, saved.translated, target, blockSources[index])
-                                if (!verdict.accepted) return@forEachIndexed
+                                // KMK -->
+                                val drawable = TranslationQualityGate
+                                    .usable(saved.original, saved.translated, target, blockSources[index])
+                                if (!drawable) return@forEachIndexed
+                                // KMK <--
                                 fallbackTexts[index] = saved.translated
                                 if (index !in selected) {
                                     translatedTexts[index] = saved.translated
@@ -1734,7 +1737,7 @@ object PageTranslationService {
                         // Invalid or untranslated blocks remain empty and are deliberately not painted over the source.
                         complete = translatedTexts.indices.all { index ->
                             translatedTexts[index].isNotBlank() &&
-                                TranslationQualityGate.inspect(blocks[index].text, translatedTexts[index], target, blockSources[index]).accepted
+                                TranslationQualityGate.usable(blocks[index].text, translatedTexts[index], target, blockSources[index]) // KMK
                         }
                         if (titleMemory != null) {
                             blocks.forEachIndexed { index, block ->
@@ -2072,7 +2075,8 @@ object PageTranslationService {
 
                 while (true) {
                     val waiting = settled.filter { block ->
-                        RetranslateScope.match(listOf(block.box.toScopeBox()), early.boxes()).single() < 0
+                        block.text !in early.refused && // KMK
+                            RetranslateScope.match(listOf(block.box.toScopeBox()), early.boxes()).single() < 0
                     }
                     val assignments = TranslationLanguageGate.assign(
                         blocks = waiting,
@@ -2156,6 +2160,10 @@ object PageTranslationService {
                         }
                     }
                     early.batches += outcome.batches
+                    // KMK: only the final pass asks again for a text this pass could not translate.
+                    blocks.forEachIndexed { index, block ->
+                        if (outcome.texts.getOrNull(index).isNullOrBlank()) early.refused += block.text
+                    }
                     early.usedVision = early.usedVision || outcome.usedVision
                     if (outcome.profileName.isNotBlank()) early.profileName = outcome.profileName
                     if (newlyRendered == 0) break
@@ -2266,6 +2274,7 @@ object PageTranslationService {
     /** Progress of the early pass of one page. */
     private class EarlyDraw {
         val texts = ArrayList<EarlyText>()
+        val refused = HashSet<String>()
         var surface: Bitmap? = null
         var batches = 0
         var usedVision = false
@@ -2379,7 +2388,7 @@ object PageTranslationService {
                 // KMK <--
 
                 val failed = parts.indices.filter { index ->
-                    !TranslationQualityGate.inspect(parts[index].text, acceptedTexts[index], target, source).accepted
+                    TranslationQualityGate.worthRetry(parts[index].text, acceptedTexts[index], target, source) // KMK
                 }
                 if (failed.isNotEmpty()) {
                     try {
@@ -2440,27 +2449,33 @@ object PageTranslationService {
                 throw error
             } catch (error: Exception) {
                 logcat(LogPriority.WARN, error) { "Translation batch failed; trying one bounded alternate-provider retry" }
-                acceptedTexts = try {
-                    metrics?.request()
-                    val retry = translator.retryLowQuality(
-                        TranslateRequest(
-                            texts = requestTexts,
-                            source = source,
-                            target = target,
-                            pageJpeg = null,
-                            qualityRetry = true,
-                        ),
-                    )
-                    List(parts.size) { index ->
-                        retry.texts.getOrNull(index).orEmpty().takeIf { text ->
-                            TranslationQualityGate.inspect(requestTexts[index], text, target, source).accepted
-                        }.orEmpty()
-                    }
-                } catch (retryError: CancellationException) {
-                    throw retryError
-                } catch (retryError: Exception) {
-                    logcat(LogPriority.WARN, retryError) { "Alternate provider retry failed for this batch; continuing with later bubbles" }
+                // KMK: the AI retry asks the same providers, which already retried or refused: don't wait twice.
+                val pointless = (error.cause as? AiException)?.type in POINTLESS_AI_RETRY
+                acceptedTexts = if (pointless) {
                     List(parts.size) { "" }
+                } else {
+                    try {
+                        metrics?.request()
+                        val retry = translator.retryLowQuality(
+                            TranslateRequest(
+                                texts = requestTexts,
+                                source = source,
+                                target = target,
+                                pageJpeg = null,
+                                qualityRetry = true,
+                            ),
+                        )
+                        List(parts.size) { index ->
+                            retry.texts.getOrNull(index).orEmpty().takeIf { text ->
+                                TranslationQualityGate.usable(requestTexts[index], text, target, source) // KMK
+                            }.orEmpty()
+                        }
+                    } catch (retryError: CancellationException) {
+                        throw retryError
+                    } catch (retryError: Exception) {
+                        logcat(LogPriority.WARN, retryError) { "Alternate provider retry failed for this batch; continuing with later bubbles" }
+                        List(parts.size) { "" }
+                    }
                 }
             } finally {
                 if (locked) translationGate.release()
@@ -2485,7 +2500,7 @@ object PageTranslationService {
                 val values = assembled[blockIndex]
                 if (values.isNotEmpty() && values.all { !it.isNullOrBlank() }) {
                     val joined = TranslationBatchPlanner.join(values.map { it.orEmpty() }, target)
-                    if (TranslationQualityGate.inspect(texts[blockIndex], joined, target, source).accepted) {
+                    if (TranslationQualityGate.usable(texts[blockIndex], joined, target, source)) { // KMK
                         emitted[blockIndex] = true
                         newlyCompleted[blockIndex] = joined
                     }
@@ -2502,7 +2517,7 @@ object PageTranslationService {
             val values = assembled[index]
             if (values.isNotEmpty() && values.all { !it.isNullOrBlank() }) {
                 val joined = TranslationBatchPlanner.join(values.map { it.orEmpty() }, target)
-                if (TranslationQualityGate.inspect(texts[index], joined, target, source).accepted) joined else ""
+                if (TranslationQualityGate.usable(texts[index], joined, target, source)) joined else "" // KMK
             } else {
                 ""
             }
@@ -2951,17 +2966,19 @@ object PageTranslationService {
 
             val keepFrom = if (y > 0) STRIP_OVERLAP / 2 else 0
             val keepTo = if (last) stripHeight else stripHeight - STRIP_OVERLAP / 2
-            val ownedBoxes = detected.filter { it.centerY() in keepFrom until keepTo }
+            // KMK: specks of art cost a recovery attempt each and force a whole-page reread.
+            val lettering = detected.filter(RegionPlanner::isTextSized)
+            val ownedBoxes = lettering.filter { it.centerY() in keepFrom until keepTo }
             regionDiagnostics?.add(
-                "strip=$current detector_boxes=${detected.size} owned=${ownedBoxes.size} overlap_deferred=${detected.size - ownedBoxes.size}",
+                "strip=$current detector_boxes=${detected.size} owned=${ownedBoxes.size} overlap_deferred=${lettering.size - ownedBoxes.size} specks=${detected.size - lettering.size}",
             )
             // Keep every detector box for the final coverage check, including boxes deferred to the
             // neighbouring strip. If that strip misses one, recovery still has its original-page ROI.
-            detected.filter { it.width() > 0 && it.height() > 0 }.forEach { box ->
+            lettering.forEach { box ->
                 candidates += Rect(box).apply { offset(0, y) }
                 detectedAnyBox = true
             }
-            ownedBoxes.filter { it.width() > 0 && it.height() > 0 }.forEach { box ->
+            ownedBoxes.forEach { box ->
                 pending += Rect(box).apply { offset(0, y) }
             }
             if (pending.isNotEmpty()) {
@@ -3637,6 +3654,15 @@ object PageTranslationService {
     private const val SLOW_BATCH_DELAY_MS = 500L
     private const val MIN_BAND_PX = 1200
     private const val VISION_MAX_SIDE = 1568
+    // KMK -->
+    private val POINTLESS_AI_RETRY = setOf(
+        AiException.Type.AUTH,
+        AiException.Type.CONFIG,
+        AiException.Type.RATE_LIMIT,
+        AiException.Type.SERVER,
+    )
+    // KMK <--
+
     private const val STRIP_HEIGHT = 1500
     private const val STRIP_OVERLAP = 100
     private const val RECOVERY_DOUBT = 0.8f // KMK

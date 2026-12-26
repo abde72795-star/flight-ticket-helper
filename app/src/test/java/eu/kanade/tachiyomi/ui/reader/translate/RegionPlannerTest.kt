@@ -22,6 +22,18 @@ class RegionPlannerTest {
     }
 
     @Test
+    fun `the first and last line of one bubble are read together when the middle ones were missed`() {
+        val lines = listOf(Rect(160, 290, 473, 315), Rect(129, 414, 503, 436))
+        RegionPlanner.regions(lines, 800, 2000).size shouldBe 1
+    }
+
+    @Test
+    fun `specks of art are not lettering`() {
+        RegionPlanner.isTextSized(Rect(227, 20, 233, 25)) shouldBe false
+        RegionPlanner.isTextSized(Rect(39, 183, 478, 196)) shouldBe true
+    }
+
+    @Test
     fun `two bubbles far apart stay two regions`() {
         val lines = listOf(Rect(100, 100, 300, 130), Rect(100, 600, 300, 630))
         RegionPlanner.regions(lines, 720, 2000).size shouldBe 2
