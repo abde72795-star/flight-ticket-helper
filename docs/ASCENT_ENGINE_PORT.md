@@ -1,31 +1,28 @@
-# Ascent engine port — source-backed foundation
+# Additional Ascent scheduling and persistence ports
 
-Target base: `97dfbc3312dca271efbcf4e0133e31cc6243853b`
+This change adds direct Kotlin ports of:
 
-Port branch: `claude/ascent-engine-port`
+- `AheadFetches.smali` → `AscentAheadFetches.kt`
+- `PageTranslation.Languages.smali` → `AscentLanguages.kt`
+- `PageTranslation.Turns.smali` → `AscentTurns.kt`
+- `RetryAllowance.smali` and `RetryAllowance$Failing.smali` → `AscentRetryAllowance.kt`
+- `KeptPages.smali` → `AscentKeptPages.kt`
 
-Reference source: `abde72795-star/dex@ascent-diagnostic-experiment`
+The only host data interface is `AscentPageHost`: cache folder, install stamp and incognito state. The persistent cache algorithm (SHA-1 key, atomic .part write, 3-day expiry, 64 MiB trim, background directory swap/delete) comes from Ascent KeptPages.
 
-## What this commit ports exactly
+`AscentTurns` keeps Ascent's non-fair ReentrantLock, Condition, FIFO waiting collection with dynamic priority callbacks, 250 ms condition waits, lowest numeric priority wins, and explicit leave() release.
 
-1. `AscentModelRegistry.kt` transcribes the model descriptors in `a9i.smali`: expected byte sizes, SHA-256 digests, immutable Hugging Face URLs, filenames, shared detector, per-script recognizers/dictionaries, Han/Japanese aliasing, and quick Latin pack.
-2. `AscentPageTranslationPolicy.kt` transcribes the constants and index formulas from `PageTranslation.java`: page-ahead formula, next-chapter formula, cache tiers, four-page core, one-page context, eight following pages, strip indices, and tall-page threshold.
-3. `AscentPageTranslator.kt` ports the exact public method contract from `ReaderHost$PageTranslator.smali`, including the default no-op `warm(String)` and the `Progress` callbacks.
+`AscentRetryAllowance` preserves the exact retry state model: per-key linear delay capped at maxDelayMs, a shared scheduling budget, pending timer rescheduling only when an earlier deadline is found, due() horizon, and worthWaiting() age check.
 
-## Critical source findings
+`AscentAheadFetches` ports all five selection helpers. These are not a replacement of the full PageTranslation asynchronous lifecycle; the latter still requires the reader host's AheadFetches/ReaderPage arrival callbacks and a complete PageTranslator implementation.
 
-- `ReaderHost.PageTranslator.warm(String)` is a default no-op in the extracted interface. It does **not** load ML Kit or Paddle models. The OCR controller's own constructor and model/session manager are separate.
-- `woh` receives a `wss` instance in its constructor and invokes `wss.m38560i(vts, ...)` after constructing a structured `vts` request from grouped OCR lines. The `wss` implementation and `vts` class definitions are absent from the available extraction.
-- The exact `ReaderHost.PageTranslator` implementation that connects `PageTranslation` to the OCR controller is also absent. Therefore this commit deliberately does not fabricate an image-to-text translation adapter.
-- `DecodeService`, `woh`, `n9i`, `gbc`, and `csb` have substantial Smali bodies, but the extraction omits some dependent classes/types. A runnable Kotlin port must translate the complete call graph, not copy isolated methods with unresolved types.
+Source evidence:
+- `AheadFetches.smali`
+- `KeptPages.smali`
+- `KeptPages$trim$$inlined$sortedBy$1.smali`
+- `PageTranslation$Turns.smali`
+- `PageTranslation$Languages.smali`
+- `RetryAllowance.smali`
+- `RetryAllowance$Failing.smali`
 
-## Next port stages
-
-1. Port the Ascent page lifecycle and retry/turn scheduling around the new host adapter.
-2. Port DecodeService's region decode and SharedMemory ownership.
-3. Port the OCR controller's script voting, ML Kit/Paddle routing, line/balloon grouping, incomplete-edge handling, and translation-request construction.
-4. Port the manager's delayed release, recognizer LRU, model file checks, and low-memory callbacks.
-5. Port background repair and the renderer as a matched erase-then-draw pipeline.
-6. Implement the adapter at the proven `wss` boundary to Shinpo's existing `TextTranslator`, preserving the host translator's request/retry behavior. The exact mapping must wait for the `vts` structure and `wss` implementation.
-
-No legacy Shinpo OCR engine is invoked by these files. They are isolated, source-backed Ascent components and are not yet wired as the active reader pipeline.
+No cloud translation request or provider code is modified.
