@@ -496,17 +496,6 @@ object PageTranslationService {
             confidenceThresholdPercent = { 0 },
         )
     }
-    private val paddleMangaOcr by lazy {
-        PaddleOcrEngine(
-            application,
-            Injekt.get<NetworkHelper>().client,
-            File(application.filesDir, "paddle_ocr_v6_manga"),
-            mlKitOcr,
-            profile = PaddleOcrModelProfile.MANGA_V6,
-            fallbackOnEmpty = false,
-            confidenceThresholdPercent = { 0 },
-        )
-    }
     private val paddleTinyQuickOcr by lazy {
         PaddleOcrEngine(
             application,
@@ -551,7 +540,7 @@ object PageTranslationService {
             confidenceThresholdPercent = { 0 },
         )
     }
-    private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcrV5, paddleMangaOcr) }
+    private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcrV5, paddleOcrV5) }
     private val ncnnOcr by lazy {
         // NCNN model weights are downloaded once to app-private storage on first use.
         NcnnPaddleOcrEngine(application, Injekt.get<NetworkHelper>().client) { 0 }
@@ -567,7 +556,7 @@ object PageTranslationService {
             OcrEngineMode.PADDLE_V6_TINY_DETECTOR -> paddleTinyDetectorOcr
             OcrEngineMode.PADDLE_V6_SMALL -> paddleSmallOcr
             OcrEngineMode.PADDLE_V5 -> paddleOcrV5
-            OcrEngineMode.PADDLE_MANGA_V6 -> paddleMangaOcr
+            OcrEngineMode.PADDLE_MANGA_V6 -> paddleOcrV5
             OcrEngineMode.NCNN -> ncnnOcr
             OcrEngineMode.MLKIT -> mlKitOcr
         }
@@ -577,8 +566,8 @@ object PageTranslationService {
         ReadingMode.ML_KIT -> mlKitOcr
         ReadingMode.ML_PLUS_PP -> ascentAutoOcr
         ReadingMode.PP_TINY -> paddleTinyQuickOcr
-        ReadingMode.PP_FAST -> if (OcrLanguageProfiles.prefersManga(language)) paddleMangaOcr else paddleOcr
-        ReadingMode.PP_FULL -> if (OcrLanguageProfiles.prefersManga(language)) paddleMangaOcr else paddleSmallOcr
+        ReadingMode.PP_FAST -> paddleOcrV5
+        ReadingMode.PP_FULL -> paddleSmallOcr
     }
     // KMK <--
 
@@ -2399,7 +2388,7 @@ object PageTranslationService {
         if (level == OCR_LEVEL_FAST && first.isNotEmpty() && firstCoverageGap == 0) return firstRaw
         val retryUncertain = level >= 1
         val retryEngine = if (engine === paddleTinyQuickOcr) {
-            if (OcrLanguageProfiles.prefersManga(source, firstRaw)) paddleMangaOcr else paddleOcr
+            paddleOcrV5
         } else {
             engine
         }
