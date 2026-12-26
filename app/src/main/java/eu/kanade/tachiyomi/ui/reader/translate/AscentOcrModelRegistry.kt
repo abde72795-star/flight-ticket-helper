@@ -47,7 +47,7 @@ internal object AscentOcrModelRegistry {
         sha256 = "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
     )
 
-    val recognisers: Map<String, List<Asset>> = listOf(
+    val recognisers: Map<String, Asset> = listOf(
         asset(
             "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx",
             "inference.onnx",
