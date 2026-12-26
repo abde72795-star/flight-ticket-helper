@@ -968,7 +968,7 @@ class PaddleOcrEngine(
         // two individual ONNX sessions. A script engine may own the normal
         // recogniser and Ascent's optional quick recogniser together.
         if (!isDetector) {
-            val owner = recognizerOwner ?: recognizerOwner(repo)
+            val owner = recognizerOwner ?: recognizerOwnerForRepository(repo)
             val ownedKeys = recognizerBundles[owner] ?: LinkedHashSet()
             ownedKeys += key
             recognizerBundles[owner] = ownedKeys
@@ -995,7 +995,7 @@ class PaddleOcrEngine(
      * Failures use Ascent's bounded exponential delay (30s, 60s, ... capped at 10 minutes),
      * avoiding repeated expensive network/model initialisation attempts on every page.
      */
-    private fun recognizerOwner(repository: String): String =
+    private fun recognizerOwnerForRepository(repository: String): String =
         if (repository == PaddleOcrMath.QUICK_REC_REPO) {
             PaddleOcrMath.V5_DEFAULT_REC_REPO
         } else {
