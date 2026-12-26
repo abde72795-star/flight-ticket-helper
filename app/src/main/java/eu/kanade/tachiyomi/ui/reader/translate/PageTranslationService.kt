@@ -2882,19 +2882,21 @@ object PageTranslationService {
         onSliceCompleted: (List<TextBlock>, Int, Boolean, Boolean) -> Unit,
     ): RegionReadResult? {
         val regionDiagnostics = currentCoroutineContext()[OcrRegionDiagnosticsCollector]
-        suspend fun locateStrip(top: Int): List<Rect>? {
+        suspend fun locateStrip(strip: Int): List<Rect>? {
+            // KMK: callers count strips; the crop needs the pixel row, or only the top of the page is ever searched.
+            val top = strip * STRIP_HEIGHT
             val isLast = top + STRIP_HEIGHT + STRIP_OVERLAP >= bitmap.height
             val height = if (isLast) bitmap.height - top else STRIP_HEIGHT + STRIP_OVERLAP
-            val strip = if (top == 0 && isLast) bitmap else Bitmap.createBitmap(bitmap, 0, top, bitmap.width, height)
+            val pixels = if (top == 0 && isLast) bitmap else Bitmap.createBitmap(bitmap, 0, top, bitmap.width, height)
             return try {
-                val boxes = paddleOcr.locate(strip, source)
+                val boxes = paddleOcr.locate(pixels, source)
                 regionDiagnostics?.add(
-                    "strip=${top / STRIP_HEIGHT} top=$top height=$height detector_boxes=${boxes?.size ?: -1} " +
+                    "strip=$strip top=$top height=$height detector_boxes=${boxes?.size ?: -1} " +
                         "detector_state=${if (boxes == null) "failed" else "completed"}",
                 )
                 boxes
             } finally {
-                if (strip !== bitmap) strip.recycle()
+                if (pixels !== bitmap) pixels.recycle()
             }
         }
         // The strips are read where the reader is looking first, then downwards, then what is above; without a focus
