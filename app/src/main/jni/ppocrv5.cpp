@@ -13,6 +13,11 @@
 // specific language governing permissions and limitations under the License.
 
 #include "ppocrv5.h"
+
+// KMK -->
+#include <android/log.h>
+#include <chrono>
+// KMK <--
 // KMK
 #include <algorithm>
 #include <climits>
@@ -150,8 +155,14 @@ int PPOCRv5::load(const char* det_parampath, const char* det_modelpath, const ch
     ppocrv5_det.opt.use_vulkan_compute = use_gpu;
 #endif
 
+    // KMK -->
+    const auto detStarted = std::chrono::steady_clock::now();
+    // KMK <--
     if (ppocrv5_det.load_param(det_parampath) != 0) return -1;
     if (ppocrv5_det.load_model(det_modelpath) != 0) return -2;
+    // KMK -->
+    const auto recStarted = std::chrono::steady_clock::now();
+    // KMK <--
 
     // default to 1 thread, as we rec multiple lines in parallel
     ppocrv5_rec.opt.num_threads = 2;
@@ -166,6 +177,14 @@ int PPOCRv5::load(const char* det_parampath, const char* det_modelpath, const ch
 
     if (ppocrv5_rec.load_param(rec_parampath) != 0) return -3;
     if (ppocrv5_rec.load_model(rec_modelpath) != 0) return -4;
+
+    // KMK -->
+    const auto loaded = std::chrono::steady_clock::now();
+    __android_log_print(
+        ANDROID_LOG_INFO, "KodomoPP-OCRv5-NCNN", "model load: det %lld ms, rec %lld ms",
+        (long long)std::chrono::duration_cast<std::chrono::milliseconds>(recStarted - detStarted).count(),
+        (long long)std::chrono::duration_cast<std::chrono::milliseconds>(loaded - recStarted).count());
+    // KMK <--
 
     return 0;
 }
@@ -328,10 +347,12 @@ int PPOCRv5::detect(const cv::Mat& rgb, std::vector<Object>& objects, float box_
 
     ncnn::Extractor ex = ppocrv5_det.create_extractor();
 
-    ex.input("in0", in_pad);
+    // KMK --> a failed inference is an error, never an empty page
+    if (ex.input("in0", in_pad) != 0) return -1;
 
     ncnn::Mat out;
-    ex.extract("out0", out);
+    if (ex.extract("out0", out) != 0 || out.empty()) return -1;
+    // KMK <--
 
     const float denorm_vals[1] = {255.f};
     out.substract_mean_normalize(0, denorm_vals);
@@ -444,6 +465,9 @@ int PPOCRv5::recognize(const cv::Mat& rgb, Object& object)
     cv::setNumThreads(1);
 
     cv::Mat roi = get_rotate_crop_image(rgb, object);
+    // KMK --> a sliver holds no readable line and is not an engine failure
+    if (roi.empty() || roi.cols < 8) return 0;
+    // KMK <--
 
     ncnn::Mat in = ncnn::Mat::from_pixels(roi.data, ncnn::Mat::PIXEL_RGB2BGR, roi.cols, roi.rows);
 
@@ -454,10 +478,12 @@ int PPOCRv5::recognize(const cv::Mat& rgb, Object& object)
 
     ncnn::Extractor ex = ppocrv5_rec.create_extractor();
 
-    ex.input("in0", in);
+    // KMK -->
+    if (ex.input("in0", in) != 0) return -1;
 
     ncnn::Mat out;
-    ex.extract("out0", out);
+    if (ex.extract("out0", out) != 0 || out.empty()) return -1;
+    // KMK <--
 
     // 18385 x len
     int last_token = 0;
@@ -495,6 +521,18 @@ int PPOCRv5::recognize(const cv::Mat& rgb, Object& object)
 
     return 0;
 }
+
+// KMK -->
+bool PPOCRv5::using_vulkan() const
+{
+#if NCNN_VULKAN
+    return ppocrv5_det.opt.use_vulkan_compute && ppocrv5_rec.opt.use_vulkan_compute &&
+           ppocrv5_det.vulkan_device() != nullptr && ppocrv5_rec.vulkan_device() != nullptr;
+#else
+    return false;
+#endif
+}
+// KMK <--
 
 int PPOCRv5::detect_and_recognize(const cv::Mat& rgb, std::vector<Object>& objects)
 {

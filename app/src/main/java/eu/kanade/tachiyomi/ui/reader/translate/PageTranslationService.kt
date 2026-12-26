@@ -566,7 +566,12 @@ object PageTranslationService {
     private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcrV5, paddleMangaOcr) }
     private val ncnnOcr by lazy {
         // NCNN model weights are downloaded once to app-private storage on first use.
-        NcnnPaddleOcrEngine(application, Injekt.get<NetworkHelper>().client) { 0 }
+        NcnnPaddleOcrEngine(
+            application,
+            Injekt.get<NetworkHelper>().client,
+            confidenceThresholdPercent = { 0 },
+            useVulkan = { preferences.ocrNcnnVulkan().get() }, // KMK
+        )
     }
     /** Resolve OCR at page time; changing the selector takes effect without restarting the reader. */
     private val ocr: OcrEngine

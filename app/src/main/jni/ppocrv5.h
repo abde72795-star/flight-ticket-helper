@@ -46,6 +46,10 @@ public:
 
     void set_target_size(int target_size);
 
+    // KMK --> true only when both networks really run on Vulkan (ncnn falls back to CPU silently).
+    bool using_vulkan() const;
+    // KMK <--
+
     int detect(const cv::Mat& rgb, std::vector<Object>& objects, float box_threshold = 0.5f);
 
     int recognize(const cv::Mat& rgb, Object& object);

@@ -319,6 +319,14 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 10.sp,
             )
+            // KMK -->
+            if (ocr == OcrEngineMode.NCNN.id) {
+                val ncnnVulkan by prefs.ocrNcnnVulkan().collectAsState()
+                PopupSwitch(stringResource(KMR.strings.translate_ocr_ncnn_vulkan), ncnnVulkan) {
+                    prefs.ocrNcnnVulkan().set(it)
+                }
+            }
+            // KMK <--
             if (ocr == OcrEngineMode.PADDLE.id || ocr == OcrEngineMode.PADDLE_V5.id) {
                 PopupChooser(
                     "لغة قاموس OCR",

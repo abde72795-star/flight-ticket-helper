@@ -83,6 +83,8 @@ class TranslationPreferences(
     fun ocrAdvancedUnlocked() = preferenceStore.getBoolean(Preference.appStateKey("page_translation_ocr_advanced_unlocked"), false)
     /** Copies what OCR actually read on the visible page, before any grouping. */
     fun ocrDiagnostics() = preferenceStore.getBoolean("pref_page_translation_ocr_diagnostics", false)
+    /** Experimental: run the NCNN engine on the GPU through Vulkan. */
+    fun ocrNcnnVulkan() = preferenceStore.getBoolean("pref_page_translation_ocr_ncnn_vulkan", false)
     /** How many pages with text are kept translated ahead of the reader. */
     fun textPagesAhead() = preferenceStore.getInt("pref_page_translation_text_pages_ahead", 3)
     /** Strength of the first, quick reading of the pages ahead: 0 fast, 1 medium. */
@@ -151,6 +153,7 @@ class TranslationPreferences(
         customStyle().changes(),
         epoch().changes(),
         batchChars().changes(), // KMK
+        ocrNcnnVulkan().changes(), // KMK
         extra,
     ) { values -> values.toList() }.debounce(RELOAD_DEBOUNCE_MS)
 

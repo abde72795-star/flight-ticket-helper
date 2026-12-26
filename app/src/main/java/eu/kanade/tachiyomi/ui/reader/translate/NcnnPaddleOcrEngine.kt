@@ -10,6 +10,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import okhttp3.OkHttpClient
@@ -17,6 +19,7 @@ import okhttp3.Request
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Fully on-device PP-OCRv5 Mobile inference through Tencent NCNN and OpenCV-mobile.
@@ -26,8 +29,15 @@ class NcnnPaddleOcrEngine(
     context: Context,
     private val client: OkHttpClient,
     private val confidenceThresholdPercent: () -> Int = { 0 },
+    private val useVulkan: () -> Boolean = { false }, // KMK
 ) : OcrEngine {
-    override val id = "pp-ocrv5-mobile-ncnn-20261211-r3"
+    // KMK --> the experiment keeps its own cache entries, so CPU and Vulkan results can be compared
+    override val id: String
+        get() = if (useVulkan()) "$BASE_ID-vk" else BASE_ID
+
+    /** What the loaded native engine was asked for; a changed switch reloads it. */
+    private var loadedWithVulkan = false
+    // KMK <--
 
     private val appContext = context.applicationContext // KMK
     private val modelDirectory = File(context.applicationContext.filesDir, "ocr-models/ppocrv5-ncnn")
@@ -81,13 +91,20 @@ class NcnnPaddleOcrEngine(
 
     @Synchronized
     private fun ensureReady(): Boolean {
-        if (ready) return true
+        // KMK -->
+        val vulkan = useVulkan() && !vulkanFailed
+        if (ready && loadedWithVulkan == vulkan) return true
+        if (ready) {
+            nativeClose()
+            ready = false
+        }
+        // KMK <--
         if (!nativeAvailable || nativeFailure != null) return false
         val now = SystemClock.elapsedRealtime()
         if (now < retryAtMs) return false
         return try {
             downloadModels()
-            val nativeReady = nativeInit(modelDirectory.absolutePath)
+            val nativeReady = nativeInit(modelDirectory.absolutePath, vulkan) // KMK
             if (!nativeReady) {
                 listOf(
                     "PP_OCRv5_mobile_det.ncnn.param",
@@ -98,6 +115,7 @@ class NcnnPaddleOcrEngine(
                 error("NCNN native model initialisation returned false; model files were invalidated.")
             }
             ready = true
+            loadedWithVulkan = vulkan // KMK
             retryAtMs = 0L
             retryDelayMs = INITIAL_RETRY_DELAY_MS
             true
@@ -131,11 +149,12 @@ class NcnnPaddleOcrEngine(
                 bitmap
             }
             try {
+                val context = currentCoroutineContext() // KMK
                 val rows = synchronized(this@NcnnPaddleOcrEngine) {
                     if (!ensureReady()) {
                         throw PageTranslationException("PP-OCRv5 NCNN models are unavailable or still in retry backoff.")
                     }
-                    nativeRecognise(safe, confidenceThresholdPercent().coerceIn(0, 100) / 100f)
+                    recogniseNative(safe, confidenceThresholdPercent().coerceIn(0, 100) / 100f, context) // KMK
                         .also { lastUseAtMs = SystemClock.elapsedRealtime() }
                 }
                 rows.mapNotNull { row ->
@@ -162,6 +181,30 @@ class NcnnPaddleOcrEngine(
         logcat(LogPriority.WARN, e) { "PP-OCRv5 NCNN inference failed" }
         throw PageTranslationException("PP-OCRv5 NCNN could not read this page: ${e.message ?: e.javaClass.simpleName}", e)
     }
+
+    // KMK -->
+    /** Call while holding this engine's monitor. */
+    private fun recogniseNative(bitmap: Bitmap, threshold: Float, context: CoroutineContext): Array<String> =
+        try {
+            try {
+                nativeRecognise(bitmap, threshold)
+            } catch (error: IllegalStateException) {
+                // Vulkan failed and the native side has reloaded the same models on the CPU: read once more.
+                vulkanFailed = true
+                loadedWithVulkan = false
+                logcat(LogPriority.WARN, error) { "PP-OCRv5 NCNN Vulkan failed; using the CPU until the app restarts" }
+                context.ensureActive() // a cancelled page is not read again
+                nativeRecognise(bitmap, threshold)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: RuntimeException) {
+            // The native engine may be gone; load it again for the next page.
+            nativeClose()
+            ready = false
+            throw error
+        }
+    // KMK <--
 
     /** Download to .part, validate against the pinned SHA-256, then atomically publish each model file. */
     private fun downloadModels() {
@@ -198,11 +241,18 @@ class NcnnPaddleOcrEngine(
         // KMK <--
     }
 
-    private external fun nativeInit(modelDirectory: String): Boolean
+    private external fun nativeInit(modelDirectory: String, useVulkan: Boolean): Boolean // KMK
     private external fun nativeRecognise(bitmap: Bitmap, detectorConfidenceThreshold: Float): Array<String>
     private external fun nativeClose()
 
     companion object {
+        // KMK -->
+        private const val BASE_ID = "pp-ocrv5-mobile-ncnn-20261211-r3"
+
+        /** A driver that failed once is not tried again while the app lives. */
+        @Volatile private var vulkanFailed = false
+
+        // KMK <--
         private const val MIN_MODEL_BYTES = 1024L
         private const val NCNN_REPO = "nihui/ncnn-android-ppocrv5" // KMK
         private const val INITIAL_RETRY_DELAY_MS = 30_000L

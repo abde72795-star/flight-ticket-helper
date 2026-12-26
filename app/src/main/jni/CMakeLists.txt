@@ -47,4 +47,11 @@ find_package(ncnn REQUIRED)
 add_library(kodomo_ppocr_ncnn SHARED ppocrv5ncnn.cpp ppocrv5.cpp)
 target_include_directories(kodomo_ppocr_ncnn PRIVATE ${OpenCV_INCLUDE_DIRS})
 target_compile_options(kodomo_ppocr_ncnn PRIVATE -O3 -fvisibility=hidden)
+# KMK -->
+# Compiles the opt-in Vulkan path. It fails the build against an NCNN package without Vulkan.
+option(SHINPO_ENABLE_NCNN_VULKAN "Compile the opt-in Vulkan path of the NCNN engine" ON)
+if(SHINPO_ENABLE_NCNN_VULKAN)
+    target_compile_definitions(kodomo_ppocr_ncnn PRIVATE SHINPO_ENABLE_NCNN_VULKAN=1)
+endif()
+# KMK <--
 target_link_libraries(kodomo_ppocr_ncnn ncnn ${OpenCV_LIBS} android log jnigraphics dl)
