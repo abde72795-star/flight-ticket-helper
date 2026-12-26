@@ -13,7 +13,7 @@ import kotlin.coroutines.CoroutineContext
  *
  * Normal path:
  * 1. ML Kit reads all available configured script families.
- * 2. The language/script-selected PP model recognises only regions not covered by ML Kit (Manga FP32 for CJK).
+ * 2. The Ascent a9i language/script-selected PP model recognises only regions not covered by ML Kit.
  * 3. Both sets of original geometries are retained and ordered before the shared translation gate.
  *
  * If ML Kit's runtime is unavailable, the language/script-selected PP model reads the complete page. A closed ML Kit
@@ -23,8 +23,7 @@ import kotlin.coroutines.CoroutineContext
  */
 class AscentAutoOcrEngine(
     private val mlKit: OcrEngine,
-    private val paddleV5: UncoveredOcrEngine,
-    private val paddleManga: UncoveredOcrEngine = paddleV5,
+    private val paddle: UncoveredOcrEngine,
 ) : OcrEngine {
     override val id = "ascent-mixed-mlkit-plus-language-routed-ppocr-r3"
 
@@ -107,7 +106,7 @@ class AscentAutoOcrEngine(
             if (mlKitBlocks != null) {
                 // Use the manga-specialised FP32 model for Japanese/Chinese pages, including
                 // Auto language detection when ML Kit's returned text reveals the CJK script.
-                val ppEngine = selectPaddleEngine(sourceLanguage, mlKitBlocks)
+                val ppEngine = paddle
                 val ppLanguage = OcrLanguageProfiles.recognitionLanguage(sourceLanguage, mlKitBlocks)
                 // KMK -->
                 // Lines ML Kit is unsure of are not counted as read, so PP-OCR reads those places too.
@@ -182,7 +181,7 @@ class AscentAutoOcrEngine(
             failures += "ML Kit was previously marked unavailable for this process."
         }
 
-        val ppEngine = selectPaddleEngine(sourceLanguage, emptyList())
+        val ppEngine = paddle
         val ppBlocks = runRecoverableOcr(
             action = { ppEngine.recognise(bitmap, sourceLanguage) },
             onFailure = { error ->
@@ -235,13 +234,6 @@ class AscentAutoOcrEngine(
         onFailure(error)
     } catch (error: LinkageError) {
         onFailure(error)
-    }
-
-    private fun selectPaddleEngine(
-        sourceLanguage: String,
-        mlKitBlocks: List<TextBlock>,
-    ): UncoveredOcrEngine {
-        return if (OcrLanguageProfiles.prefersManga(sourceLanguage, mlKitBlocks)) paddleManga else paddleV5
     }
 
     private fun isRecogniserClosed(error: Exception): Boolean =
