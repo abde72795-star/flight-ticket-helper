@@ -13,39 +13,19 @@ import org.robolectric.junit.jupiter.RobolectricExtension
 class PaddleOcrMathTest {
 
     @Test
-    fun `Manga detector and recogniser sessions remain distinct inside one repository`() {
+    fun `Ascent uses one shared tiny detector and script-specific recognition models`() {
         PaddleOcrMath.isDetectorSession(
-            repository = PaddleOcrMath.MANGA_REPO,
-            detectorRepository = PaddleOcrMath.MANGA_REPO,
-            modelPath = "det/manga_det.onnx",
-        ) shouldBe true
-        PaddleOcrMath.isDetectorSession(
-            repository = PaddleOcrMath.MANGA_REPO,
-            detectorRepository = PaddleOcrMath.MANGA_REPO,
-            modelPath = "rec/manga_rec.onnx",
-        ) shouldBe false
-        PaddleOcrMath.isDetectorSession(
-            repository = PaddleOcrMath.V5_DET_REPO,
-            detectorRepository = PaddleOcrMath.V5_DET_REPO,
+            repository = PaddleOcrMath.DET_REPO,
+            detectorRepository = PaddleOcrMath.DET_REPO,
             modelPath = "inference.onnx",
         ) shouldBe true
         PaddleOcrMath.isDetectorSession(
             repository = PaddleOcrMath.V5_DEFAULT_REC_REPO,
-            detectorRepository = PaddleOcrMath.V5_DET_REPO,
+            detectorRepository = PaddleOcrMath.DET_REPO,
             modelPath = "inference.onnx",
         ) shouldBe false
-    }
-
-    @Test
-    fun `manga model URLs select pinned FP32 files for the ONNX CPU runtime`() {
-        PaddleOcrMath.MANGA_REPO shouldBe "neavo/PP-OCRv6-Manga"
-        PaddleOcrMath.MANGA_REVISION shouldBe "851eb0e"
-        PaddleOcrMath.mangaModelUrl("det/manga_det.onnx") shouldBe
-            "https://huggingface.co/neavo/PP-OCRv6-Manga/resolve/851eb0e/det/manga_det.onnx"
-        PaddleOcrMath.mangaModelUrl("rec/manga_rec.onnx") shouldBe
-            "https://huggingface.co/neavo/PP-OCRv6-Manga/resolve/851eb0e/rec/manga_rec.onnx"
-        PaddleOcrMath.mangaModelUrl("ppocrv6_dict.txt") shouldBe
-            "https://huggingface.co/neavo/PP-OCRv6-Manga/resolve/851eb0e/ppocrv6_dict.txt"
+        PaddleOcrMath.QUICK_REC_REPO shouldBe "PaddlePaddle/PP-OCRv6_tiny_rec_onnx"
+        PaddleOcrMath.QUICK_SURE_THRESHOLD shouldBe 0.97f
     }
 
     @Test
@@ -422,7 +402,7 @@ class PaddleOcrMathTest {
     fun `model repository follows the language`() {
         PaddleOcrMath.recognitionRepo("ko") shouldBe "PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx"
         PaddleOcrMath.recognitionRepo("fr") shouldBe "PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx"
-        PaddleOcrMath.recognitionRepo("auto") shouldBe PaddleOcrMath.DEFAULT_REC_REPO
+        PaddleOcrMath.recognitionRepo("auto") shouldBe PaddleOcrMath.V5_DEFAULT_REC_REPO
         PaddleOcrMath.modelUrl("A/b", "x.onnx") shouldBe "https://huggingface.co/A/b/resolve/main/x.onnx"
     }
 
