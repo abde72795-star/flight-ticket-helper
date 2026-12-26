@@ -24,8 +24,8 @@ internal class AscentRegionBitmapSource(
 
     private val lock = Any()
     private val decoder: BitmapRegionDecoder?
-    private val sourceWidth: Int
-    private val sourceHeight: Int
+    val width: Int
+    val height: Int
     private var fallbackBitmap: Bitmap? = null
     private var closed = false
 
@@ -41,8 +41,8 @@ internal class AscentRegionBitmapSource(
             encodedBytes.size,
             bounds,
         )
-        sourceWidth = bounds.outWidth
-        sourceHeight = bounds.outHeight
+        width = bounds.outWidth
+        height = bounds.outHeight
 
         decoder = try {
             @Suppress("DEPRECATION")
@@ -63,7 +63,7 @@ internal class AscentRegionBitmapSource(
      * with a downsampled page bitmap.
      */
     fun matches(width: Int, height: Int): Boolean =
-        sourceWidth == width && sourceHeight == height
+        this.width == width && this.height == height
 
     /**
      * Decode [top, bottom) across the complete [requestedWidth].
@@ -75,7 +75,7 @@ internal class AscentRegionBitmapSource(
         requestedWidth: Int,
     ): Bitmap? = synchronized(lock) {
         if (closed || top < 0 || bottom <= top || requestedWidth <= 0) return@synchronized null
-        if (bottom > sourceHeight || requestedWidth > sourceWidth) return@synchronized null
+        if (bottom > height || requestedWidth > width) return@synchronized null
 
         val requestedHeight = bottom - top
         val options = BitmapFactory.Options().apply {
