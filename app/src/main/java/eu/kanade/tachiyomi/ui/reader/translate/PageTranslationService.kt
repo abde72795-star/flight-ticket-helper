@@ -571,7 +571,7 @@ object PageTranslationService {
         ReadingMode.ML_KIT -> mlKitOcr
         ReadingMode.ML_PLUS_PP -> ascentAutoOcr
         ReadingMode.PP_TINY -> paddleTinyQuickOcr
-        ReadingMode.PP_FAST -> paddleOcr
+        ReadingMode.PP_FAST -> paddleTinyQuickOcr
         ReadingMode.PP_FULL -> paddleSmallOcr
     }
     // KMK <--
