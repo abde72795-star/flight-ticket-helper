@@ -97,7 +97,7 @@ class OcrLanguageProfilesTest {
         OcrLanguageProfiles.recognitionRepository("en", false) shouldBe latin
         OcrLanguageProfiles.recognitionRepository("ja", false) shouldBe PaddleOcrMath.V6_SMALL_REC_REPO
         OcrLanguageProfiles.recognitionRepository("ja", true) shouldBe PaddleOcrMath.V6_SMALL_REC_REPO
-        OcrLanguageProfiles.recognitionRepository("auto", false) shouldBe PaddleOcrMath.DEFAULT_REC_REPO
+        OcrLanguageProfiles.recognitionRepository("auto", false) shouldBe PaddleOcrMath.V5_DEFAULT_REC_REPO
     }
 
     @Test
