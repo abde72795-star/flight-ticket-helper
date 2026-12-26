@@ -134,11 +134,19 @@ class PaddleOcrEngine(
             PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
             else -> PaddleOcrMath.DET_REPO
         }
-        val recogniserRepository = when (profile) {
-            PaddleOcrModelProfile.V6_SMALL,
-            PaddleOcrModelProfile.V6_TINY_DETECTOR ->
-                PaddleOcrMath.recognitionRepo(language, mobileV5 = false)
-            else -> PaddleOcrMath.recognitionRepo(language, mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE)
+        val scriptRecognitionRepository = PaddleOcrMath.recognitionRepo(
+            language,
+            mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE,
+        )
+        // Ascent n9i.m30522b() optionally uses PP-OCRv6 tiny-rec as the quick
+        // Latin recogniser, with the script-specific model as the sure fallback.
+        val recogniserRepository = if (
+            profile == PaddleOcrModelProfile.V6_TINY_QUICK &&
+            scriptRecognitionRepository == PaddleOcrMath.V5_DEFAULT_REC_REPO
+        ) {
+            PaddleOcrMath.QUICK_REC_REPO
+        } else {
+            scriptRecognitionRepository
         }
         val modelStarted = SystemClock.elapsedRealtime()
         val det = session(detectorRepository)
@@ -190,7 +198,7 @@ class PaddleOcrEngine(
         val lines = ArrayList<TextBlock>()
         // KMK -->
         // Quick pass first, full recogniser only for lines the quick one is unsure about (Ascent's `sure`).
-        val cascade = profile == PaddleOcrModelProfile.V6 && recogniserRepository == PaddleOcrMath.DEFAULT_REC_REPO
+        val cascade = profile == PaddleOcrModelProfile.V6_TINY_QUICK && recogniserRepository == PaddleOcrMath.QUICK_REC_REPO
         val quickFirst = cascade && PaddleOcrMath.quickKeepThreshold(sensitivity) <= 1f
         val full: Pair<OrtSession, List<String>>? by lazy {
             if (!cascade) {
