@@ -151,6 +151,11 @@ internal object OcrPostProcessor {
                     value.equals("i", ignoreCase = true) || value.equals("a", ignoreCase = true) ||
                         (confidence != null && confidence.isFinite() && confidence >= 0.90f)
                     ) -> 1
+            // KMK -->
+            // A lone Arabic letter can be a whole word ("و"); only a sure, legible reading of one is kept.
+            profile.script == CandidateScript.ARABIC && letters == 1 && minOf(width, height) >= MIN_LONE_LETTER_PX &&
+                confidence != null && confidence.isFinite() && confidence >= LONE_LETTER_CONFIDENCE -> 1
+            // KMK <--
             else -> 2
         }
         if (letterLike < minimumLetters) return false
@@ -224,6 +229,11 @@ internal object OcrPostProcessor {
             cp in 0xFB50..0xFDFF || cp in 0xFE70..0xFEFF
 
     private const val FRAGMENT_CONFIDENCE_FLOOR = 0.65f
+
+    // KMK -->
+    private const val LONE_LETTER_CONFIDENCE = 0.90f
+    private const val MIN_LONE_LETTER_PX = 9
+    // KMK <--
 
     /**
      * Detects the clipped OCR pattern seen when a crop drops the start/end of a line.
