@@ -57,7 +57,6 @@ class PaddleOcrEngine(
 
     override val id = when (profile) {
         PaddleOcrModelProfile.V5_MOBILE -> "pp-ocrv5-mobile-onnx-r3"
-        PaddleOcrModelProfile.MANGA_V6 -> "pp-ocrv6-manga-v0.3-onnx-r1"
         PaddleOcrModelProfile.V6_TINY_QUICK -> "pp-ocrv6-tiny-quick-onnx-r1"
         PaddleOcrModelProfile.V6_TINY_DETECTOR -> "pp-ocrv6-tiny-det-small-rec-onnx-r1"
         PaddleOcrModelProfile.V6_SMALL -> "pp-ocrv6-small-onnx-r1"
@@ -132,20 +131,17 @@ class PaddleOcrEngine(
     private fun run(bitmap: Bitmap, language: String, sensitivity: Int = 0): List<TextBlock> { // KMK
         val detectorRepository = when (profile) {
             PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
-            PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
             PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
             else -> PaddleOcrMath.DET_REPO
         }
         val recogniserRepository = when (profile) {
-            PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
             PaddleOcrModelProfile.V6_SMALL,
             PaddleOcrModelProfile.V6_TINY_DETECTOR ->
                 PaddleOcrMath.recognitionRepo(language, mobileV5 = false)
             else -> PaddleOcrMath.recognitionRepo(language, mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE)
         }
-        val manga = profile == PaddleOcrModelProfile.MANGA_V6
         val modelStarted = SystemClock.elapsedRealtime()
-        val det = session(detectorRepository, if (manga) "det/manga_det.onnx" else "inference.onnx")
+        val det = session(detectorRepository)
         var modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
 
         val detectorStarted = SystemClock.elapsedRealtime()
@@ -170,8 +166,6 @@ class PaddleOcrEngine(
             )
             return emptyList()
         }
-        // The manga-specialised PP-OCRv6 detector/recogniser is trained for Japanese and
-        // Chinese manga, including vertical columns; it stays a manually selected engine.
         if (
             profile == PaddleOcrModelProfile.V6 &&
             recogniserRepository == PaddleOcrMath.DEFAULT_REC_REPO &&
@@ -182,8 +176,8 @@ class PaddleOcrEngine(
 
         // Load recognition weights only after detection proves there is text to read.
         val recogniserLoadStarted = SystemClock.elapsedRealtime()
-        val rec = session(recogniserRepository, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
-        val dictionary = dictionary(recogniserRepository, manga)
+        val rec = session(recogniserRepository)
+        val dictionary = dictionary(recogniserRepository)
         modelLoadMs += SystemClock.elapsedRealtime() - recogniserLoadStarted
 
         // KMK: diagnosis only, shows each tall column read upright and turned both ways.
@@ -295,12 +289,10 @@ class PaddleOcrEngine(
                 withIOContext {
                     val detRepo = when (profile) {
                         PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
-                        PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
                         PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
                         else -> PaddleOcrMath.DET_REPO
                     }
                     val recRepo = when (profile) {
-                        PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
                         PaddleOcrModelProfile.V6_SMALL,
                         PaddleOcrModelProfile.V6_TINY_DETECTOR ->
                             PaddleOcrMath.recognitionRepo(sourceLanguage, mobileV5 = false)
@@ -309,9 +301,8 @@ class PaddleOcrEngine(
                             mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE,
                         )
                     }
-                    val manga = profile == PaddleOcrModelProfile.MANGA_V6
                     val modelStarted = SystemClock.elapsedRealtime()
-                    val det = session(detRepo, if (manga) "det/manga_det.onnx" else "inference.onnx")
+                    val det = session(detRepo)
                     var modelLoadMs = SystemClock.elapsedRealtime() - modelStarted
                     val detectorStarted = SystemClock.elapsedRealtime()
                     val regionTrace = currentCoroutineContext()[OcrRegionDiagnosticsCollector]
@@ -420,8 +411,8 @@ class PaddleOcrEngine(
                         return@withIOContext emptyList()
                     }
                     val recogniserLoadStarted = SystemClock.elapsedRealtime()
-                    val rec = session(recRepo, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
-                    val dictionary = dictionary(recRepo, manga)
+                    val rec = session(recRepo)
+                    val dictionary = dictionary(recRepo)
                     modelLoadMs += SystemClock.elapsedRealtime() - recogniserLoadStarted
                     val recogniserStarted = SystemClock.elapsedRealtime()
                     val lines = ArrayList<TextBlock>(uncovered.size)
@@ -707,8 +698,7 @@ class PaddleOcrEngine(
         // KMK -->
         // Pages arrive as strips of at most ~1700 px, so they are read at their own resolution: shrinking a
         // strip to 1280 px made the lines of dense paragraphs touch and most of them were never found.
-        val profileSide = if (profile == PaddleOcrModelProfile.MANGA_V6) MANGA_DET_MAX_SIDE else DET_MAX_SIDE
-        val maxSide = max(DET_NATIVE_MAX_SIDE, profileSide)
+        val maxSide = max(DET_NATIVE_MAX_SIDE, DET_MAX_SIDE)
         // KMK <--
         val sourcePixels = bitmap.width.toLong() * bitmap.height.toLong()
         val pixelBudgetScale = if (sourcePixels > maxInputPixels) {
@@ -738,19 +728,18 @@ class PaddleOcrEngine(
                 }
                 val sx = bitmap.width.toFloat() / resizedWidth
                 val sy = bitmap.height.toFloat() / resizedHeight
-                val manga = profile == PaddleOcrModelProfile.MANGA_V6
-                val threshold = PaddleOcrMath.detectionThreshold(level, manga) // KMK
-                // KMK: the level sets the floor; a confidence filter set by hand can only raise it.
+                val threshold = PaddleOcrMath.detectionThreshold(level, false)
+                // The caller threshold can only make the model's configured floor stricter.
                 val levelFloor = PaddleOcrMath.detectionBoxScoreFloor(level)
-                val minimumBoxScore = if (manga) max(0.25f, max(levelFloor, detectorConfidenceThreshold)) else max(levelFloor, detectorConfidenceThreshold)
+                val minimumBoxScore = max(levelFloor, detectorConfidenceThreshold)
                 return PaddleOcrMath.detectBoxes(
                     prob = prob,
                     w = resizedWidth,
                     h = resizedHeight,
                     threshold = threshold,
                     minScore = minimumBoxScore,
-                    unclip = if (manga) 1.5f else 1.3f,
-                    minDensity = if (manga) 0.006f else 0.0065f,
+                    unclip = 1.3f,
+                    minDensity = 0.0065f,
                 ).map {
                     PaddleOcrMath.Box(
                         (it.left * sx).roundToInt().coerceIn(0, bitmap.width),
@@ -847,7 +836,7 @@ class PaddleOcrEngine(
     }
 
     private fun recogniseCrop(session: OrtSession, crop: Bitmap, dictionary: List<String>): Pair<String, Float> {
-        val maxWidth = if (profile == PaddleOcrModelProfile.V5_MOBILE || profile == PaddleOcrModelProfile.MANGA_V6) 3200 else REC_MAX_WIDTH
+        val maxWidth = if (profile == PaddleOcrModelProfile.V5_MOBILE) 3200 else REC_MAX_WIDTH
         val w = (REC_HEIGHT * crop.width.toFloat() / crop.height).roundToInt().coerceIn(16, maxWidth)
         val resized = Bitmap.createScaledBitmap(crop, w, REC_HEIGHT, true)
         val data = try {
@@ -889,16 +878,12 @@ class PaddleOcrEngine(
      * itself loaded correctly. Corrupt dictionaries are removed and use the same bounded retry
      * policy as a corrupt model file.
      */
-    private fun dictionary(repo: String, manga: Boolean): List<String> =
+    private fun dictionary(repo: String): List<String> =
         dictionaries.getOrPut(repo) {
-            val fileName = if (manga) "ppocrv6_dict.txt" else "inference.yml"
+            val fileName = "inference.yml"
             val dictionaryFile = file(repo, fileName)
             try {
-                val entries = if (manga) {
-                    dictionaryFile.readLines().filter(String::isNotBlank)
-                } else {
-                    PaddleOcrMath.parseDictionary(dictionaryFile.readText())
-                }
+                val entries = PaddleOcrMath.parseDictionary(dictionaryFile.readText())
                 check(entries.size >= MIN_DICTIONARY_ENTRIES) {
                     "OCR dictionary $repo/$fileName has only ${entries.size} entries."
                 }
@@ -955,7 +940,6 @@ class PaddleOcrEngine(
         }
         val detectorRepo = when (profile) {
             PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
-            PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
             PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
             else -> PaddleOcrMath.DET_REPO
         }
@@ -988,8 +972,6 @@ class PaddleOcrEngine(
     private fun file(repo: String, name: String): File {
         val target = File(directory, "${repo.substringAfter('/')}/$name")
         val asset = AscentOcrModelRegistry.find(repo, name)
-        val mangaAsset = profile == PaddleOcrModelProfile.MANGA_V6 && asset == null
-
         if (target.isFile) {
             when {
                 asset != null -> {
@@ -997,12 +979,11 @@ class PaddleOcrEngine(
                     if (valid) return target
                     check(target.delete()) { "Could not remove an invalid Ascent OCR model $repo/$name" }
                 }
-                mangaAsset && target.length() > MIN_MODEL_BYTES -> return target
                 else -> error("No pinned Ascent model descriptor exists for $repo/$name")
             }
         }
 
-        check(asset != null || mangaAsset) {
+        check(asset != null) {
             "No pinned Ascent model descriptor exists for $repo/$name"
         }
         check(target.parentFile?.exists() == true || target.parentFile?.mkdirs() == true) {
@@ -1024,7 +1005,7 @@ class PaddleOcrEngine(
             // Ascent model revisions are immutable and every downloaded asset is
             // checked against the embedded byte length and SHA-256 before publish.
             temporary.delete()
-            val url = asset?.url ?: PaddleOcrMath.mangaModelUrl(name)
+            val url = asset.url
             val request = Request.Builder().url(url).build()
             client.newCall(request).execute().use { response ->
                 check(response.isSuccessful) { "Model download failed: HTTP ${response.code} ($repo)" }
@@ -1034,13 +1015,7 @@ class PaddleOcrEngine(
                 }
             }
 
-            if (asset != null) {
-                AscentOcrModelRegistry.verify(temporary, asset)
-            } else {
-                check(temporary.isFile && temporary.length() > MIN_MODEL_BYTES) {
-                    "Downloaded non-Ascent Manga model $repo/$name is empty or truncated."
-                }
-            }
+            AscentOcrModelRegistry.verify(temporary, asset)
 
             if (target.exists()) check(target.delete()) { "Could not replace damaged model $repo/$name" }
             check(temporary.renameTo(target)) { "Could not publish model $repo/$name" }
@@ -1060,7 +1035,7 @@ class PaddleOcrEngine(
 
     companion object {
         // One process-wide registry, as in Ascent: at most the current detector and one recogniser
-        // are retained across every Paddle profile (Auto, Tiny Quick, Small, V5 and Manga).
+        // are retained across every Ascent script-recogniser profile.
         private val sessions = LinkedHashMap<String, OrtSession>(4, 0.75f, true)
         private var detectorSessionKey: String? = null
         private val dictionaries = HashMap<String, List<String>>()
@@ -1104,7 +1079,6 @@ class PaddleOcrEngine(
         const val MIN_MODEL_BYTES = 1_024L
         const val MIN_DICTIONARY_ENTRIES = 16
         const val DET_MAX_SIDE = 1280
-        const val MANGA_DET_MAX_SIDE = 960
 
         // KMK: longest side read without shrinking; one tall-page strip (1500 + 200 overlap) fits.
         const val DET_NATIVE_MAX_SIDE = 2048
@@ -1138,7 +1112,7 @@ private object PaddleOcrMemoryCallbacks : ComponentCallbacks2 {
     }
 }
 
-enum class PaddleOcrModelProfile { V6, V5_MOBILE, MANGA_V6, V6_TINY_QUICK, V6_TINY_DETECTOR, V6_SMALL }
+enum class PaddleOcrModelProfile { V6, V5_MOBILE, V6_TINY_QUICK, V6_TINY_DETECTOR, V6_SMALL }
 
 // KMK -->
 /** The reading level (0 fast, 1 medium, 2 accurate) of the page being read, carried to the detector. */
