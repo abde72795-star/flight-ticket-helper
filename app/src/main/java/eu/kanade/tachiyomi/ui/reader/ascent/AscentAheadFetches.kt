@@ -78,11 +78,15 @@ internal object AscentAheadFetches {
         fetchedKeys: Collection<String>,
         keptPageKeys: Collection<String>,
     ): List<String> {
-        val kept = if (keptPageKeys is Set<String>) {
-            keptPageKeys
-        } else {
-            keptPageKeys.toHashSet()
-        }
+        // Kotlin cannot runtime-check Set<String>'s erased type argument.
+        // Ascent reuses an incoming Set or builds a HashSet for other collections.
+        val kept: Set<String> =
+            if (keptPageKeys is Set<*>) {
+                @Suppress("UNCHECKED_CAST")
+                keptPageKeys as Set<String>
+            } else {
+                keptPageKeys.toHashSet()
+            }
 
         return fetchedKeys.filter { fetched ->
             pageOf(fetched) !in kept
