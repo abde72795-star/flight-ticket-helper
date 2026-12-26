@@ -208,7 +208,7 @@ class PaddleOcrEngine(
                     val fullRepository = PaddleOcrMath.recognitionRepo(language, mobileV5 = false)
                     session(
                         fullRepository,
-                        recognizerOwner = recognizerOwner(fullRepository),
+                        recognizerOwner = recognizerOwnerForRepository(fullRepository),
                     ) to dictionary(fullRepository)
                 } catch (e: Exception) {
                     logcat(LogPriority.WARN, e) { "Full recogniser unavailable, keeping quick readings" }
@@ -428,7 +428,7 @@ class PaddleOcrEngine(
                     val recogniserLoadStarted = SystemClock.elapsedRealtime()
                     val rec = session(
                         recRepo,
-                        recognizerOwner = recognizerOwner(recRepo),
+                        recognizerOwner = recognizerOwnerForRepository(recRepo),
                     )
                     val dictionary = dictionary(recRepo)
                     modelLoadMs += SystemClock.elapsedRealtime() - recogniserLoadStarted
