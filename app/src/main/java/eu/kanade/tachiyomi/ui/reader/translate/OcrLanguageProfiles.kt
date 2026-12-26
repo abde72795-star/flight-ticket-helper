@@ -90,7 +90,7 @@ internal object OcrLanguageProfiles {
             "el" -> PREFIX + "el_PP-OCRv5_mobile_rec_onnx"
             "ta" -> PREFIX + "ta_PP-OCRv5_mobile_rec_onnx"
             "te" -> PREFIX + "te_PP-OCRv5_mobile_rec_onnx"
-            else -> PaddleOcrMath.DEFAULT_REC_REPO
+            else -> PaddleOcrMath.V5_DEFAULT_REC_REPO
         }
     }
 
