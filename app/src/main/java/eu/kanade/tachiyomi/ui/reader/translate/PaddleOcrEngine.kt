@@ -948,13 +948,15 @@ class PaddleOcrEngine(
         // Ascent n9i.m30522b() keeps at most two script-specific recogniser
         // instances. The shared detector is not counted as a recogniser instance.
         if (!isDetector) {
-            val recogniserKeys = sessions.keys.filter { it != detectorSessionKey }
+            val recogniserKeys = sessions.keys
+                .filter { it != detectorSessionKey }
+                .toMutableList()
             while (recogniserKeys.size > MAX_RECOGNISER_ENGINES) {
                 val victim = recogniserKeys.firstOrNull { it != key } ?: break
                 sessions.remove(victim)?.close()
                 val victimRepository = victim.substringBeforeLast('/')
                 dictionaries.remove(victimRepository)
-                recogniserKeys.drop(1)
+                recogniserKeys.remove(victim)
             }
         }
         return created
