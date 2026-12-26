@@ -176,7 +176,10 @@ class PaddleOcrEngine(
 
         // Load recognition weights only after detection proves there is text to read.
         val recogniserLoadStarted = SystemClock.elapsedRealtime()
-        val rec = session(recogniserRepository)
+        val rec = session(
+            recogniserRepository,
+            recognizerOwner = recogniserOwner(recogniserRepository),
+        )
         val dictionary = dictionary(recogniserRepository)
         modelLoadMs += SystemClock.elapsedRealtime() - recogniserLoadStarted
 
@@ -194,7 +197,11 @@ class PaddleOcrEngine(
                 null
             } else {
                 try {
-                    session(PaddleOcrMath.V6_SMALL_REC_REPO) to dictionary(PaddleOcrMath.V6_SMALL_REC_REPO, false)
+                    val fullRepository = PaddleOcrMath.recognitionRepo(language, mobileV5 = false)
+                    session(
+                        fullRepository,
+                        recognizerOwner = recognizerOwner(fullRepository),
+                    ) to dictionary(fullRepository)
                 } catch (e: Exception) {
                     logcat(LogPriority.WARN, e) { "Full recogniser unavailable, keeping quick readings" }
                     null
@@ -411,7 +418,10 @@ class PaddleOcrEngine(
                         return@withIOContext emptyList()
                     }
                     val recogniserLoadStarted = SystemClock.elapsedRealtime()
-                    val rec = session(recRepo)
+                    val rec = session(
+                        recRepo,
+                        recognizerOwner = recognizerOwner(recRepo),
+                    )
                     val dictionary = dictionary(recRepo)
                     modelLoadMs += SystemClock.elapsedRealtime() - recogniserLoadStarted
                     val recogniserStarted = SystemClock.elapsedRealtime()
@@ -902,10 +912,19 @@ class PaddleOcrEngine(
             }
         }
 
-    private fun session(repo: String, modelPath: String = "inference.onnx"): OrtSession {
+    private fun session(
+        repo: String,
+        modelPath: String = "inference.onnx",
+        recognizerOwner: String? = null,
+    ): OrtSession {
         runtimeUnavailableReason?.let { error("ONNX Runtime is unavailable in this app build: $it") }
         val key = "$repo/$modelPath"
-        sessions[key]?.let { return it }
+        sessions[key]?.let {
+            if (recognizerOwner != null) {
+                recognizerBundles[recognizerOwner]
+            }
+            return it
+        }
         val created = try {
             OrtSession.SessionOptions().use { options ->
                 val cpuThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
@@ -945,18 +964,22 @@ class PaddleOcrEngine(
         }
         sessions[key] = created
 
-        // Ascent n9i.m30522b() keeps at most two script-specific recogniser
-        // instances. The shared detector is not counted as a recogniser instance.
+        // Ascent n9i.m30522b() keeps two script-specific Paddle engines, not
+        // two individual ONNX sessions. A script engine may own the normal
+        // recogniser and Ascent's optional quick recogniser together.
         if (!isDetector) {
-            val recogniserKeys = sessions.keys
-                .filter { it != detectorSessionKey }
-                .toMutableList()
-            while (recogniserKeys.size > MAX_RECOGNISER_ENGINES) {
-                val victim = recogniserKeys.firstOrNull { it != key } ?: break
-                sessions.remove(victim)?.close()
-                val victimRepository = victim.substringBeforeLast('/')
-                dictionaries.remove(victimRepository)
-                recogniserKeys.remove(victim)
+            val owner = recognizerOwner ?: recognizerOwner(repo)
+            val ownedKeys = recognizerBundles[owner] ?: LinkedHashSet()
+            ownedKeys += key
+            recognizerBundles[owner] = ownedKeys
+            while (recognizerBundles.size > MAX_RECOGNISER_ENGINES) {
+                val oldestOwner = recognizerBundles.keys.firstOrNull { it != owner } ?: break
+                val victims = recognizerBundles.remove(oldestOwner).orEmpty()
+                victims.forEach { victim ->
+                    sessions.remove(victim)?.close()
+                    val victimRepository = victim.substringBeforeLast('/')
+                    dictionaries.remove(victimRepository)
+                }
             }
         }
         return created
@@ -972,6 +995,13 @@ class PaddleOcrEngine(
      * Failures use Ascent's bounded exponential delay (30s, 60s, ... capped at 10 minutes),
      * avoiding repeated expensive network/model initialisation attempts on every page.
      */
+    private fun recognizerOwner(repository: String): String =
+        if (repository == PaddleOcrMath.QUICK_REC_REPO) {
+            PaddleOcrMath.V5_DEFAULT_REC_REPO
+        } else {
+            repository
+        }
+
     private fun file(repo: String, name: String): File {
         val target = File(directory, "${repo.substringAfter('/')}/$name")
         val asset = AscentOcrModelRegistry.find(repo, name)
@@ -1039,8 +1069,9 @@ class PaddleOcrEngine(
     companion object {
         // One process-wide registry, as in Ascent n9i: the shared detector plus
         // up to two script-specific recogniser sessions are retained.
-        private val sessions = LinkedHashMap<String, OrtSession>(4, 0.75f, true)
+        private val sessions = LinkedHashMap<String, OrtSession>(6, 0.75f, true)
         private var detectorSessionKey: String? = null
+        private val recognizerBundles = LinkedHashMap<String, LinkedHashSet<String>>(2, 0.75f, true)
         private val dictionaries = HashMap<String, List<String>>()
         private data class ModelFailure(val retryAtMs: Long, val retryDelayMs: Long)
         private val failedModelDownloads = HashMap<String, ModelFailure>()
@@ -1067,6 +1098,7 @@ class PaddleOcrEngine(
             sessions.values.forEach { session -> runCatching { session.close() } }
             sessions.clear()
             dictionaries.clear()
+            recognizerBundles.clear()
             detectorSessionKey = null
         }
 
