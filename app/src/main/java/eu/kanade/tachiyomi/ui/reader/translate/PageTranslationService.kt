@@ -540,7 +540,7 @@ object PageTranslationService {
             confidenceThresholdPercent = { 0 },
         )
     }
-    private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcrV5, paddleOcrV5) }
+    private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcr, paddleOcr) }
     private val ncnnOcr by lazy {
         // NCNN model weights are downloaded once to app-private storage on first use.
         NcnnPaddleOcrEngine(application, Injekt.get<NetworkHelper>().client) { 0 }
@@ -556,7 +556,7 @@ object PageTranslationService {
             OcrEngineMode.PADDLE_V6_TINY_DETECTOR -> paddleTinyDetectorOcr
             OcrEngineMode.PADDLE_V6_SMALL -> paddleSmallOcr
             OcrEngineMode.PADDLE_V5 -> paddleOcrV5
-            OcrEngineMode.PADDLE_MANGA_V6 -> paddleOcrV5
+            OcrEngineMode.PADDLE_MANGA_V6 -> paddleOcr
             OcrEngineMode.NCNN -> ncnnOcr
             OcrEngineMode.MLKIT -> mlKitOcr
         }
@@ -566,7 +566,7 @@ object PageTranslationService {
         ReadingMode.ML_KIT -> mlKitOcr
         ReadingMode.ML_PLUS_PP -> ascentAutoOcr
         ReadingMode.PP_TINY -> paddleTinyQuickOcr
-        ReadingMode.PP_FAST -> paddleOcrV5
+        ReadingMode.PP_FAST -> paddleOcr
         ReadingMode.PP_FULL -> paddleSmallOcr
     }
     // KMK <--
