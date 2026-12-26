@@ -1125,122 +1125,25 @@ object PageTranslationService {
                                 // Fastest keeps the single-pass path. Balanced ML+PP and Careful
                                 // use the PP detector to locate ROIs; the selected engine (including
                                 // ML Kit inside Auto) performs recognition on those crops.
-                                val skipRegions = !accurateRetranslate && readingMode != null && readLevel < 1
-                                val sureThreshold = if (accurateRetranslate) 2.0f else readingMode?.sure ?: if (readLevel >= OCR_LEVEL_ACCURATE) 0.97f else 0.85f
-                                val regionResult = if (skipRegions) {
-                                    null
+                                val sureThreshold = if (accurateRetranslate) {
+                                    2.0f
                                 } else {
-                                    recogniseByRegions(
-                                        bitmap,
-                                        ocrLanguage,
-                                        readLevel,
-                                        readEngine,
-                                        sureThreshold,
-                                        betweenRegions = yieldGate,
-                                        onSliceCompleted = onSliceCompleted,
-                                    ).also { regionCount = it?.regionCount ?: 0 }
+                                    readingMode?.sure ?: if (readLevel >= OCR_LEVEL_ACCURATE) 0.97f else 0.85f
                                 }
-                                val byRegions = regionResult?.takeIf { it.complete }?.lines
-                                // A page that would be read in one call is cut where no text crosses, to be translated early.
-                                // Region detection already ran when skipRegions is false. Avoid
-                                // launching bandCuts' detector a second time after a failed region pass.
-                                // KMK -->
-                                // Closer look: only the doubtful lines are cut from the original page and read again by
-                                // an independent engine; the better reading is kept. Off at the fastest level.
-                                var lines = byRegions ?: run {
-                                    val fullPageLines = recogniseWithRetry(
-                                        bitmap,
-                                        ocrLanguage,
-                                        readLevel,
-                                        readEngine,
-                                        exhaustive = accurateRetranslate,
-                                        sureThreshold = sureThreshold,
-                                        betweenStrips = yieldGate,
-                                        sourceBytes = bytes,
-                                        onSliceCompleted = { read, readDownTo, cleanCut, finalPage ->
-                                            val previouslyRead = regionResult?.takeIf { !it.complete }?.lines.orEmpty()
-                                            val cumulative = if (previouslyRead.isEmpty()) read else PageWindows.addUnseen(previouslyRead, read)
-                                            onSliceCompleted(cumulative, readDownTo, cleanCut, finalPage)
-                                        },
-                                    )
-                                    val previouslyRead = regionResult?.takeIf { !it.complete }?.lines.orEmpty()
-                                    if (previouslyRead.isEmpty()) fullPageLines else PageWindows.addUnseen(previouslyRead, fullPageLines)
-                                }
-                                // Reading in strips knows no detector candidates, so recover only after preserving
-                                // any valid regional readings already streamed to the translation pipeline.
-                                if (byRegions == null) {
-                                    lines = recoverRegions(bitmap, ocrLanguage, readLevel, readEngine, emptyList(), lines, sureThreshold, yieldGate)
-                                }
-                                // Windows: at the careful level and for the retranslate button, bands of the page are also read
-                                // enlarged, each alone; lines the first reading missed are added.
-                                if (accurateRetranslate || (readLevel >= OCR_LEVEL_ACCURATE && ocrLevel() >= OCR_LEVEL_ACCURATE)) {
-                                    val windowed = recogniseByWindows(bitmap, ocrLanguage, readLevel, readEngine, sureThreshold, yieldGate)
-                                    lines = PageWindows.addMissed(lines, windowed)
-                                }
-                                // Balanced/Careful re-read uncertain dialogue with an independent engine. Fastest
-                                // keeps its one-pass path except for weak two-letter Latin reads, capped at two crops.
-                                val closerEngine = accurateRetranslate || readEngine === mlKitOcr || readEngine === ascentAutoOcr ||
-                                    (readLevel >= OCR_LEVEL_ACCURATE && (readEngine === paddleOcr || readEngine === paddleMangaOcr))
-                                val closerLookEnabled = preferences.ocrCloserLook().get()
-                                val fastShortLatinRetry = readLevel == OCR_LEVEL_FAST && closerLookEnabled &&
-                                    (readEngine === mlKitOcr || readEngine === ascentAutoOcr) && lines.any { line ->
-                                        UncertainTextDetector.scriptOf(line, ocrLanguage) == Script.LATIN &&
-                                            line.text.count(Char::isLetter) == 2 &&
-                                            (line.confidence == null || !line.confidence.isFinite() ||
-                                                line.confidence < UncertainTextDetector.SHORT_LATIN_CONFIDENCE)
-                                    }
-                                if (
-                                    (readLevel >= 1 && closerLookEnabled && closerEngine) ||
-                                    fastShortLatinRetry
-                                ) {
-                                    val closerManga = OcrLanguageProfiles.prefersManga(ocrLanguage, lines)
-                                    val closerLatin = !closerManga && OcrLanguageProfiles.prefersLatin(ocrLanguage, lines) &&
-                                        (readEngine === mlKitOcr || readEngine === ascentAutoOcr)
-                                    val closerLanguage = OcrLanguageProfiles.recognitionLanguage(ocrLanguage, lines)
-                                    val closer = CloserLook(
-                                        primaryId = readEngine.id,
-                                        secondary = if (fastShortLatinRetry) mlKitOcr else when {
-                                            closerManga && readEngine !== paddleMangaOcr -> paddleMangaOcr
-                                            closerLatin -> paddleOcrV5
-                                            else -> paddleSmallOcr
-                                        },
-                                        language = closerLanguage,
-                                        maxPixels = maxOcrRegionPixels,
-                                        maxRegions = if (fastShortLatinRetry) 2 else CloserLook.MAX_REGIONS,
-                                        fallback = if (fastShortLatinRetry) null else mlKitOcr,
-                                        timeMs = when {
-                                            accurateRetranslate -> Long.MAX_VALUE
-                                            fastShortLatinRetry -> FAST_SHORT_CLOSER_LOOK_MS
-                                            else -> CLOSER_LOOK_MS[readLevel.coerceIn(0, 2)]
-                                        },
-                                    )
-                                    lines = closer.refine(bitmap, lines, yieldGate)
-                                    closerLookReport = closer.entries.map { it.asReportLine() }
-                                }
-                                // KMK <--
-                                if (!accurateRetranslate && quickPage) {
-                                    // Ascent-style quick → accurate recovery: retain Tiny Quick's good boxes,
-                                    // then let the larger recogniser read only the regions it did not cover.
-                                    quickAccurateAttempted = true
-                                    val quickAccurateEngine = if (OcrLanguageProfiles.prefersManga(ocrLanguage, lines)) {
-                                        paddleMangaOcr
-                                    } else {
-                                        paddleSmallOcr
-                                    }
-                                    val accurateMisses = quickAccurateEngine.recogniseUncovered(bitmap, ocrLanguage, lines)
-                                    if (accurateMisses != null) {
-                                        lines = PaddleOcrMath.orderBlocks(lines + accurateMisses)
-                                    } else {
-                                        // A missing/corrupt Small model must not turn a quick partial read into a
-                                        // silently incomplete page. Retry the selected Auto engine on the whole page.
-                                        accurateFullPageRetryAttempted = true
-                                        lines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr) {}
-                                    }
-                                    if (filterOcr(bitmap, lines).isEmpty()) {
-                                        accurateFullPageRetryAttempted = true
-                                        lines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr) {}
-                                    }
-                                }
+
+                                // Ascent a5p reads full-width page slices through its OCR controller.
+                                // Do not run Shinpo's separate detector-window / recovery pipeline first.
+                                val lines = recogniseWithRetry(
+                                    bitmap = bitmap,
+                                    source = ocrLanguage,
+                                    level = readLevel,
+                                    engine = readEngine,
+                                    exhaustive = accurateRetranslate,
+                                    sureThreshold = sureThreshold,
+                                    betweenStrips = yieldGate,
+                                    sourceBytes = bytes,
+                                    onSliceCompleted = onSliceCompleted,
+                                )
                                 lines
                             }
                             // Final cumulative snapshot after window and closer-look recovery too.
@@ -3355,10 +3258,11 @@ object PageTranslationService {
         sourceBytes: ByteArray? = null,
     ): List<TextBlock> {
         val candidateSource = sourceBytes?.let { runCatching { AscentRegionBitmapSource(it) }.getOrNull() }
-        // Ascent a5p.m263r() rejects the regional-slice path above 20 MP; those
-        // pages are handled through m264z()'s sampled bitmap path instead.
+        // Ascent a5p.m263r() rejects the original-resolution region path above
+        // 20 MP; m264z()'s sampled bitmap is then the page-processing input.
         val regionSource = candidateSource?.takeIf {
-            it.width.toLong() * it.height.toLong() <= 20_000_000L
+            it.width > 0 && it.height > 0 &&
+                it.width.toLong() * it.height.toLong() <= 20_000_000L
         } ?: run {
             candidateSource?.close()
             null
@@ -3374,7 +3278,7 @@ object PageTranslationService {
         if (slices.size == 1) {
             regionSource?.close()
             val lines = engine.recognise(bitmap, source)
-            onSliceCompleted(lines, bitmap.height, false, true)
+            onSliceCompleted(lines, bitmap.height, false, false)
             return lines
         }
 
@@ -3442,7 +3346,7 @@ object PageTranslationService {
                     PaddleOcrMath.orderBlocks(all),
                     targetBottom,
                     false,
-                    finalSlice,
+                    false,
                 )
                 if (!finalSlice) betweenStrips()
             }
