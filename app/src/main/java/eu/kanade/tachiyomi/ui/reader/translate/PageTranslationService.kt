@@ -1139,7 +1139,7 @@ object PageTranslationService {
                                     renderBlocksInto(early, saved, style, target, imageHash, priority, ready, publishStatus)
                                     ensureVisiblePage(publishStatus, priority)
                                     metrics.mark("saved_drawn")
-                                    onPartialImage(encode(early))
+                                    onPartialImage(encodePreview(early))
                                 } finally {
                                     early.recycle()
                                 }
@@ -1615,7 +1615,7 @@ object PageTranslationService {
                                 // A retranslate keeps the old page on screen until the new one is complete.
                                 if (publishStatus && !accurateRetranslate) {
                                     metrics.drawn()
-                                    onPartialImage(encode(page))
+                                    onPartialImage(encodePreview(page))
                                 }
                             }
                         }
@@ -1717,7 +1717,7 @@ object PageTranslationService {
                                             ensureVisiblePage(publishStatus, priority)
                                             if (!accurateRetranslate) {
                                                 metrics.drawn()
-                                                onPartialImage(encode(page))
+                                                onPartialImage(encodePreview(page))
                                             }
                                         }
                                     }
@@ -2156,7 +2156,7 @@ object PageTranslationService {
                             newlyRendered += translatedBlocks.size
                             ensureVisiblePage(true, priority)
                             metrics.drawn()
-                            onPartialImage(encode(surface))
+                            onPartialImage(encodePreview(surface))
                         }
                     }
                     early.batches += outcome.batches
@@ -2658,7 +2658,9 @@ object PageTranslationService {
 
         // Never downscale text as a recovery strategy. Upscale only manageable non-webtoon pages.
         val pixelCount = bitmap.width.toLong() * bitmap.height.toLong()
-        if (bitmap.height <= STRIP_HEIGHT && pixelCount < MAX_RETRY_PIXELS) {
+        // KMK: at the fastest level, a crop two readings found nothing in (art) gets no third one.
+        val hopeless = level == OCR_LEVEL_FAST && bestRaw.isEmpty()
+        if (!hopeless && bitmap.height <= STRIP_HEIGHT && pixelCount < MAX_RETRY_PIXELS) {
             val desiredFactor = if (bitmap.width < 900 || bitmap.height < 900) 1.5f else 1.2f
             val safeFactor = kotlin.math.sqrt(MAX_RETRY_PIXELS.toDouble() / pixelCount.toDouble()).toFloat()
             val factor = min(desiredFactor, safeFactor)
@@ -3157,13 +3159,18 @@ object PageTranslationService {
                     "outcome=${if (unresolved) "unresolved-fallback" else "covered-by-ocr-output"}",
             )
         }
-        val complete = OcrRecovery.isComplete(candidateAreas, recovered.map { it.box.toArea() })
+        // At the fastest level only an unread box shaped like a line of lettering is worth rereading the whole page:
+        // crops of the others were already read enlarged and gave nothing.
+        val artOnly = level == OCR_LEVEL_FAST && recovered.isNotEmpty() && unresolvedAfter.none(OcrRecovery::looksLikeLine)
+        val complete = artOnly || OcrRecovery.isComplete(candidateAreas, recovered.map { it.box.toArea() })
         if (!complete) {
             regionDiagnostics?.add(
                 "fallback=full-page reason=unresolved-detected-regions count=${unresolvedAfter.size} total=${uniqueCandidates.size}",
             )
         } else {
-            regionDiagnostics?.add("region_pass=complete regions=$regionCount readings=${recovered.size}")
+            regionDiagnostics?.add(
+                "region_pass=complete regions=$regionCount readings=${recovered.size} unread_art=${unresolvedAfter.size}",
+            )
         }
         return RegionReadResult(PaddleOcrMath.orderBlocks(recovered), regionCount, complete)
         // KMK <--
@@ -3198,7 +3205,8 @@ object PageTranslationService {
         val doubt = min(sureThreshold, RECOVERY_DOUBT)
         // A read the filters would drop (a misread short word such as "I7." for "IT") is read again too, not lost.
         val suspect = lines.filter { isDoubtful(it, doubt) || (it.text.any(Char::isLetter) && filterOcr(bitmap, listOf(it)).isEmpty()) }
-        val missingGroups = OcrRecovery.groupVerticalLines(missing)
+        // Unread boxes shaped like lettering come first, before the time budget is spent on art.
+        val missingGroups = OcrRecovery.groupVerticalLines(missing).sortedByDescending(OcrRecovery::looksLikeLine)
         val suspectGroups = OcrRecovery.groupVerticalLines(suspect.map { it.box.toArea() })
         // Dark balloons with light lettering are a blind spot of the locator: any with no reading are read inverted.
         val dark = runCatching { OcrRecovery.unresolved(DarkBalloons.find(bitmap), lines.map { it.box.toArea() }) }.getOrDefault(emptyList())
@@ -3298,6 +3306,8 @@ object PageTranslationService {
                 }
             }
             // KMK <--
+            // A reading ML Kit itself puts almost no trust in is noise from art.
+            best = best.filterNot { (it.confidence ?: 1f) < RECOVERY_NOISE }
             if (best.isEmpty()) {
                 emptyRegions++
                 diagnostics?.add("recovery_region=${planIndex + 1} state=no-reading attempts=${regionReaders.size}")
@@ -3614,6 +3624,17 @@ object PageTranslationService {
     }
     // KMK <--
 
+    // KMK -->
+    /** A page shown while it is still being translated: replaced within seconds, so speed matters, not loss. */
+    private fun encodePreview(bitmap: Bitmap): ByteArray {
+        val out = ByteArrayOutputStream(bitmap.byteCount / 8)
+        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, PREVIEW_QUALITY, out)) {
+            throw PageTranslationException("Could not encode the translated page")
+        }
+        return out.toByteArray()
+    }
+    // KMK <--
+
     private fun encode(bitmap: Bitmap): ByteArray {
         val out = ByteArrayOutputStream(bitmap.byteCount / 8)
         // KMK -->
@@ -3630,7 +3651,8 @@ object PageTranslationService {
         return out.toByteArray()
     }
 
-    private const val LOSSLESS_MAX_PIXELS = 12_000_000L // KMK
+    private const val LOSSLESS_MAX_PIXELS = 6_000_000L // KMK: PNG took 7 s on an 800x14725 page
+    private const val PREVIEW_QUALITY = 90 // KMK
 
     private const val OCR_LEVEL_FAST = 0 // KMK
     private const val FAST_SHORT_CLOSER_LOOK_MS = 900L
@@ -3666,6 +3688,7 @@ object PageTranslationService {
     private const val STRIP_HEIGHT = 1500
     private const val STRIP_OVERLAP = 100
     private const val RECOVERY_DOUBT = 0.8f // KMK
+    private const val RECOVERY_NOISE = 0.2f // KMK
     private const val DETECTOR_CROP_MARGIN = 0.28f
     private const val OCR_DESKEW_MIN_DEGREES = 1.5f
     private const val EXHAUSTIVE_SCALE = 1.6f // KMK

@@ -35,6 +35,7 @@ internal object LatinOcrFixer {
         '6' to "G", // KMK
         '2' to "Z", // KMK
         '7' to "T", // KMK
+        'I' to "L", // KMK: "CIASS" is "CLASS"
     )
 
     /**
@@ -329,9 +330,12 @@ internal object LatinOcrFixer {
         // Only lettering in capitals is repaired; mixed-case words are names, links or handles.
         if (token.any(Char::isLowerCase)) return token
         if (isWord(token.lowercase(), dictionary)) return token
+        // KMK: two letters are as often a name ("SU MU" became "SU MY"); only a digit among them is a misreading.
+        if (token.length == 2 && token.all(Char::isLetter)) return token
         // G/S is ambiguous in names. Do not change G in longer unknown tokens.
         val places = token.indices.filter {
-            LOOKALIKES.containsKey(token[it]) && (token[it] != 'G' || token.length <= 3)
+            LOOKALIKES.containsKey(token[it]) && (token[it] != 'G' || token.length <= 3) &&
+                (token[it] != 'I' || token.length >= MIN_RESPELL) // KMK
         }
         if (places.isEmpty()) return token
         val chars = token.toCharArray()

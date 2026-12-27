@@ -8,6 +8,13 @@ class OcrRecoveryTest {
     private fun area(l: Int, t: Int, r: Int, b: Int) = OcrRecovery.Area(l, t, r, b)
 
     @Test
+    fun `only long thin boxes look like a line of lettering`() {
+        OcrRecovery.looksLikeLine(OcrRecovery.Area(100, 100, 420, 130)) shouldBe true
+        OcrRecovery.looksLikeLine(OcrRecovery.Area(552, 2257, 781, 2518)) shouldBe false
+        OcrRecovery.looksLikeLine(OcrRecovery.Area(38, 9391, 115, 9419)) shouldBe false
+    }
+
+    @Test
     fun `a candidate with a line inside is resolved and one with none is not`() {
         val read = listOf(area(100, 100, 180, 130))
         val candidates = listOf(area(90, 90, 200, 140), area(400, 400, 440, 420))

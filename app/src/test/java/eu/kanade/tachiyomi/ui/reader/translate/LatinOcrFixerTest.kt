@@ -18,6 +18,12 @@ class LatinOcrFixerTest {
     private fun fix(text: String) = LatinOcrFixer.fixWith(text, words)
 
     @Test
+    fun `two-letter names stay and a capital I for L is mended`() {
+        val dictionary = setOf("my", "su", "class", "from", "next")
+        LatinOcrFixer.fixWith("NEXT. SU MU FROM CIASS", dictionary) shouldBe "NEXT. SU MU FROM CLASS"
+    }
+
+    @Test
     fun `look-alike letters of a caps font are repaired`() {
         fix("WE ARE GOING THRDUGH DIFFICULT TIMEB") shouldBe "WE ARE GOING THROUGH DIFFICULT TIMES"
         // G/S is ambiguous in names and longer words; safe dictionary repairs still run on other tokens.

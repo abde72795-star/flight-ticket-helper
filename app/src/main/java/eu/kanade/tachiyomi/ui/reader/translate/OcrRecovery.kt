@@ -45,6 +45,8 @@ internal object OcrRecovery {
     private const val MIN_VERTICAL_OVERLAP = 0.45f
     private const val MAX_LINE_HEIGHT_RATIO = 2.2f
     private const val MAX_VERTICAL_LINE_GAP = 1.4f
+    private const val LINE_MIN_LENGTH = 100
+    private const val LINE_MAX_THICKNESS = 80
 
     /** Fast keeps only a light recovery; balanced adds a Latin model; accurate compares two engines. */
     fun budgetFor(level: Int): Budget = when {
@@ -62,6 +64,12 @@ internal object OcrRecovery {
             (line.centerX in candidate.left until candidate.right && line.centerY in candidate.top until candidate.bottom) ||
                 shares(candidate, line)
         }
+    }
+
+    /** Long and thin, across or down: a line of lettering. Squarish boxes left unread are art or sound effects. */
+    fun looksLikeLine(area: Area): Boolean {
+        val length = max(area.width, area.height)
+        return length >= LINE_MIN_LENGTH && area.size <= LINE_MAX_THICKNESS && length >= area.size * 2
     }
 
     /** A detector pass is complete only when it found candidates and every candidate has a reading. */
