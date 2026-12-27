@@ -56,4 +56,33 @@ for file in \
   check_url "$ncnn_base/$file"
 done
 
+# The pinned registry: size and SHA-256 must match what the server holds at that revision.
+# ONNX weights are compared through response headers only; the small dictionaries are hashed.
+python3 - <<'PY'
+import hashlib, re, urllib.request
+
+source = open("app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/AscentModelRegistry.kt").read()
+rows = re.findall(r'Pinned\(\s*"([^"]+)",\s*"([^"]+)",\s*"([0-9a-f]{40})",\s*([0-9_]+)L,\s*"([0-9a-f]{64})",', source)
+assert len(rows) == 23, len(rows)
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+opener = urllib.request.build_opener(NoRedirect)
+for repo, name, revision, size, sha in rows:
+    url = f"https://huggingface.co/{repo}/resolve/{revision}/{name}"
+    if name.endswith(".onnx"):
+        try:
+            headers = opener.open(urllib.request.Request(url, method="HEAD")).headers
+        except urllib.error.HTTPError as error:
+            headers = error.headers
+        actual = (headers.get("x-linked-etag", "").strip('"'), int(headers.get("x-linked-size", 0)))
+    else:
+        data = urllib.request.urlopen(url).read()
+        actual = (hashlib.sha256(data).hexdigest(), len(data))
+    assert actual == (sha, int(size.replace("_", ""))), (url, actual)
+print("Pinned registry verified.")
+PY
+
 echo "OCR model URL preflight passed. No OCR model weights were downloaded or packaged."

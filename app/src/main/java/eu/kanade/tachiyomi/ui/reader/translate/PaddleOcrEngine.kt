@@ -751,7 +751,10 @@ class PaddleOcrEngine(
      */
     private fun file(repo: String, name: String): File {
         val target = File(directory, "${repo.substringAfter('/')}/$name")
-        if (target.isFile && target.length() > MIN_MODEL_BYTES) return target
+        // The manga profile has its own repository and pin; every other file follows Ascent's registry.
+        val pinned = if (profile == PaddleOcrModelProfile.MANGA_V6) null else AscentModelRegistry.find(repo, name)
+        val cached = if (pinned == null) target.length() > MIN_MODEL_BYTES else target.length() == pinned.size
+        if (target.isFile && cached) return target
         check(target.parentFile?.exists() == true || target.parentFile?.mkdirs() == true) {
             "Could not create model directory for $repo"
         }
@@ -770,10 +773,10 @@ class PaddleOcrEngine(
             // OCR weights are deliberately never loaded from APK assets; the app downloads
             // each model into app-private files on first use, as Ascent does.
             temporary.delete()
-            val url = if (profile == PaddleOcrModelProfile.MANGA_V6) {
-                PaddleOcrMath.mangaModelUrl(name)
-            } else {
-                PaddleOcrMath.modelUrl(repo, name)
+            val url = when {
+                pinned != null -> pinned.url
+                profile == PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.mangaModelUrl(name)
+                else -> PaddleOcrMath.modelUrl(repo, name)
             }
             val request = Request.Builder().url(url).build()
             client.newCall(request).execute().use { response ->
@@ -786,6 +789,9 @@ class PaddleOcrEngine(
 
             check(temporary.isFile && temporary.length() > MIN_MODEL_BYTES) {
                 "Downloaded model $repo/$name is empty or truncated."
+            }
+            if (pinned != null) {
+                check(pinned.matches(temporary)) { "Downloaded model $repo/$name does not match its SHA-256." }
             }
             if (target.exists()) check(target.delete()) { "Could not replace damaged model $repo/$name" }
             check(temporary.renameTo(target)) { "Could not publish model $repo/$name" }
