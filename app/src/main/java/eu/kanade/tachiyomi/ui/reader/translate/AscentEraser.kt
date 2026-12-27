@@ -33,7 +33,7 @@ import kotlin.math.roundToInt
  */
 internal object AscentEraser {
 
-    private const val MAX_REGION_PIXELS = 2_000_000
+    private const val MAX_REGION_PIXELS = 3_000_000 // KMK: the limit of Ascent's gbc
     private const val MAX_READ_PIXELS = 500_000
     private const val BACKGROUND_CLUSTER_DISTANCE = 40
     private const val INK_CLUSTER_DISTANCE = 110
@@ -118,7 +118,7 @@ internal object AscentEraser {
             onNote("${at.toShortString()} skipped: $reason")
         }
         if (bounds.width().toLong() * bounds.height() > MAX_REGION_PIXELS) {
-            logSkip(bounds, "region exceeds 2,000,000 pixels")
+            logSkip(bounds, "region exceeds 3,000,000 pixels")
             return false
         }
 

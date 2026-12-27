@@ -892,6 +892,7 @@ object PageRenderer {
                 },
             )
             .setIncludePad(false)
+            .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY) // KMK: as Ascent's csb
             .setLineSpacing(extra, spacing)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) builder.setUseLineSpacingFromFallbacks(true)
         return builder.build()

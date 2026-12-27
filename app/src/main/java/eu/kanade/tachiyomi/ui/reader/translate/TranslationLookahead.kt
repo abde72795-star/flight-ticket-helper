@@ -11,6 +11,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -147,6 +148,10 @@ class TranslationLookahead(
 
         repeat(WINDOW_PAGES) {
             launch(Dispatchers.IO) {
+                // KMK --> Failed pages are tried again once the others have been read.
+                val retries = AscentPageRetries<Target>()
+                val failed = ArrayDeque<Target>()
+                // KMK <--
                 for (target in work) {
                     currentCoroutineContext().ensureActive()
                     visible.first { it }
@@ -160,19 +165,45 @@ class TranslationLookahead(
                     val key = target.chapter.chapter.id to target.index
 
                     // A quick miss is only a scout result. Retry that page accurately, not the whole chapter.
+                    var last = first // KMK
                     if (quick && !first.blank && first.found != true && key !in readStrongly) {
                         val accurate = read(target, ACCURATE_LEVEL, final = true, quick = false)
+                        last = accurate // KMK
                         if (accurate.found != null) readStrongly.add(key)
                     } else if (!quick && first.found != null) {
                         readStrongly.add(key)
                     }
+                    // KMK -->
+                    if (last.failed) {
+                        retries.failed(target)
+                        failed.addLast(target)
+                    }
+                    // KMK <--
                 }
+                // KMK -->
+                while (failed.isNotEmpty()) {
+                    val target = failed.removeFirst()
+                    val wait = retries.waitBeforeRetry(target) ?: continue
+                    delay(wait)
+                    visible.first { it }
+                    if (!retries.take(target)) {
+                        failed.addLast(target)
+                        continue
+                    }
+                    if (read(target, ACCURATE_LEVEL, final = true, quick = false).failed) {
+                        retries.failed(target)
+                        failed.addLast(target)
+                    } else {
+                        retries.loaded(target)
+                    }
+                }
+                // KMK <--
             }
         }
         producer.join()
     }
 
-    private class Outcome(val found: Boolean?, val blank: Boolean)
+    private class Outcome(val found: Boolean?, val blank: Boolean, val failed: Boolean = false)
 
     private suspend fun read(target: Target, level: Int, final: Boolean, quick: Boolean): Outcome {
         val found = CompletableDeferred<Boolean?>()
@@ -193,13 +224,14 @@ class TranslationLookahead(
                 PageRef(target.chapter.chapter.id ?: -1L, target.index), // KMK
             ) { PageOrder.rank(target.chapter.chapter.id, target.index) }
             // pretranslate reports OCR/translation errors as a null result; do not leave the window worker waiting.
-            if (!found.isCompleted) found.complete(false)
-            return Outcome(found.await(), blank.get())
+            val failed = !found.isCompleted // KMK: a page without text reports false itself
+            if (failed) found.complete(false)
+            return Outcome(found.await(), blank.get(), failed)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
             logcat(LogPriority.WARN, error) { "Could not translate an upcoming page" }
-            return Outcome(null, blank.get())
+            return Outcome(null, blank.get(), failed = true)
         }
     }
 

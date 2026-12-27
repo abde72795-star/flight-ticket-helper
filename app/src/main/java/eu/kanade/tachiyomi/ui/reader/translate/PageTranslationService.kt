@@ -2254,10 +2254,12 @@ object PageTranslationService {
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             throw PageTranslationException("Unsupported image format")
         }
-        if (bounds.outWidth.toLong() * bounds.outHeight > MAX_PIXELS) {
-            throw PageTranslationException("This image is too large to translate")
-        }
+        // KMK -->
+        val sample = AscentPageDecode.sampleSize(bounds.outWidth, bounds.outHeight, MAX_PIXELS)
+            ?: throw PageTranslationException("This image is too large to translate")
+        // KMK <--
         val options = BitmapFactory.Options().apply {
+            inSampleSize = sample // KMK
             inMutable = true
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }

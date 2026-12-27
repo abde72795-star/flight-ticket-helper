@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader.translate
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtLoggingLevel
 import ai.onnxruntime.OrtSession
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
@@ -68,11 +69,14 @@ class PaddleOcrEngine(
     private var latestOcrDiagnostics: OcrRunDiagnostics? = null
 
     private val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
-    private val maxInputPixels: Long by lazy {
+    // KMK --> Ascent's weak-device rule (n9i).
+    private val weakDevice: Boolean by lazy {
         val memory = ActivityManager.MemoryInfo()
         context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memory)
-        if (!Process.is64Bit() || memory.totalMem < 5L * 1024L * 1024L * 1024L) 700_000L else 2_000_000L
+        !Process.is64Bit() || memory.totalMem < 5L * 1024L * 1024L * 1024L
     }
+    private val maxInputPixels: Long by lazy { if (weakDevice) 700_000L else 2_000_000L }
+    // KMK <--
 
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         val sensitivity = currentCoroutineContext()[DetectionLevel]?.level ?: 0 // KMK
@@ -130,12 +134,7 @@ class PaddleOcrEngine(
     }
 
     private fun run(bitmap: Bitmap, language: String, sensitivity: Int = 0): List<TextBlock> { // KMK
-        val detectorRepository = when (profile) {
-            PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
-            PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
-            PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
-            else -> PaddleOcrMath.DET_REPO
-        }
+        val detectorRepository = detectorRepository()
         val recogniserRepository = when (profile) {
             PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
             PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_REC_REPO
@@ -685,6 +684,13 @@ class PaddleOcrEngine(
             }
         }
 
+    private fun detectorRepository(): String = when (profile) {
+        PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
+        PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
+        PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
+        else -> PaddleOcrMath.DET_REPO
+    }
+
     private fun session(repo: String, modelPath: String = "inference.onnx"): OrtSession {
         runtimeUnavailableReason?.let { error("ONNX Runtime is unavailable in this app build: $it") }
         val key = "$repo/$modelPath"
@@ -695,6 +701,14 @@ class PaddleOcrEngine(
                 options.setIntraOpNumThreads(cpuThreads)
                 options.setInterOpNumThreads(1)
                 options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                // KMK --> Ascent's session settings (b2k).
+                options.addConfigEntry("mlas.disable_kleidiai", "1")
+                options.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
+                options.setSessionLogLevel(OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR)
+                val detector = PaddleOcrMath.isDetectorSession(repo, detectorRepository(), modelPath)
+                options.setCPUArenaAllocator(!detector)
+                options.setMemoryPatternOptimization(detector && !weakDevice)
+                // KMK <--
                 env.createSession(file(repo, modelPath).absolutePath, options)
             }
         } catch (error: LinkageError) {
@@ -717,13 +731,7 @@ class PaddleOcrEngine(
             closeCachedSessions()
             throw error
         }
-        val detectorRepo = when (profile) {
-            PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
-            PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
-            PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_DET_REPO
-            else -> PaddleOcrMath.DET_REPO
-        }
-        val isDetector = PaddleOcrMath.isDetectorSession(repo, detectorRepo, modelPath)
+        val isDetector = PaddleOcrMath.isDetectorSession(repo, detectorRepository(), modelPath)
         if (isDetector) detectorSessionKey = key
         sessions[key] = created
         while (sessions.size > 2) {
