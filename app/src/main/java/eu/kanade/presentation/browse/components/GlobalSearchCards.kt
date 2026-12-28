@@ -253,6 +253,15 @@ private fun SourceGlassLabel(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
+            text = sourceName,
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+        Text(
             text = language,
             color = Color.White.copy(alpha = 0.82f),
             fontSize = 10.sp,
