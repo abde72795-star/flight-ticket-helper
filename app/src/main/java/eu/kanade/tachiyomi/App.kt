@@ -111,6 +111,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     @SuppressLint("LaunchActivityFromNotification")
     override fun onCreate() {
         super<Application>.onCreate()
+        // KMK -->
+        // Must be set before ONNX Runtime first loads: no uploader, events or device identifier.
+        runCatching { android.system.Os.setenv("ORT_DISABLE_TELEMETRY", "1", true) }
+        // KMK <--
         patchInjekt()
         TelemetryConfig.init(
             applicationContext,

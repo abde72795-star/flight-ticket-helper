@@ -801,6 +801,12 @@
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
             tools:remove="screenOrientation" />
+        <!-- KMK: ONNX Runtime adds a telemetry provider that starts at launch; its native methods are
+             missing (UnsatisfiedLinkError, then a crash in the finalizer) and Shinpo sends no telemetry. -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
     </application>
 
 </manifest>
