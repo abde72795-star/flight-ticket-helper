@@ -42,12 +42,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.os.ConfigurationCompat
+import eu.kanade.domain.source.model.installedExtension
 import eu.kanade.presentation.manga.components.MangaCover
+import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.GroupEntry
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.LastChapterEntry
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.LastChapterTracker
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.asMangaCover
+import tachiyomi.domain.source.model.Source as DomainSource
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.plus
@@ -143,7 +146,7 @@ private fun GlassMangaCard(
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         SourceGlassLabel(
-            sourceName = entry.source.name,
+            sourceName = sourceAddonName(entry.source),
             language = localizedLanguageName(entry.source.lang, displayLocale),
             modifier = Modifier.fillMaxWidth(),
         )
@@ -310,6 +313,17 @@ private fun LatestChapterGlassLabel(
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
     )
+}
+
+private fun sourceAddonName(source: Source): String {
+    val domainSource = DomainSource(
+        source.id,
+        "",
+        "",
+        supportsLatest = false,
+        isStub = false,
+    )
+    return domainSource.installedExtension?.name?.takeIf { it.isNotBlank() } ?: source.name
 }
 
 private fun localizedLanguageName(languageCode: String, displayLocale: Locale): String {
