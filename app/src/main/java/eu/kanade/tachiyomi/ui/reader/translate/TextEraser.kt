@@ -72,19 +72,33 @@ internal object TextEraser {
         } finally {
             shape.recycle()
         }
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, box.left, box.top, width, height)
         // KMK -->
         // The bubble colour is read from a band just OUTSIDE the OCR outline, never from inside it: inside are
         // the letters and their halo (white edges on black text, a big red letter), which made the fill copy them.
-        val bubble = surroundColour(bitmap, box, inside) ?: dominantColour(pixels, inside) ?: background
-        // KMK <--
-        val paint = flatFillMask(pixels, width, height, inside, bubble)
-        // KMK -->
+        val innerPixels = IntArray(width * height)
+        bitmap.getPixels(innerPixels, 0, width, box.left, box.top, width, height)
+        val bubble = surroundColour(bitmap, box, inside) ?: dominantColour(innerPixels, inside) ?: background
+        // Letters and their halo often stick out of the OCR outline, so a window around it is read and every
+        // letter that starts inside is followed to where it ends.
+        val reach = letterReach(min(width, height))
+        val window = Rect(box.left - reach, box.top - reach, box.right + reach, box.bottom + reach)
+        if (!window.intersect(0, 0, bitmap.width, bitmap.height)) return false
+        val windowWidth = window.width()
+        val windowHeight = window.height()
+        val windowInside = BooleanArray(windowWidth * windowHeight)
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                if (inside[y * width + x]) {
+                    windowInside[(y + box.top - window.top) * windowWidth + x + box.left - window.left] = true
+                }
+            }
+        }
+        val pixels = IntArray(windowWidth * windowHeight)
+        bitmap.getPixels(pixels, 0, windowWidth, window.left, window.top, windowWidth, windowHeight)
+        val paint = flatFillMask(pixels, windowWidth, windowHeight, windowInside, bubble)
         // The colours around the text continue through it and fade in at its edge; one solid colour would show
         // as a rectangle on a tinted or gradient bubble.
-        if (paint.any { it } && softFill(bitmap, box, paint, bubble)) return true
-        // KMK <--
+        if (paint.any { it } && softFill(bitmap, window, paint, bubble, min(width, height))) return true
         var changed = false
         for (i in pixels.indices) {
             if (paint[i]) {
@@ -92,12 +106,20 @@ internal object TextEraser {
                 changed = true
             }
         }
-        if (changed) bitmap.setPixels(pixels, 0, width, box.left, box.top, width, height)
+        if (changed) {
+            bitmap.setPixels(pixels, 0, windowWidth, window.left, window.top, windowWidth, windowHeight)
+        }
         return changed
+        // KMK <--
     }
 
     // KMK -->
-    private fun softFill(bitmap: Bitmap, box: Rect, paint: BooleanArray, bubble: Int): Boolean {
+    /** How far past the OCR outline a letter or its halo is followed. */
+    internal fun letterReach(side: Int): Int = (side / 2).coerceIn(12, 48)
+    // KMK <--
+
+    // KMK -->
+    private fun softFill(bitmap: Bitmap, box: Rect, paint: BooleanArray, bubble: Int, side: Int): Boolean {
         val outer = Rect(box.left - SOFT_REACH, box.top - SOFT_REACH, box.right + SOFT_REACH, box.bottom + SOFT_REACH)
         if (!outer.intersect(0, 0, bitmap.width, bitmap.height)) return false
         val width = outer.width()
@@ -112,7 +134,7 @@ internal object TextEraser {
                 if (paint[y * box.width() + x]) outerPaint[(y + offsetY) * width + x + offsetX] = true
             }
         }
-        val lineSize = min(box.width(), box.height()).coerceIn(8, 48)
+        val lineSize = side.coerceIn(8, 48)
         val soft = AscentEraser.softFlatFill(pixels, width, height, outerPaint, bubble, lineSize) ?: return false
         bitmap.setPixels(soft, 0, width, outer.left, outer.top, width, height)
         return true
@@ -195,34 +217,33 @@ internal object TextEraser {
     }
 
     /**
-     * Which pixels of a flat bubble to repaint: everything inside the outline except long dark strokes
-     * that touch the edge of the area and cross most of it, which are the bubble border, not letters.
+     * Which pixels of a flat bubble to repaint, over a window larger than the OCR outline ([inside]):
+     * everything inside the outline, plus every stroke that starts there and ends within the window,
+     * followed past the outline. A stroke that runs out of the window, or lies mostly outside the outline,
+     * is the bubble border or artwork and is kept.
      */
     internal fun flatFillMask(pixels: IntArray, width: Int, height: Int, inside: BooleanArray, background: Int): BooleanArray {
-        val ink = BooleanArray(pixels.size) { inside[it] && colourGap(pixels[it], background) > BORDER_INK_GAP }
+        val ink = BooleanArray(pixels.size) { colourGap(pixels[it], background) > LETTER_GAP }
         val keep = BooleanArray(pixels.size)
+        val letters = BooleanArray(pixels.size)
         val seen = BooleanArray(pixels.size)
         val stack = IntArray(pixels.size)
         val members = IntArray(pixels.size)
         for (start in pixels.indices) {
-            if (!ink[start] || seen[start]) continue
+            if (!inside[start] || !ink[start] || seen[start]) continue
             var top = 0
             var count = 0
+            var within = 0
+            var leaves = false
             stack[top++] = start
             seen[start] = true
-            var minX = width
-            var maxX = -1
-            var minY = height
-            var maxY = -1
             while (top > 0) {
                 val p = stack[--top]
                 members[count++] = p
+                if (inside[p]) within++
                 val x = p % width
                 val y = p / width
-                minX = min(minX, x)
-                maxX = max(maxX, x)
-                minY = min(minY, y)
-                maxY = max(maxY, y)
+                if (x == 0 || y == 0 || x == width - 1 || y == height - 1) leaves = true
                 for (dy in -1..1) {
                     for (dx in -1..1) {
                         val nx = x + dx
@@ -236,15 +257,17 @@ internal object TextEraser {
                     }
                 }
             }
-            val touches = minX <= 0 || minY <= 0 || maxX >= width - 1 || maxY >= height - 1
-            val long = maxX - minX + 1 >= width * OUTLINE_SPAN || maxY - minY + 1 >= height * OUTLINE_SPAN
-            if (touches && long) for (k in 0 until count) keep[members[k]] = true
+            val target = if (leaves || within * 2 < count) keep else letters
+            for (k in 0 until count) target[members[k]] = true
         }
         // A wrongly sampled bubble colour makes the whole background look like ink and keeps everything;
         // then nothing would be erased, so the whole outline is repainted instead.
         val insideCount = inside.count { it }
-        if (insideCount > 0 && keep.count { it } > insideCount * MAX_BORDER_SHARE) return inside.copyOf()
-        return BooleanArray(pixels.size) { inside[it] && !keep[it] }
+        val kept = inside.indices.count { inside[it] && keep[it] }
+        if (insideCount > 0 && kept > insideCount * MAX_BORDER_SHARE) return inside.copyOf()
+        // Two pixels more around each letter take its faint antialiased edge with it.
+        val grown = dilate(letters, width, height, 2)
+        return BooleanArray(pixels.size) { !keep[it] && (inside[it] || grown[it]) }
     }
 
     /** Average of the most common colour (5 bits a channel) among the [inside] pixels. */
@@ -286,8 +309,7 @@ internal object TextEraser {
 
     private const val FLAT_DIFFERENCE = 36
     private const val FLAT_SHARE = 0.85
-    private const val OUTLINE_SPAN = 0.55
-    private const val BORDER_INK_GAP = 150 // KMK
+    private const val LETTER_GAP = 36 // KMK: farther than this from the bubble colour is a stroke or its halo
     private const val MAX_BORDER_SHARE = 0.35 // KMK: more kept "border" than this means a wrong colour
     private const val MIN_RING_PIXELS = 12 // KMK: fewer pixels outside the outline is not a sample
 }
