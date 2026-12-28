@@ -22,6 +22,11 @@ class ArchiveInputStream(
 
     private val archive = Archive.readNew()
 
+    // KMK -->
+    /** Runs once, after the native reader is freed. */
+    internal var onClose: (() -> Unit)? = null
+    // KMK <--
+
     init {
         try {
             // SY -->
@@ -64,7 +69,13 @@ class ArchiveInputStream(
             isClosed = true
         }
 
-        Archive.readFree(archive)
+        // KMK -->
+        try {
+            Archive.readFree(archive)
+        } finally {
+            onClose?.invoke()
+        }
+        // KMK <--
     }
 
     fun getNextEntry(): MihonArchiveEntry? {

@@ -18,21 +18,37 @@ class ArchiveReader(pfd: ParcelFileDescriptor) : Closeable {
         private set
     val archiveHashCode = pfd.hashCode()
 
+    // KMK -->
+    private val mapping = SharedMapping { Os.munmap(address, size) }
+
+    /** A reader of the mapping; the file stays mapped until it is closed. */
+    @PublishedApi
+    internal fun openStream(withPassword: Boolean): ArchiveInputStream {
+        mapping.acquire()
+        return try {
+            ArchiveInputStream(address, size, withPassword).also { it.onClose = mapping::release }
+        } catch (e: Throwable) {
+            mapping.release()
+            throw e
+        }
+    }
+    // KMK <--
+
     init {
         checkEncryptionStatus()
     }
     // SY <--
 
-    inline fun <T> useEntries(block: (Sequence<ArchiveEntry>) -> T): T = ArchiveInputStream(
-        address,
-        size,
+    inline fun <T> useEntries(block: (Sequence<ArchiveEntry>) -> T): T = openStream(
+        // KMK -->
         // SY -->
         encrypted,
         // SY <--
+        // KMK <--
     ).use { block(generateSequence { it.getNextEntry() }) }
 
     fun getInputStream(entryName: String): InputStream? {
-        val archive = ArchiveInputStream(address, size, /* SY --> */ encrypted /* SY <-- */)
+        val archive = openStream(/* SY --> */ encrypted /* SY <-- */) // KMK
         try {
             while (true) {
                 val entry = archive.getNextEntry() ?: break
@@ -50,7 +66,7 @@ class ArchiveReader(pfd: ParcelFileDescriptor) : Closeable {
 
     // SY -->
     private fun checkEncryptionStatus() {
-        val archive = ArchiveInputStream(address, size, false)
+        val archive = openStream(false) // KMK
         try {
             while (true) {
                 val entry = archive.getNextEntry() ?: break
@@ -84,6 +100,6 @@ class ArchiveReader(pfd: ParcelFileDescriptor) : Closeable {
     // SY <--
 
     override fun close() {
-        Os.munmap(address, size)
+        mapping.close() // KMK: unmapped once the last stream is closed
     }
 }
