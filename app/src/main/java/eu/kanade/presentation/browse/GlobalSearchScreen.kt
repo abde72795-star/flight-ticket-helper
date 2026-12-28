@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.browse.components.GlobalSearchResultsGrid
 import eu.kanade.presentation.browse.components.GlobalSearchResultsList
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.GroupEntry
+import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.SearchGrouping
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -103,12 +104,7 @@ fun GlobalSearchScreen(
             }
         },
     ) { paddingValues ->
-        val results = state.items.flatMap { (source, result) ->
-            (result as? SearchItemResult.Success)
-                ?.result
-                .orEmpty()
-                .map { manga -> GroupEntry(source, manga) }
-        }
+        val results = SearchGrouping.group(state.items).flatMap { it.entries }
         val contentPadding = PaddingValues(
             bottom = paddingValues.calculateBottomPadding() + 12.dp,
         )
