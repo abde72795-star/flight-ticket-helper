@@ -106,6 +106,8 @@ object PaddleOcrMath {
         // KMK -->
         /** Slope of the detected text region, from its pixel moments (degrees, image space). */
         val angle: Float = 0f,
+        /** Corners of the tilted line (see [AscentDetection]), when the detector reports them. */
+        val quad: IntArray? = null,
         // KMK <--
     ) {
         val width get() = right - left

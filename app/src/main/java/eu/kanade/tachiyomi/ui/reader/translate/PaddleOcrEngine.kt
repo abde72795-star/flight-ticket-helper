@@ -224,17 +224,11 @@ class PaddleOcrEngine(
             if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) continue
             // KMK -->
             // The detector's slope and the rotated outline travel with the text to every later stage.
-            val outline = TextGeometry.cornersFromBounds(
-                box.left.toFloat(),
-                box.top.toFloat(),
-                box.right.toFloat(),
-                box.bottom.toFloat(),
-                box.angle,
-            )
+            val outline = outlineOf(box)
             lines.add(
                 TextBlock(
                     Rect(box.left, box.top, box.right, box.bottom),
-                    clean,
+                    readingOrder(clean, recogniserRepository),
                     confidence = confidence,
                     angle = TextGeometry.angleOf(outline),
                     corners = outline,
@@ -322,16 +316,10 @@ class PaddleOcrEngine(
                         val (text, confidence) = recognise(rec, bitmap, box, dictionary)
                         val clean = text.trim()
                         if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) continue
-                        val outline = TextGeometry.cornersFromBounds(
-                            box.left.toFloat(),
-                            box.top.toFloat(),
-                            box.right.toFloat(),
-                            box.bottom.toFloat(),
-                            box.angle,
-                        )
+                        val outline = outlineOf(box) // KMK
                         lines += TextBlock(
                             Rect(box.left, box.top, box.right, box.bottom),
-                            clean,
+                            readingOrder(clean, recRepo), // KMK
                             confidence = confidence,
                             angle = TextGeometry.angleOf(outline),
                             corners = outline,
@@ -469,6 +457,10 @@ class PaddleOcrEngine(
     // KMK <--
 
     private fun detect(session: OrtSession, bitmap: Bitmap, detectorConfidenceThreshold: Float, level: Int = 0): List<PaddleOcrMath.Box> {
+        // KMK -->
+        // Every PP-OCR profile reads as Ascent does; the Manga model keeps its own post-processing.
+        if (profile != PaddleOcrModelProfile.MANGA_V6) return detectLines(session, bitmap, detectorConfidenceThreshold, level)
+        // KMK <--
         // Preserve the page aspect ratio. Pad only the tensor to a multiple of 32; never
         // stretch the source page to independent rounded width/height dimensions.
         // KMK -->
@@ -531,6 +523,88 @@ class PaddleOcrEngine(
         }
     }
 
+    // KMK -->
+    /** Ascent's detector (`b2k`): tilted lines as quadrilaterals. A careful reading lowers both floors. */
+    private fun detectLines(session: OrtSession, bitmap: Bitmap, userFloor: Float, level: Int): List<PaddleOcrMath.Box> {
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val input = AscentDetection.input(pixels, bitmap.width, bitmap.height, maxInputPixels.toInt())
+        val shape = longArrayOf(1, 3, input.height.toLong(), input.width.toLong())
+        return OnnxTensor.createTensor(env, FloatBuffer.wrap(input.data), shape).use { tensor ->
+            session.run(mapOf(session.inputNames.first() to tensor)).use { out ->
+                val result = out[0] as OnnxTensor
+                val size = result.info.shape
+                val mapHeight = size[2].toInt()
+                val mapWidth = size[3].toInt()
+                val buffer = result.floatBuffer
+                val map = FloatArray(buffer.remaining()).also { buffer.get(it) }
+                AscentDetection.lines(
+                    map = map,
+                    mapWidth = mapWidth,
+                    mapHeight = mapHeight,
+                    width = input.sourceWidth,
+                    height = input.sourceHeight,
+                    textPixel = if (level >= 2) CAREFUL_TEXT_PIXEL else AscentDetection.TEXT_PIXEL,
+                    boxScore = max(
+                        if (level >= 2) CAREFUL_BOX_SCORE else AscentDetection.BOX_SCORE,
+                        userFloor.toDouble(),
+                    ),
+                ).map { quad ->
+                    val xs = IntArray(4) { quad[it * 2] }
+                    val ys = IntArray(4) { quad[it * 2 + 1] }
+                    PaddleOcrMath.Box(
+                        xs.min().coerceIn(0, bitmap.width),
+                        ys.min().coerceIn(0, bitmap.height),
+                        xs.max().coerceIn(0, bitmap.width),
+                        ys.max().coerceIn(0, bitmap.height),
+                        TextGeometry.angleOf(quad.map(Int::toFloat)),
+                        quad,
+                    )
+                }.filter { it.width > 2 && it.height > 2 }
+            }
+        }
+    }
+
+    /** Straightens a tilted line, turns a column flat and reads it, as Ascent does. */
+    private fun recogniseLine(
+        session: OrtSession,
+        bitmap: Bitmap,
+        box: PaddleOcrMath.Box,
+        quad: IntArray,
+        dictionary: List<String>,
+    ): Pair<String, Float> {
+        val pixels = IntArray(box.width * box.height)
+        bitmap.getPixels(pixels, 0, box.width, box.left, box.top, box.width, box.height)
+        val local = IntArray(8) { quad[it] - if (it % 2 == 0) box.left else box.top }
+        val line = AscentLineCrop.cut(pixels, box.width, box.height, local) ?: return "" to 0f
+        val first = recogniseInput(session, AscentLineCrop.input(line), dictionary)
+        if (!line.turned || first.second >= UPRIGHT_ENOUGH) return first
+        // A column may be turned the wrong way round: keep the reading the model is surer of.
+        val second = recogniseInput(session, AscentLineCrop.input(line.upsideDown()), dictionary)
+        return if (second.second > first.second) second else first
+    }
+
+    private fun recogniseInput(session: OrtSession, input: AscentLineCrop.Input, dictionary: List<String>): Pair<String, Float> {
+        val shape = longArrayOf(1, 3, AscentLineCrop.HEIGHT.toLong(), input.width.toLong())
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(input.data), shape).use { tensor ->
+            session.run(mapOf(session.inputNames.first() to tensor)).use { out ->
+                @Suppress("UNCHECKED_CAST")
+                val scores = (out[0].value as Array<Array<FloatArray>>)[0]
+                return PaddleOcrMath.ctcDecode(scores, dictionary)
+            }
+        }
+    }
+
+    private fun outlineOf(box: PaddleOcrMath.Box): List<Float> =
+        box.quad?.map(Int::toFloat) ?: TextGeometry.cornersFromBounds(
+            box.left.toFloat(),
+            box.top.toFloat(),
+            box.right.toFloat(),
+            box.bottom.toFloat(),
+            box.angle,
+        )
+    // KMK <--
+
     /** Normalise real pixels into the top-left of a zero-padded CHW tensor. */
     private fun toTensorDataPadded(bitmap: Bitmap, inputWidth: Int, inputHeight: Int, mean: FloatArray, std: FloatArray): FloatArray {
         val pixels = IntArray(bitmap.width * bitmap.height)
@@ -558,6 +632,9 @@ class PaddleOcrEngine(
         box: PaddleOcrMath.Box,
         dictionary: List<String>,
     ): Pair<String, Float> {
+        // KMK -->
+        box.quad?.let { return recogniseLine(session, bitmap, box, it, dictionary) }
+        // KMK <--
         val vertical = box.height > box.width * 1.3f
         // KMK -->
         val grown = if (vertical) 0 else leadingGrowth(bitmap, box)
@@ -683,6 +760,12 @@ class PaddleOcrEngine(
                 )
             }
         }
+
+    // KMK -->
+    /** The Arabic-script model reads left to right: put its text back in reading order. */
+    private fun readingOrder(text: String, repository: String): String =
+        if (repository.contains("arabic_")) AscentRightToLeft.reorder(text) else text
+    // KMK <--
 
     private fun detectorRepository(): String = when (profile) {
         PaddleOcrModelProfile.V5_MOBILE -> PaddleOcrMath.V5_DET_REPO
@@ -868,6 +951,11 @@ class PaddleOcrEngine(
         // KMK: longest side read without shrinking; one tall-page strip (1500 + 200 overlap) fits.
         const val DET_NATIVE_MAX_SIDE = 2048
         const val REC_HEIGHT = 48
+        // KMK -->
+        private const val UPRIGHT_ENOUGH = 0.9f
+        private const val CAREFUL_TEXT_PIXEL = 0.18f
+        private const val CAREFUL_BOX_SCORE = 0.3
+        // KMK <--
         const val REC_MAX_WIDTH = 1600
         const val MAX_LINES = 160 // KMK: a strip of a dense notice page holds well over 80 lines
         val DET_MEAN = floatArrayOf(0.406f, 0.456f, 0.485f)
