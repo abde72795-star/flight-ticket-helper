@@ -12,10 +12,13 @@ import kotlin.math.ceil
 /**
  * A long strip too large to hold as one bitmap is read slice by slice, after Ascent: the slice plan is a5p
  * (m238d, m242k) and rows are decoded as in p4p. Ascent also joins sentences across slices; that is not ported.
+ * Instead, and not from Ascent, each cut moves to a nearby blank band so that it does not split a balloon.
  */
 internal object AscentSlices {
     /** JPEG cannot hold a taller picture. */
     private const val MAX_HEIGHT = 65_500
+
+    private const val FLAT_RANGE = 24
 
     /** Slices of a page: one, unless it is taller than four widths, then about 2.5 widths each. */
     fun count(width: Int, height: Int): Int =
@@ -29,6 +32,62 @@ internal object AscentSlices {
             else -> (height.toLong() * at / count).toInt().let { it - (it and 1) }
         }
         return cut(index) to cut(index + 1)
+    }
+
+    /**
+     * The middle of the blank band nearest to row [planned] of a [width] wide block of [pixels], made even;
+     * [planned] when there is none. A band is [minRows] rows or more, each of one colour from edge to edge,
+     * so the gap between two lines of text is too small and a balloon outline breaks it.
+     */
+    fun quietCut(pixels: IntArray, width: Int, planned: Int, minRows: Int): Int {
+        val rows = pixels.size / width
+        var best = planned
+        var bestDistance = Int.MAX_VALUE
+        var start = 0
+        for (y in 0..rows) {
+            if (y < rows && isFlat(pixels, y * width, width)) continue
+            if (y - start >= minRows) {
+                // Inside a wide band, stay as close to the planned cut as half a minimal band allows.
+                val half = (minRows - 1) / 2
+                val cut = planned.coerceIn(start + half, y - 1 - half)
+                val distance = kotlin.math.abs(cut - planned)
+                if (distance < bestDistance) {
+                    best = cut - (cut and 1)
+                    bestDistance = distance
+                }
+            }
+            start = y + 1
+        }
+        return best
+    }
+
+    private fun isFlat(pixels: IntArray, offset: Int, width: Int): Boolean {
+        var low = 255
+        var high = 0
+        for (x in offset until offset + width) {
+            val colour = pixels[x]
+            // Green stands for the brightness; JPEG noise stays within the tolerance.
+            val level = colour shr 8 and 0xff
+            if (level < low) low = level
+            if (level > high) high = level
+            if (high - low > FLAT_RANGE) return false
+        }
+        return true
+    }
+
+    private fun cuts(decoder: BitmapRegionDecoder, width: Int, height: Int, count: Int): IntArray {
+        val cuts = IntArray(count + 1) { if (it == count) height else rows(height, count, it).first }
+        val reach = width / 2
+        for (index in 1 until count) {
+            val top = (cuts[index] - reach).coerceAtLeast(0).let { it - (it and 1) }
+            val bottom = (cuts[index] + reach).coerceAtMost(height)
+            val window = decoder.decodeRegion(Rect(0, top, width, bottom), BitmapFactory.Options()) ?: continue
+            val pixels = IntArray(window.width * window.height)
+            window.getPixels(pixels, 0, window.width, 0, 0, window.width, window.height)
+            cuts[index] = top + quietCut(pixels, window.width, cuts[index] - top, (width / 20).coerceAtLeast(8))
+            window.recycle()
+        }
+        return cuts
     }
 
     /** Width and height when the page must be sliced: a long strip of more than [limit] pixels, else null. */
@@ -66,8 +125,10 @@ internal object AscentSlices {
             val canvas = Canvas(whole)
             val count = count(width, height)
             var changed = false
+            val cuts = cuts(decoder, width, height, count)
             for (index in 0 until count) {
-                val (top, bottom) = rows(height, count, index)
+                val top = cuts[index]
+                val bottom = cuts[index + 1]
                 val original = decoder.decodeRegion(Rect(0, top, width, bottom), BitmapFactory.Options())
                     ?: throw PageTranslationException("Could not decode the image")
                 val translated = try {

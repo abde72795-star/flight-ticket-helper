@@ -28,8 +28,9 @@ Severity: **race** = only under a thread-timing window, **minor** = small user i
 ## A sentence cut at a slice edge of a very large strip is translated in two halves
 
 - **Severity:** wrong translation, only for strips above the whole-page pixel limit.
-- **Where:** `AscentSlices.kt`. Slices do not overlap, and each is read and translated alone.
-- **Hit it:** a balloon crossing a slice edge.
+- **Where:** `AscentSlices.kt`. Slices do not overlap, and each is read and translated alone. A cut moves to a
+  blank band within half a width of the planned row; art with no such band is still cut at the planned row.
+- **Hit it:** a balloon crossing a slice edge where the art has no blank band nearby.
 - **Fix:** read the windows around an edge together, as Ascent's `woh` does.
 - **Upstream:** n/a.
 
