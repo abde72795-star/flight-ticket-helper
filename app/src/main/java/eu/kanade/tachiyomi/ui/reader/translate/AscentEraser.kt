@@ -38,6 +38,8 @@ internal object AscentEraser {
     private const val BACKGROUND_CLUSTER_DISTANCE = 40
     private const val INK_CLUSTER_DISTANCE = 110
     private const val BACKGROUND_CANDIDATE_DISTANCE = 84
+    // KMK: gbc's floor when the paper colour is known (a balloon), so faint traces of letters go too.
+    private const val KNOWN_GROUND_CANDIDATE_DISTANCE = 45
     private const val INK_DISTANCE = 120
     private const val ANTIALIAS_DISTANCE = 36
     private const val PALETTE_SEPARATION = 120
@@ -222,9 +224,11 @@ internal object AscentEraser {
             }
             return value
         }
+        // KMK: as gbc does, take fainter pixels for lettering inside a balloon of known colour.
+        val candidateDistance = if (bubble != null) KNOWN_GROUND_CANDIDATE_DISTANCE else BACKGROUND_CANDIDATE_DISTANCE
         val candidates = ArrayList<Int>()
         for (index in pixels.indices) {
-            if (zone[index] && groundGap(index) > BACKGROUND_CANDIDATE_DISTANCE) {
+            if (zone[index] && groundGap(index) > candidateDistance) {
                 candidates.add(pixels[index])
             }
         }
@@ -242,7 +246,7 @@ internal object AscentEraser {
         }
 
         val mask = BooleanArray(pixels.size) { index ->
-            zone[index] && groundGap(index) > BACKGROUND_CANDIDATE_DISTANCE && inkAt(index)
+            zone[index] && groundGap(index) > candidateDistance && inkAt(index)
         }
         val strokes = mask.count { it }
         if (strokes == 0) return skip(onSkip, "no strokes")
@@ -253,7 +257,7 @@ internal object AscentEraser {
         // A letter cut by the edge of the text box (a tail, a tip) is erased whole, on a one-coloured ground.
         if (ground != null) {
             growConnectedInk(mask, zone, geometry, bubble?.inside, width, height, lineSize, zoneCount) { index ->
-                groundGap(index) > BACKGROUND_CANDIDATE_DISTANCE && inkAt(index)
+                groundGap(index) > candidateDistance && inkAt(index)
             }
         }
         // KMK -->

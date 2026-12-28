@@ -51,7 +51,7 @@ object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
     // KMK -->
-    const val VERSION = 37 // Flat bubbles: letters and halos sticking out of the OCR outline are erased too.
+    const val VERSION = 38 // Ascent eraser: a known balloon ground takes faint leftovers from 45, not 84.
     // KMK <--
 
     private const val PADDING_PX = 4

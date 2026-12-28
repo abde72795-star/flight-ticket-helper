@@ -25,6 +25,14 @@ Severity: **race** = only under a thread-timing window, **minor** = small user i
 - **Fix:** use `xLogE(...)` in both handlers. `DiscordLoginScreen` uses `logcat` elsewhere too (it came from Anikku), so switch those at the same time or leave the file consistent and note why.
 - **Upstream:** not applicable (Komikku's own code). SY's `EhLoginWebViewScreen` has no renderer-crash handler.
 
+## A sentence cut at a slice edge of a very large strip is translated in two halves
+
+- **Severity:** wrong translation, only for strips above the whole-page pixel limit.
+- **Where:** `AscentSlices.kt`. Slices do not overlap, and each is read and translated alone.
+- **Hit it:** a balloon crossing a slice edge.
+- **Fix:** read the windows around an edge together, as Ascent's `woh` does.
+- **Upstream:** n/a.
+
 ## The WebView screen never destroys the WebViews of popup windows
 
 - **Severity:** leak (pre-existing, from mihon)
