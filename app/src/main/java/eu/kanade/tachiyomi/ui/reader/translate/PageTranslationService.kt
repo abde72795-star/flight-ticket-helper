@@ -747,7 +747,16 @@ object PageTranslationService {
             // KMK: the page's identity travels in the coroutine context so translation can keep chapter context.
             return withContext(pageRef ?: kotlin.coroutines.EmptyCoroutineContext) {
                 withIOContext {
-                    run(bytes, publishStatus, forceRetranslate, seriesId, priority, scan, onPartialImage, visibleArea, job)
+                    // KMK --> A strip too large for one bitmap is translated slice by slice.
+                    val strip = AscentSlices.oversizedStrip(bytes, MAX_PIXELS)
+                    if (strip != null) {
+                        AscentSlices.translate(bytes, strip.first, strip.second) { slice ->
+                            run(slice, publishStatus, forceRetranslate, seriesId, priority, null, {}, null, job)
+                        }
+                    } else {
+                        run(bytes, publishStatus, forceRetranslate, seriesId, priority, scan, onPartialImage, visibleArea, job)
+                    }
+                    // KMK <--
                 }
             }
         } catch (e: CancellationException) {
