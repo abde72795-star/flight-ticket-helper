@@ -1783,7 +1783,11 @@ object PageTranslationService {
         } else {
             mergedLines
         }
-        return PaddleOcrMath.orderBlocks(groupedLines)
+        // Rows that spill out of a balloon still belong to its unfinished sentence.
+        val joined = AscentSpeechJoin.join(groupedLines) { block ->
+            speechDetection(block).takeIf { it.rejection == null && it.balloonId != 0 }?.bounds
+        }
+        return PaddleOcrMath.orderBlocks(joined)
     }
 
     /** Applies the shared quality heuristics to grouped texts. */
