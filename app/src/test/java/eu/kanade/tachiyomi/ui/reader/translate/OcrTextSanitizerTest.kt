@@ -55,5 +55,29 @@ class OcrTextSanitizerTest {
         OcrTextSanitizer.clean("I CON") shouldBe "I CON"
         OcrTextSanitizer.clean("ICON. GOMEZ") shouldBe "ICON. GOMEZ"
     }
+
+    @Test
+    fun ascentSiteNamesAndAdsAreDropped() {
+        OcrTextSanitizer.clean("COLAMANGA") shouldBe ""
+        OcrTextSanitizer.clean("BAOZIMH") shouldBe ""
+        OcrTextSanitizer.clean("MANGA.TOP") shouldBe ""
+        OcrTextSanitizer.clean("热辣漫画 好的") shouldBe "好的"
+        OcrTextSanitizer.clean("下载APP") shouldBe ""
+    }
+
+    @Test
+    fun dialogueThatAscentRulesWouldEatIsKept() {
+        OcrTextSanitizer.clean("I WANT A BAOZI") shouldBe "I WANT A BAOZI"
+        OcrTextSanitizer.clean("MY ANTIFAN") shouldBe "MY ANTIFAN"
+        OcrTextSanitizer.clean("HELP,ME!") shouldBe "HELP,ME!"
+        OcrTextSanitizer.clean("NEWTOK, NO") shouldBe ", NO"
+    }
+
+    @Test
+    fun aDomainInsideARealSentenceIsKept() {
+        OcrTextSanitizer.clean("WE FIRST MET ON EXAMPLE.COM LAST YEAR") shouldBe
+            "WE FIRST MET ON EXAMPLE.COM LAST YEAR"
+        OcrTextSanitizer.clean("READ IT AT EXAMPLE.COM") shouldBe "READ IT AT"
+    }
     // KMK <--
 }
