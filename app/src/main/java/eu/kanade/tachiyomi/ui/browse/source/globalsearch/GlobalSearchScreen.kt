@@ -17,7 +17,6 @@ import eu.kanade.presentation.browse.GlobalSearchScreen
 import eu.kanade.presentation.browse.components.BulkFavoriteDialogs
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.browse.BulkFavoriteScreenModel
-import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import tachiyomi.presentation.core.screens.LoadingScreen
 
@@ -77,7 +76,7 @@ class GlobalSearchScreen(
             }
         } else {
             // KMK -->
-            androidx.compose.runtime.LaunchedEffect(state.progress, state.grouped) {
+            androidx.compose.runtime.LaunchedEffect(state.progress, state.searchQuery) {
                 screenModel.fetchLastChapters()
             }
             // KMK <--
@@ -86,12 +85,7 @@ class GlobalSearchScreen(
                 navigateUp = navigator::pop,
                 onChangeSearchQuery = screenModel::updateSearchQuery,
                 onSearch = { screenModel.search() },
-                getManga = { screenModel.getManga(it) },
                 onChangeSearchFilter = screenModel::setSourceFilter,
-                onToggleResults = screenModel::toggleFilterResults,
-                onClickSource = {
-                    navigator.push(BrowseSourceScreen(it.id, state.searchQuery))
-                },
                 onClickItem = { manga ->
                     // KMK -->
                     if (bulkFavoriteState.selectionMode) {
@@ -113,10 +107,6 @@ class GlobalSearchScreen(
                 // KMK -->
                 bulkFavoriteScreenModel = bulkFavoriteScreenModel,
                 hasPinnedSources = screenModel.hasPinnedSources(),
-                onGroupSortChange = screenModel::setGroupSort,
-                onRefreshChapters = { screenModel.fetchLastChapters(force = true) },
-                onToggleRelevant = screenModel::toggleRelevantOnly,
-                onRetryFailed = screenModel::retryFailed,
                 // KMK <--
             )
         }

@@ -1,7 +1,6 @@
 package eu.kanade.presentation.browse.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,19 +8,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.weight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DoneAll
-import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarScrollBehavior
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,8 +45,8 @@ fun GlobalSearchToolbar(
     hideSourceFilter: Boolean,
     sourceFilter: SourceFilter,
     onChangeSearchFilter: (SourceFilter) -> Unit,
-    onlyShowHasResults: Boolean,
-    onToggleResults: () -> Unit,
+    showGrid: Boolean,
+    onToggleLayout: () -> Unit,
     scrollBehavior: TopAppBarScrollBehavior,
     // KMK -->
     toggleSelectionMode: () -> Unit,
@@ -84,15 +85,13 @@ fun GlobalSearchToolbar(
 
         Row(
             modifier = Modifier
-                .horizontalScroll(rememberScrollState())
+                .fillMaxWidth()
                 .padding(horizontal = MaterialTheme.padding.small),
             horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            // TODO: make this UX better; it only applies when triggering a new search
             if (!hideSourceFilter) {
-                // KMK -->
                 if (hasPinnedSources) {
-                    // KMK <--
                     FilterChip(
                         selected = sourceFilter == SourceFilter.PinnedOnly,
                         onClick = { onChangeSearchFilter(SourceFilter.PinnedOnly) },
@@ -100,13 +99,10 @@ fun GlobalSearchToolbar(
                             Icon(
                                 imageVector = Icons.Outlined.PushPin,
                                 contentDescription = null,
-                                modifier = Modifier
-                                    .size(FilterChipDefaults.IconSize),
+                                modifier = Modifier.size(FilterChipDefaults.IconSize),
                             )
                         },
-                        label = {
-                            Text(text = stringResource(MR.strings.pinned_sources))
-                        },
+                        label = { Text(text = stringResource(MR.strings.pinned_sources)) },
                     )
                 }
                 FilterChip(
@@ -116,33 +112,19 @@ fun GlobalSearchToolbar(
                         Icon(
                             imageVector = Icons.Outlined.DoneAll,
                             contentDescription = null,
-                            modifier = Modifier
-                                .size(FilterChipDefaults.IconSize),
+                            modifier = Modifier.size(FilterChipDefaults.IconSize),
                         )
                     },
-                    label = {
-                        Text(text = stringResource(MR.strings.all))
-                    },
+                    label = { Text(text = stringResource(MR.strings.all)) },
                 )
-
-                VerticalDivider()
             }
-
-            FilterChip(
-                selected = onlyShowHasResults,
-                onClick = { onToggleResults() },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.FilterList,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(FilterChipDefaults.IconSize),
-                    )
-                },
-                label = {
-                    Text(text = stringResource(MR.strings.has_results))
-                },
-            )
+            Spacer(modifier = Modifier.weight(1f))
+            IconButton(onClick = onToggleLayout) {
+                Icon(
+                    imageVector = if (showGrid) Icons.Outlined.ViewList else Icons.Outlined.GridView,
+                    contentDescription = if (showGrid) "List view" else "Grid view",
+                )
+            }
         }
 
         HorizontalDivider()

@@ -1,4 +1,21 @@
 package eu.kanade.presentation.browse
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.browse.components.GlobalSearchResultsGrid
+import eu.kanade.presentation.browse.components.GlobalSearchResultsList
+import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.GroupEntry
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,8 +29,6 @@ import androidx.compose.ui.Modifier
 import eu.kanade.domain.source.model.installedExtension
 import eu.kanade.presentation.browse.components.GlobalSearchCardRow
 import eu.kanade.presentation.browse.components.GlobalSearchErrorResultItem
-import eu.kanade.presentation.browse.components.GlobalSearchGroupToolbar
-import eu.kanade.presentation.browse.components.GlobalSearchGroupedList
 import eu.kanade.presentation.browse.components.GlobalSearchLoadingResultItem
 import eu.kanade.presentation.browse.components.GlobalSearchResultItem
 import eu.kanade.presentation.browse.components.GlobalSearchToolbar
@@ -23,8 +38,6 @@ import eu.kanade.tachiyomi.ui.browse.BulkFavoriteScreenModel
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.SearchItemResult
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.SearchScreenModel
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.SourceFilter
-import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.GroupSort
-import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.SearchGrouping
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import kotlinx.collections.immutable.ImmutableMap
 import tachiyomi.domain.manga.model.Manga
@@ -38,27 +51,18 @@ fun GlobalSearchScreen(
     onChangeSearchQuery: (String?) -> Unit,
     onSearch: (String) -> Unit,
     onChangeSearchFilter: (SourceFilter) -> Unit,
-    onToggleResults: () -> Unit,
-    getManga: @Composable (Manga) -> State<Manga>,
-    onClickSource: (Source) -> Unit,
     onClickItem: (Manga) -> Unit,
     onLongClickItem: (Manga) -> Unit,
     // KMK -->
     bulkFavoriteScreenModel: BulkFavoriteScreenModel,
     hasPinnedSources: Boolean,
-    onGroupSortChange: (GroupSort) -> Unit,
-    onRefreshChapters: () -> Unit,
-    onToggleRelevant: () -> Unit,
-    onRetryFailed: () -> Unit,
     // KMK <--
 ) {
-    // KMK -->
     val bulkFavoriteState by bulkFavoriteScreenModel.state.collectAsState()
-    // KMK <--
+    var showGrid by rememberSaveable { mutableStateOf(true) }
 
     Scaffold(
         topBar = { scrollBehavior ->
-            // KMK -->
             if (bulkFavoriteState.selectionMode) {
                 BulkSelectionToolbar(
                     selectedCount = bulkFavoriteState.selection.size,
@@ -66,20 +70,19 @@ fun GlobalSearchScreen(
                     onClickClearSelection = bulkFavoriteScreenModel::toggleSelectionMode,
                     onChangeCategoryClick = bulkFavoriteScreenModel::addFavorite,
                     onSelectAll = {
-                        state.filteredItems.values
+                        state.items.values
                             .filterIsInstance<SearchItemResult.Success>()
                             .flatMap { it.result }
                             .forEach { bulkFavoriteScreenModel.select(it) }
                     },
                     onReverseSelection = {
-                        state.filteredItems.values
+                        state.items.values
                             .filterIsInstance<SearchItemResult.Success>()
                             .flatMap { it.result }
                             .let { bulkFavoriteScreenModel.reverseSelection(it) }
                     },
                 )
             } else {
-                // KMK <--
                 GlobalSearchToolbar(
                     searchQuery = state.searchQuery,
                     progress = state.progress,
@@ -90,59 +93,65 @@ fun GlobalSearchScreen(
                     hideSourceFilter = false,
                     sourceFilter = state.sourceFilter,
                     onChangeSearchFilter = onChangeSearchFilter,
-                    onlyShowHasResults = state.onlyShowHasResults,
-                    onToggleResults = onToggleResults,
+                    showGrid = showGrid,
+                    onToggleLayout = { showGrid = !showGrid },
                     scrollBehavior = scrollBehavior,
-                    // KMK -->
                     toggleSelectionMode = bulkFavoriteScreenModel::toggleSelectionMode,
                     isRunning = bulkFavoriteState.isRunning,
                     hasPinnedSources = hasPinnedSources,
-                    // KMK <--
                 )
             }
         },
     ) { paddingValues ->
-        // KMK -->
-        Column(modifier = Modifier.padding(top = paddingValues.calculateTopPadding())) {
-            GlobalSearchGroupToolbar(
-                grouped = state.grouped,
-                sort = state.groupSort,
-                onSortChange = onGroupSortChange,
-                onRefresh = onRefreshChapters,
-                relevantOnly = state.relevantOnly,
-                onToggleRelevant = onToggleRelevant,
-                failedSources = state.items.filter { it.value is SearchItemResult.Error }.keys.toList(),
-                onRetryFailed = onRetryFailed,
-            )
-            val bottomPadding = PaddingValues(bottom = paddingValues.calculateBottomPadding())
-            if (state.grouped) {
-                GlobalSearchGroupedList(
-                    groups = SearchGrouping.group(
-                        state.filteredItems,
-                        state.searchedQuery.takeIf { state.relevantOnly },
+        val results = state.items.flatMap { (source, result) ->
+            (result as? SearchItemResult.Success)
+                ?.result
+                .orEmpty()
+                .map { manga -> GroupEntry(source, manga) }
+        }
+        val contentPadding = PaddingValues(
+            bottom = paddingValues.calculateBottomPadding() + 12.dp,
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = paddingValues.calculateTopPadding())
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF101D3D), Color(0xFF0A142D)),
                     ),
-                    sort = state.groupSort,
-                    contentPadding = bottomPadding,
-                    onClickItem = onClickItem,
-                    onClickFavorite = onLongClickItem,
-                )
-            } else {
-                // KMK <--
-                GlobalSearchContent(
-                    items = state.filteredItems,
-                    contentPadding = bottomPadding,
-                    getManga = getManga,
-                    onClickSource = onClickSource,
-                    onClickItem = onClickItem,
-                    onLongClickItem = onLongClickItem,
-                    // KMK -->
-                    selection = bulkFavoriteState.selection,
-                    // KMK <--
-                )
-                // KMK -->
+                ),
+        ) {
+            when {
+                results.isNotEmpty() && showGrid -> {
+                    GlobalSearchResultsGrid(
+                        entries = results,
+                        contentPadding = contentPadding,
+                        onClick = onClickItem,
+                        onLongClick = onLongClickItem,
+                    )
+                }
+                results.isNotEmpty() -> {
+                    GlobalSearchResultsList(
+                        entries = results,
+                        contentPadding = contentPadding,
+                        onClick = onClickItem,
+                        onLongClick = onLongClickItem,
+                    )
+                }
+                state.total > 0 && state.progress < state.total -> {
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                }
+                else -> {
+                    Text(
+                        text = stringResource(MR.strings.no_results_found),
+                        color = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
             }
         }
-        // KMK <--
     }
 }
 

@@ -11,7 +11,6 @@ import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.GroupSort
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.LastChapterTracker
-import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.SearchGrouping
 import eu.kanade.tachiyomi.ui.browse.source.trust.SourceTrust
 import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.persistentMapOf
@@ -139,22 +138,20 @@ abstract class SearchScreenModel(
         preferences.globalSearchGroupSort().set(sort)
     }
 
-    /** Fetches the latest chapter of every grouped entry, a few at a time. Failing sources are skipped. */
+    /** Fetches the latest chapter for every returned title on every selected source. */
     fun fetchLastChapters(force: Boolean = false) {
-        if (!state.value.grouped) return
-        val groups = SearchGrouping.group(
-            state.value.items,
-            state.value.searchedQuery.takeIf { state.value.relevantOnly },
-        )
-        for (entry in groups.flatMap { it.entries }) {
-            val key = LastChapterTracker.key(entry.source.id, entry.manga.url)
-            if (force) {
-                requestedChapterKeys.add(key)
-            } else if (!requestedChapterKeys.add(key)) {
-                continue
-            }
-            chapterScope.launch {
-                LastChapterTracker.refresh(entry.source, entry.manga, force)
+        for ((source, result) in state.value.items) {
+            if (result !is SearchItemResult.Success) continue
+            for (manga in result.result) {
+                val key = LastChapterTracker.key(source.id, manga.url)
+                if (force) {
+                    requestedChapterKeys.add(key)
+                } else if (!requestedChapterKeys.add(key)) {
+                    continue
+                }
+                chapterScope.launch {
+                    LastChapterTracker.refresh(source, manga, force)
+                }
             }
         }
     }
@@ -217,6 +214,7 @@ abstract class SearchScreenModel(
     }
 
     fun setSourceFilter(filter: SourceFilter) {
+        mutableState.update { it.copy(sourceFilter = filter) }
         preferences.globalSearchPinnedState().set(filter)
         search()
     }
