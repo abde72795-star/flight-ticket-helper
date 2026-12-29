@@ -162,7 +162,7 @@ private fun GlassMangaCard(
                     .fillMaxWidth()
                     .padding(6.dp)
                     .clip(RoundedCornerShape(11.dp))
-                    .background(Color(0xC832405C))
+                    .background(Color(0xA832405C))
                     .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(11.dp))
                     .padding(horizontal = 6.dp, vertical = 8.dp),
                 color = Color.White,
@@ -243,11 +243,7 @@ private fun SourceGlassLabel(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.10f))
-            .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 5.dp, vertical = 5.dp),
+        modifier = modifier.padding(vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
