@@ -67,7 +67,11 @@ object LastChapterTracker {
     suspend fun refresh(source: Source, manga: Manga, force: Boolean = false) {
         ensureLoaded()
         val key = key(source.id, manga.url)
-        if (!force && isFresh(_entries.value[key])) return
+        val cached = _entries.value[key]
+        // Keep successful chapter lists cached, but retry failed lookups on the next search.
+        // This also prevents a previous build's transient failures from remaining visible
+        // after the user updates the app.
+        if (!force && cached != null && !cached.failed && isFresh(cached)) return
 
         coroutineScope {
             val job = inFlight.getOrPut(key) {
