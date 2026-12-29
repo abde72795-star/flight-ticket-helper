@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.GroupSort
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.LastChapterTracker
+import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.SearchGrouping
 import eu.kanade.tachiyomi.ui.browse.source.trust.SourceTrust
 import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.persistentMapOf
@@ -125,6 +126,7 @@ abstract class SearchScreenModel(
                             .map { it.toDomainManga(source.id) }
                             .distinctBy { it.url }
                             .let { networkToLocalManga(it) }
+                            .let { SearchGrouping.filterRelevant(it, query) }
                         if (isActive) updateItem(source, SearchItemResult.Success(titles))
                     } catch (e: Exception) {
                         if (isActive) updateItem(source, SearchItemResult.Error(e))
@@ -140,10 +142,15 @@ abstract class SearchScreenModel(
 
     /** Fetches the latest chapter for every returned title on every selected source. */
     fun fetchLastChapters(force: Boolean = false) {
-        for ((source, result) in state.value.items) {
-            if (result !is SearchItemResult.Success) continue
-            for (manga in result.result) {
-                val key = LastChapterTracker.key(source.id, manga.url)
+        val matchingEntries = SearchGrouping.group(
+            state.value.items,
+            state.value.searchedQuery,
+        ).flatMap { it.entries }
+
+        for (entry in matchingEntries) {
+            val source = entry.source
+            val manga = entry.manga
+            val key = LastChapterTracker.key(source.id, manga.url)
                 if (force) {
                     requestedChapterKeys.add(key)
                 } else if (!requestedChapterKeys.add(key)) {
@@ -279,6 +286,7 @@ abstract class SearchScreenModel(
                             .map { it.toDomainManga(source.id) }
                             .distinctBy { it.url }
                             .let { networkToLocalManga(it) }
+                            .let { SearchGrouping.filterRelevant(it, query) }
 
                         if (isActive) {
                             updateItem(source, SearchItemResult.Success(titles))

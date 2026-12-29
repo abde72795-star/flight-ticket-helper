@@ -76,7 +76,7 @@ class GlobalSearchScreen(
             }
         } else {
             // KMK -->
-            androidx.compose.runtime.LaunchedEffect(state.progress, state.searchQuery) {
+            androidx.compose.runtime.LaunchedEffect(state.items, state.searchedQuery) {
                 screenModel.fetchLastChapters()
             }
             // KMK <--

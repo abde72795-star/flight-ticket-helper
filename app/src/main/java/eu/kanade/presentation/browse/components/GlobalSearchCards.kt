@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,15 +42,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.os.ConfigurationCompat
-import eu.kanade.domain.source.model.installedExtension
 import eu.kanade.presentation.manga.components.MangaCover
-import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.GroupEntry
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.LastChapterEntry
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.LastChapterTracker
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.asMangaCover
-import tachiyomi.domain.source.model.Source as DomainSource
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.plus
@@ -67,7 +65,7 @@ fun GlobalSearchResultsGrid(
     val displayLocale = ConfigurationCompat.getLocales(context.resources.configuration)[0] ?: Locale.getDefault()
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 108.dp),
+        columns = GridCells.Fixed(3),
         modifier = Modifier
             .fillMaxSize()
             .background(resultsBackground()),
@@ -138,14 +136,16 @@ private fun GlassMangaCard(
             .shadow(10.dp, shape)
             .clip(shape)
             .background(glassCardBrush())
-            .border(1.dp, Color.White.copy(alpha = 0.25f), shape)
+            .border(1.dp, Color.White.copy(alpha = 0.29f), shape)
+            .padding(4.dp)
+            .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(16.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         SourceGlassLabel(
-            sourceName = sourceAddonName(entry.source),
+            sourceName = entry.source.name,
             language = localizedLanguageName(entry.source.lang, displayLocale),
             modifier = Modifier.fillMaxWidth(),
         )
@@ -245,44 +245,38 @@ private fun SourceGlassLabel(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.12f))
+            .background(Color.White.copy(alpha = 0.10f))
             .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(12.dp))
             .padding(horizontal = 5.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        // The reference has the language first, then one source-name capsule.
+        // Do not repeat the extension/package name as a second heading.
         Text(
-            text = sourceName,
-            color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            text = language,
+            color = Color.White.copy(alpha = 0.86f),
+            fontSize = 10.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
-        Text(
-            text = language,
-            color = Color.White.copy(alpha = 0.82f),
-            fontSize = 10.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.13f))
-                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
-                .padding(horizontal = 7.dp, vertical = 4.dp),
+                .background(Color.White.copy(alpha = 0.14f))
+                .border(1.dp, Color.White.copy(alpha = 0.27f), RoundedCornerShape(50))
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.MenuBook,
                 contentDescription = null,
-                tint = Color.White.copy(alpha = 0.88f),
-                modifier = Modifier.size(12.dp),
+                tint = Color.White.copy(alpha = 0.90f),
+                modifier = Modifier.size(13.dp),
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = sourceName,
                 color = Color.White,
@@ -307,31 +301,32 @@ private fun LatestChapterGlassLabel(
         chapter.number != null -> stringResource(KMR.strings.kmk_latest_chapter, chapter.label)
         else -> chapter.label
     }
-    Text(
-        text = label,
+    Row(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(Color.White.copy(alpha = 0.13f))
-            .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 7.dp, vertical = 10.dp),
-        color = Color.White,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Medium,
-        textAlign = TextAlign.Center,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-    )
-}
-
-private fun sourceAddonName(source: Source): String {
-    val domainSource = DomainSource(
-        source.id,
-        "",
-        "",
-        supportsLatest = false,
-        isStub = false,
-    )
-    return domainSource.installedExtension?.name?.takeIf { it.isNotBlank() } ?: source.name
+            .border(1.dp, Color.White.copy(alpha = 0.27f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Icon(
+            imageVector = Icons.Outlined.Bookmark,
+            contentDescription = null,
+            tint = Color(0xFFE7C98E),
+            modifier = Modifier.size(15.dp),
+        )
+    }
 }
 
 private fun localizedLanguageName(languageCode: String, displayLocale: Locale): String {

@@ -26,14 +26,26 @@ object SearchGrouping {
         val titles = HashMap<String, String>()
         for ((source, result) in items) {
             if (result !is SearchItemResult.Success) continue
-            for (manga in result.result) {
-                if (tokens.isNotEmpty() && !isRelevant(tokens, manga.title)) continue
+            for (manga in filterRelevant(result.result, query)) {
                 val key = TitleNormalizer.normalize(manga.title).ifEmpty { manga.title }
                 groups.getOrPut(key) { mutableListOf() }.add(GroupEntry(source, manga))
                 titles.putIfAbsent(key, manga.title)
             }
         }
         return groups.map { (key, entries) -> SearchGroup(key, titles.getValue(key), entries) }
+    }
+
+    /**
+     * Remove unrelated items returned by sources that implement broad or imperfect search.
+     * Every normalized query token must occur in the result title.
+     */
+    fun filterRelevant(mangas: List<Manga>, query: String?): List<Manga> {
+        val tokens = query
+            ?.let { TitleNormalizer.normalize(it) }
+            ?.split(' ')
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        return if (tokens.isEmpty()) mangas else mangas.filter { isRelevant(tokens, it.title) }
     }
 
     /** A title is relevant when it contains every word of the query (accents/case/punctuation ignored). */

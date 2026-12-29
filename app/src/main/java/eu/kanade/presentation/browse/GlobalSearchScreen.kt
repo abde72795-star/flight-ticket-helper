@@ -104,7 +104,7 @@ fun GlobalSearchScreen(
             }
         },
     ) { paddingValues ->
-        val results = SearchGrouping.group(state.items).flatMap { it.entries }
+        val results = SearchGrouping.group(state.items, state.searchedQuery).flatMap { it.entries }
         val contentPadding = PaddingValues(
             bottom = paddingValues.calculateBottomPadding() + 12.dp,
         )

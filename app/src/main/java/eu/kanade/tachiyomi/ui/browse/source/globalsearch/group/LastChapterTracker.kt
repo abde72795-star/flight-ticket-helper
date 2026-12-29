@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.core.common.util.lang.awaitSingle
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
@@ -85,8 +86,34 @@ object LastChapterTracker {
     private suspend fun fetch(source: Source, manga: Manga, key: String) {
         val now = System.currentTimeMillis()
         val result = try {
-            val update = source.getMangaUpdate(manga.toSManga(), emptyList(), false, true)
-            val items = update.chapters.map { LastChapterResolver.Item(it.name, it.chapter_number) }
+            val sourceManga = manga.toSManga()
+            var modernFailure: Throwable? = null
+            val modernChapters = try {
+                source.getMangaUpdate(sourceManga, emptyList(), false, true).chapters
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                modernFailure = e
+                emptyList()
+            }
+
+            // Some older source adapters still implement the legacy chapter endpoint only.
+            // Use it as a fallback when the combined API fails or returns an empty page.
+            val chapters = if (modernChapters.isNotEmpty()) {
+                modernChapters
+            } else {
+                try {
+                    @Suppress("DEPRECATION")
+                    source.fetchChapterList(sourceManga).awaitSingle()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (legacyFailure: Throwable) {
+                    if (modernFailure != null) throw modernFailure
+                    throw legacyFailure
+                }
+            }
+
+            val items = chapters.map { LastChapterResolver.Item(it.name, it.chapter_number) }
             LastChapterEntry(LastChapterResolver.resolve(manga.title, items), items.size, now, failed = false)
         } catch (e: CancellationException) {
             throw e
