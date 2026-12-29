@@ -45,7 +45,14 @@ object SearchGrouping {
             ?.split(' ')
             ?.filter { it.isNotEmpty() }
             .orEmpty()
-        return if (tokens.isEmpty()) mangas else mangas.filter { isRelevant(tokens, it.title) }
+        return if (tokens.isEmpty()) {
+            mangas
+        } else {
+            // Search against the source title as well as a user's custom library title.
+            mangas.filter { manga ->
+                isRelevant(tokens, manga.ogTitle) || isRelevant(tokens, manga.title)
+            }
+        }
     }
 
     /** A title is relevant when it contains every word of the query (accents/case/punctuation ignored). */
