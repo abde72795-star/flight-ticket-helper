@@ -21,7 +21,6 @@ object SearchGrouping {
 
     /** Groups results whose normalized titles are identical. Source names stay on every entry. */
     fun group(items: Map<Source, SearchItemResult>, query: String? = null): List<SearchGroup> {
-        val tokens = query?.let(::searchTokens).orEmpty()
         val groups = LinkedHashMap<String, MutableList<GroupEntry>>()
         val titles = HashMap<String, String>()
         for ((source, result) in items) {
@@ -38,7 +37,7 @@ object SearchGrouping {
 
     /**
      * Remove unrelated items returned by sources that implement broad or imperfect search.
-     * Every normalized query token must occur in the result title.
+     * Accept small title variations, but require a meaningful overlap with the requested title.
      */
     fun filterRelevant(mangas: List<Manga>, query: String?): List<Manga> {
         val tokens = query?.let(::searchTokens).orEmpty()
