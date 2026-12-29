@@ -310,6 +310,12 @@ private fun LatestChapterGlassLabel(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Icon(
+            imageVector = Icons.Outlined.Bookmark,
+            contentDescription = null,
+            tint = Color(0xFFE7C98E),
+            modifier = Modifier.size(15.dp),
+        )
         Text(
             text = label,
             modifier = Modifier.weight(1f),
@@ -319,12 +325,6 @@ private fun LatestChapterGlassLabel(
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-        )
-        Icon(
-            imageVector = Icons.Outlined.Bookmark,
-            contentDescription = null,
-            tint = Color(0xFFE7C98E),
-            modifier = Modifier.size(15.dp),
         )
     }
 }
