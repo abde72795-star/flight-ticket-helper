@@ -211,7 +211,7 @@ private fun GlassMangaListCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SourceGlassLabel(
-                sourceName = sourceAddonName(entry.source),
+                sourceName = entry.source.name,
                 language = localizedLanguageName(entry.source.lang, displayLocale),
                 modifier = Modifier.fillMaxWidth(),
             )
