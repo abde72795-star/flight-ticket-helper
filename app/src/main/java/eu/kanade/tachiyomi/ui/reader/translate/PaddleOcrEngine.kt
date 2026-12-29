@@ -200,26 +200,34 @@ class PaddleOcrEngine(
         var quickKept = 0
         var rereads = 0
         // KMK <--
-        for (box in boxes.take(MAX_LINES)) {
-            // KMK -->
-            var (text, confidence) = if (cascade && !quickFirst) {
-                full?.let { recognise(it.first, bitmap, box, it.second) } ?: recognise(rec, bitmap, box, dictionary)
-            } else {
-                recognise(rec, bitmap, box, dictionary)
-            }
-            if (quickFirst) {
-                if (PaddleOcrMath.keepQuickReading(text, confidence, sensitivity)) {
-                    quickKept++
-                } else {
-                    full?.let {
-                        rereads++
-                        val again = recognise(it.first, bitmap, box, it.second)
-                        text = again.first
-                        confidence = again.second
-                    }
+        // KMK -->
+        // Lines are read side by side, as Ascent reads them; the full recogniser is loaded only between passes.
+        val picked = boxes.take(MAX_LINES)
+        val readings: List<Pair<String, Float>> = if (cascade && !quickFirst) {
+            val best = full
+            AscentLinePool.map(picked) { recognise(best?.first ?: rec, bitmap, it, best?.second ?: dictionary) }
+        } else {
+            val quick = AscentLinePool.map(picked) { recognise(rec, bitmap, it, dictionary) }
+            val unsure = if (quickFirst) {
+                picked.indices.filterNot {
+                    PaddleOcrMath.keepQuickReading(quick[it].first, quick[it].second, sensitivity)
                 }
+            } else {
+                emptyList()
             }
-            // KMK <--
+            if (quickFirst) quickKept = picked.size - unsure.size
+            val better = if (unsure.isEmpty()) null else full
+            if (better == null) {
+                quick
+            } else {
+                rereads = unsure.size
+                val again = AscentLinePool.map(unsure) { recognise(better.first, bitmap, picked[it], better.second) }
+                quick.toMutableList().also { merged -> unsure.forEachIndexed { i, at -> merged[at] = again[i] } }
+            }
+        }
+        // KMK <--
+        for ((box, reading) in picked.zip(readings)) {
+            val (text, confidence) = reading // KMK
             val clean = text.trim()
             if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) continue
             // KMK -->
@@ -312,8 +320,11 @@ class PaddleOcrEngine(
                         .toList()
                     val recogniserStarted = SystemClock.elapsedRealtime()
                     val lines = ArrayList<TextBlock>(uncovered.size)
-                    for (box in uncovered) {
-                        val (text, confidence) = recognise(rec, bitmap, box, dictionary)
+                    // KMK -->
+                    val readings = AscentLinePool.map(uncovered) { recognise(rec, bitmap, it, dictionary) }
+                    for ((box, reading) in uncovered.zip(readings)) {
+                        val (text, confidence) = reading
+                        // KMK <--
                         val clean = text.trim()
                         if (clean.isEmpty() || clean.none { it.isLetterOrDigit() }) continue
                         val outline = outlineOf(box) // KMK
@@ -781,14 +792,16 @@ class PaddleOcrEngine(
         val created = try {
             OrtSession.SessionOptions().use { options ->
                 val cpuThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-                options.setIntraOpNumThreads(cpuThreads)
+                // KMK --> Lines are read side by side, so a recogniser run takes one thread (Ascent's b2k).
+                val detector = PaddleOcrMath.isDetectorSession(repo, detectorRepository(), modelPath)
+                options.setIntraOpNumThreads(if (detector) cpuThreads else 1)
+                // KMK <--
                 options.setInterOpNumThreads(1)
                 options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
                 // KMK --> Ascent's session settings (b2k).
                 options.addConfigEntry("mlas.disable_kleidiai", "1")
                 options.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
                 options.setSessionLogLevel(OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR)
-                val detector = PaddleOcrMath.isDetectorSession(repo, detectorRepository(), modelPath)
                 options.setCPUArenaAllocator(!detector)
                 options.setMemoryPatternOptimization(detector && !weakDevice)
                 // KMK <--
@@ -817,7 +830,9 @@ class PaddleOcrEngine(
         val isDetector = PaddleOcrMath.isDetectorSession(repo, detectorRepository(), modelPath)
         if (isDetector) detectorSessionKey = key
         sessions[key] = created
-        while (sessions.size > 2) {
+        // KMK: the detector, the quick recogniser and the full one stay together; with two, loading the full
+        // one closed the quick one and the next page had to load it again.
+        while (sessions.size > MAX_SESSIONS) {
             val victim = sessions.keys.firstOrNull { it != detectorSessionKey && it != key }
                 ?: sessions.keys.firstOrNull { it != detectorSessionKey }
                 ?: break
@@ -943,6 +958,7 @@ class PaddleOcrEngine(
         internal fun shouldReleaseForTrimMemory(): Boolean =
             SystemClock.elapsedRealtime() - lastSessionUseAtMs > 30_000L
 
+        private const val MAX_SESSIONS = 3 // KMK
         const val MIN_MODEL_BYTES = 1_024L
         const val MIN_DICTIONARY_ENTRIES = 16
         const val DET_MAX_SIDE = 1280
