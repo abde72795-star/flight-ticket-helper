@@ -151,14 +151,13 @@ abstract class SearchScreenModel(
             val source = entry.source
             val manga = entry.manga
             val key = LastChapterTracker.key(source.id, manga.url)
-                if (force) {
-                    requestedChapterKeys.add(key)
-                } else if (!requestedChapterKeys.add(key)) {
-                    continue
-                }
-                chapterScope.launch {
-                    LastChapterTracker.refresh(source, manga, force)
-                }
+            if (force) {
+                requestedChapterKeys.add(key)
+            } else if (!requestedChapterKeys.add(key)) {
+                continue
+            }
+            chapterScope.launch {
+                LastChapterTracker.refresh(source, manga, force)
             }
         }
     }
