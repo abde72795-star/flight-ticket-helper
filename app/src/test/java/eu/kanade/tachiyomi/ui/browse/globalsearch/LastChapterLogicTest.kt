@@ -53,6 +53,13 @@ class LastChapterLogicTest {
     }
 
     @Test
+    fun `short single word searches remain filtered`() {
+        val tokens = TitleNormalizer.normalize("X").split(' ').filter { it.isNotEmpty() }
+        SearchGrouping.isRelevant(tokens, "X") shouldBe true
+        SearchGrouping.isRelevant(tokens, "After Being Reborn") shouldBe false
+    }
+
+    @Test
     fun `search results discard unrelated titles returned by a source`() {
         val matching = Manga.create().copy(
             id = 1L,

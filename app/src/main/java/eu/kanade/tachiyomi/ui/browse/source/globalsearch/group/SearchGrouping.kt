@@ -57,7 +57,7 @@ object SearchGrouping {
      * still need a clear majority of the query's meaningful words.
      */
     fun isRelevant(queryTokens: List<String>, title: String): Boolean {
-        val query = queryTokens.map(::normalizeSearchWord).filter { it.length > 1 }.distinct()
+        val query = queryTokens.map(::normalizeSearchWord).filter { it != "s" }.distinct()
         if (query.isEmpty()) return true
 
         val titleWords = searchTokens(title).toSet()
@@ -71,11 +71,15 @@ object SearchGrouping {
     }
 
     private fun searchTokens(value: String): List<String> {
-        return TitleNormalizer.normalize(value)
+        val tokens = TitleNormalizer.normalize(value)
             .split(' ')
-            .filter { it.length > 1 }
+            .filter { it.isNotEmpty() }
             .map(::normalizeSearchWord)
-            .distinct()
+        // TitleNormalizer separates apostrophe possessives ("Goblin's" -> "goblin s").
+        // Ignore only that standalone possessive marker; keep meaningful one-letter titles.
+        return tokens.filterIndexed { index, token ->
+            token != "s" || index == 0 || index == tokens.lastIndex
+        }.distinct()
     }
 
     /** Normalize simple English past-tense endings without conflating broader word stems. */
