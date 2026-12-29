@@ -356,10 +356,14 @@ internal object AscentDetection {
         val hx = bx / height * grow
         val hy = by / height * grow
         return doubleArrayOf(
-            q[0] - wx - hx, q[1] - wy - hy,
-            q[2] + wx - hx, q[3] + wy - hy,
-            q[4] + wx + hx, q[5] + wy + hy,
-            q[6] - wx + hx, q[7] - wy + hy,
+            q[0] - wx - hx,
+            q[1] - wy - hy,
+            q[2] + wx - hx,
+            q[3] + wy - hy,
+            q[4] + wx + hx,
+            q[5] + wy + hy,
+            q[6] - wx + hx,
+            q[7] - wy + hy,
         )
     }
 }
