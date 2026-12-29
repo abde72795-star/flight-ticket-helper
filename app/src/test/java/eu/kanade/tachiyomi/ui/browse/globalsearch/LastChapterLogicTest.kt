@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.ui.browse.source.globalsearch.group.TitleNormalizer
 import eu.kanade.tachiyomi.ui.browse.source.trust.SourceTrust
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.manga.model.Manga
 
 // KMK -->
 class LastChapterLogicTest {
@@ -41,6 +42,23 @@ class LastChapterLogicTest {
         val tokens = listOf("solo", "leveling")
         SearchGrouping.isRelevant(tokens, "Solo Leveling: Ragnarok") shouldBe true
         SearchGrouping.isRelevant(tokens, "Solo Max-Level Newbie") shouldBe false
+    }
+
+    @Test
+    fun `search results discard unrelated titles returned by a source`() {
+        val matching = Manga.create().copy(
+            id = 1L,
+            ogTitle = "Goblin's Ascent: From Goblin to God",
+        )
+        val unrelated = Manga.create().copy(
+            id = 2L,
+            ogTitle = "A Flowery Path for a Devastated",
+        )
+
+        SearchGrouping.filterRelevant(
+            listOf(matching, unrelated),
+            "Goblin's Ascent",
+        ) shouldBe listOf(matching)
     }
 
     @Test
