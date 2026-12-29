@@ -846,7 +846,7 @@ object PageTranslationService {
             "ocr-pipeline=multiscript-union-post-group-filter-per-row-direction-v6-thin-stroke-confidence-retry",
             // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
             // from their stored (incomplete) text.
-            "ocr-reading=ascent-levels-v17-one-pass",
+            "ocr-reading=ascent-levels-v16-tilted-lines",
             "translation-quality=arabic-script-gate-v2-usable-fallback",
             "translation-scheduling=progressive-400-700-700-context-v4",
         ).joinToString("|")
@@ -1093,12 +1093,23 @@ object PageTranslationService {
                             val read = withContext(autoDiagnostics + modelDiagnostics + DetectionLevel(readLevel) + ScriptVoteScope(seriesId)) {
                                 // KMK
                                 // Region-first: a quick detector finds where lettering is, then each region is cropped,
-                                // enlarged and read alone, as a hand-drawn selection is. The page is read whole when the
-                                // locator finds nothing or its model is unavailable.
-                                // KMK: below the careful level the page is read as Ascent reads it, in strips with one
-                                // detection pass each. Reading by regions runs the detector again for every balloon, so it
-                                // is left to the careful level. The retranslate button reads the whole page exhaustively.
-                                val skipRegions = !accurateRetranslate && readingMode != null && readLevel < OCR_LEVEL_ACCURATE
+                                // enlarged and read alone, as a hand-drawn selection is. The whole-page pass is kept for
+                                // the exhaustive retranslate button and for when the locator finds nothing.
+                                // KMK: every engine reads by regions, not only Auto. The locator is a detector, never a
+                                // second recogniser; the chosen engine still does all the reading. If the locator model
+                                // is unavailable the page is read whole, as before.
+                                // KMK: the quick levels read the page in strips (one detection pass); regions are for the
+                                // careful level and manual engines, where the locator's extra pass is worth its time.
+                                // KMK: like a hand-drawn selection, careful and balanced (when PP-OCR does the first reading) and the
+                                // retranslate button read by regions; only the fastest level, and balanced behind ML Kit, skip them.
+                                val skipRegions = !accurateRetranslate && readingMode != null &&
+                                    (
+                                        readLevel < 1 || (
+                                            readLevel < OCR_LEVEL_ACCURATE &&
+                                                readEngine !== paddleOcr &&
+                                                readEngine !== paddleTinyQuickOcr
+                                            )
+                                        )
                                 val sureThreshold = if (accurateRetranslate) 2.0f else readingMode?.sure ?: if (readLevel >= OCR_LEVEL_ACCURATE) 0.97f else 0.85f
                                 val byRegions = if (skipRegions) {
                                     null
@@ -2307,9 +2318,7 @@ object PageTranslationService {
         // FASTEST is one pass. Balanced and careful reread uncertain local OCR; Tiny Quick escalates
         // to the full V6 recogniser instead of repeating the lightweight detector.
         if (level == OCR_LEVEL_FAST) return firstRaw
-        // KMK: a doubtful whole page is read again only at the careful level; below it recoverRegions reads just
-        // the doubtful lines again, and reading everything twice or three times was most of the waiting.
-        val retryUncertain = level >= OCR_LEVEL_ACCURATE
+        val retryUncertain = level >= 1
         val retryEngine = if (engine === paddleTinyQuickOcr) {
             if (OcrLanguageProfiles.prefersManga(source, firstRaw)) paddleMangaOcr else paddleOcr
         } else {
