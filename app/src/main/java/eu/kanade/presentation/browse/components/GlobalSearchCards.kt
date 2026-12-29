@@ -4,6 +4,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import coil3.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.draw.blur
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.matchParentSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -152,29 +162,62 @@ private fun GlassMangaCard(
         Box(modifier = Modifier.fillMaxWidth()) {
             MangaCover.Book(
                 data = entry.manga.asMangaCover(),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().aspectRatio(0.55f),
                 shape = RoundedCornerShape(13.dp),
             )
-            Text(
-                text = entry.manga.title,
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(Color(0xA832405C))
-                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(11.dp))
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                color = Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
+                    .padding(horizontal = 5.dp, vertical = 6.dp)
+                    .height(82.dp)
+                    .clip(MangaTitleGlassShape),
+            ) {
+                // Reuse the cover image, softly blurred behind a translucent glass tint.
+                AsyncImage(
+                    model = entry.manga.asMangaCover(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .blur(15.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xA84A5B78),
+                                    Color(0xC52B3A56),
+                                ),
+                            ),
+                        )
+                        .border(
+                            1.dp,
+                            Color.White.copy(alpha = 0.42f),
+                            MangaTitleGlassShape,
+                        ),
+                )
+                Text(
+                    text = entry.manga.title,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    color = Color(0xFFFFF7E9),
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         LatestChapterGlassLabel(
             entry = latest,
+            isFavorite = entry.manga.favorite,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -230,6 +273,7 @@ private fun GlassMangaListCard(
             )
             LatestChapterGlassLabel(
                 entry = latest,
+                isFavorite = entry.manga.favorite,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -251,8 +295,8 @@ private fun SourceGlassLabel(
         // Do not repeat the extension/package name as a second heading.
         Text(
             text = language,
-            color = Color.White.copy(alpha = 0.86f),
-            fontSize = 10.sp,
+            color = Color(0xFFE9DCC6),
+            fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
@@ -262,23 +306,26 @@ private fun SourceGlassLabel(
                 .clip(RoundedCornerShape(50))
                 .background(Color.White.copy(alpha = 0.14f))
                 .border(1.dp, Color.White.copy(alpha = 0.27f), RoundedCornerShape(50))
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+                .padding(horizontal = 8.dp, vertical = 5.dp)
+                .widthIn(max = 138.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.MenuBook,
                 contentDescription = null,
-                tint = Color.White.copy(alpha = 0.90f),
-                modifier = Modifier.size(13.dp),
+                tint = Color(0xFFE9DCC6),
+                modifier = Modifier.size(14.dp),
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = sourceName,
-                color = Color.White,
+                modifier = Modifier.weight(1f),
+                color = Color(0xFFF0E4D0),
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                maxLines = 2,
+                softWrap = true,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -288,6 +335,7 @@ private fun SourceGlassLabel(
 @Composable
 private fun LatestChapterGlassLabel(
     entry: LastChapterEntry?,
+    isFavorite: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val chapter = entry?.chapter
@@ -306,23 +354,47 @@ private fun LatestChapterGlassLabel(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = Icons.Outlined.Bookmark,
-            contentDescription = null,
-            tint = Color(0xFFE7C98E),
-            modifier = Modifier.size(15.dp),
-        )
+        if (isFavorite) {
+            Icon(
+                imageVector = Icons.Outlined.Bookmark,
+                contentDescription = null,
+                tint = Color(0xFFE7C98E),
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+        }
         Text(
             text = label,
             modifier = Modifier.weight(1f),
-            color = Color.White,
-            fontSize = 11.sp,
+            color = Color(0xFFF3EBDD),
+            fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+private val MangaTitleGlassShape: Shape = GenericShape { size, _ ->
+    val width = size.width
+    val height = size.height
+    moveTo(0f, height * 0.24f)
+    cubicTo(
+        width * 0.18f, height * 0.10f,
+        width * 0.48f, height * 0.02f,
+        width * 0.70f, height * 0.09f,
+    )
+    cubicTo(
+        width * 0.84f, height * 0.14f,
+        width * 0.91f, height * 0.10f,
+        width, height * 0.03f,
+    )
+    lineTo(width, height * 0.86f)
+    quadraticTo(width, height, width * 0.88f, height)
+    lineTo(width * 0.12f, height)
+    quadraticTo(0f, height, 0f, height * 0.84f)
+    close()
 }
 
 private fun localizedLanguageName(languageCode: String, displayLocale: Locale): String {
