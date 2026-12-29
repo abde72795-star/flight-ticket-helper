@@ -2,7 +2,10 @@ import mihon.buildlogic.Config
 import mihon.buildlogic.getBuildTime
 import mihon.buildlogic.getCommitCount
 import mihon.buildlogic.getGitSha
+import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.URL
+import org.gradle.api.GradleException
 
 plugins {
     id("mihon.android.application")
@@ -49,15 +52,53 @@ val downloadBundledTranslationFonts = tasks.register("downloadBundledTranslation
         licensesDir.mkdirs()
         fun fetch(url: String, destination: File) {
             if (destination.isFile && destination.length() > 1024L) return
-            val connection = URL(url).openConnection()
-            connection.connectTimeout = 20_000
-            connection.readTimeout = 45_000
+
             val temporary = File(destination.parentFile, destination.name + ".part")
-            destination.delete()
-            temporary.delete()
-            connection.getInputStream().use { input -> temporary.outputStream().use { input.copyTo(it) } }
-            check(temporary.length() > 1024L) { "Downloaded font asset is empty: $url" }
-            check(temporary.renameTo(destination)) { "Could not save font asset: ${destination.name}" }
+            val maxAttempts = 4
+            for (attempt in 1..maxAttempts) {
+                val connection = URL(url).openConnection() as HttpURLConnection
+                try {
+                    connection.connectTimeout = 20_000
+                    connection.readTimeout = 45_000
+                    connection.instanceFollowRedirects = true
+                    connection.setRequestProperty("User-Agent", "Shinpo-Android-CI/1.0")
+                    connection.setRequestProperty("Accept", "application/octet-stream")
+                    val responseCode = connection.responseCode
+                    if (responseCode !in 200..299) {
+                        val message = "HTTP $responseCode while downloading build asset: $url"
+                        if (responseCode == 408 || responseCode == 429 || responseCode in 500..599) {
+                            throw IOException(message)
+                        }
+                        throw GradleException(message)
+                    }
+                    temporary.delete()
+                    connection.inputStream.use { input ->
+                        temporary.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (temporary.length() <= 1024L) {
+                        throw IOException("Downloaded build asset is empty or truncated: $url")
+                    }
+                    if (!temporary.renameTo(destination)) {
+                        throw GradleException("Could not save build asset: ${destination.name}")
+                    }
+                    return
+                } catch (error: IOException) {
+                    temporary.delete()
+                    if (attempt == maxAttempts) {
+                        throw GradleException("Failed to download build asset after $maxAttempts attempts: $url", error)
+                    }
+                    val delayMs = (2_000L shl (attempt - 1)).coerceAtMost(15_000L)
+                    logger.warn("Temporary download failure for ${destination.name} (attempt $attempt/$maxAttempts): ${error.message}. Retrying in ${delayMs}ms.")
+                    try {
+                        Thread.sleep(delayMs)
+                    } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw GradleException("Interrupted while downloading build asset: $url", interrupted)
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+            }
         }
         bundledTranslationFontFiles.forEach { (name, url) -> fetch(url, File(fontsDir, name)) }
         translationFontLicenses.forEach { family ->
