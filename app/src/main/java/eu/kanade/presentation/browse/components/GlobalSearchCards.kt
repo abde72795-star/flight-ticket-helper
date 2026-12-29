@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import coil3.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.shape.GenericShape
-import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.layout.widthIn
@@ -34,7 +33,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
