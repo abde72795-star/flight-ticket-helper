@@ -41,6 +41,7 @@ class LastChapterLogicTest {
     fun `relevance keeps cross-source title variants and rejects unrelated titles`() {
         val query = TitleNormalizer.normalize("Maxed Out Leveling").split(' ').filter { it.isNotEmpty() }
         SearchGrouping.isRelevant(query, "Leveling Beyond the Max") shouldBe true
+        SearchGrouping.isRelevant(query, "Maxed Out Newbie") shouldBe false
         SearchGrouping.isRelevant(query, "A Ghostly Song") shouldBe false
         SearchGrouping.isRelevant(query, "After the Insomnia Was Cured") shouldBe false
     }

@@ -67,7 +67,9 @@ object SearchGrouping {
             2 -> 2
             else -> maxOf(2, kotlin.math.ceil(query.size * 0.6).toInt())
         }
-        return matched >= required
+        val longestTokens = query.filter { it.length == query.maxOf(String::length) }
+        val hasDistinctiveAnchor = query.size < 3 || longestTokens.any { it in titleWords }
+        return matched >= required && hasDistinctiveAnchor
     }
 
     private fun searchTokens(value: String): List<String> {
