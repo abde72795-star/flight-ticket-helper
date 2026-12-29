@@ -335,9 +335,23 @@ private fun localizedLanguageName(languageCode: String, displayLocale: Locale): 
         "zh-TW" -> "zh-Hant"
         else -> languageCode
     }
-    return Locale.forLanguageTag(normalizedTag)
-        .getDisplayLanguage(displayLocale)
-        .replaceFirstChar { it.titlecase(displayLocale) }
+    val sourceLanguage = Locale.forLanguageTag(normalizedTag).language
+    if (displayLocale.language == "ar") {
+        return when (sourceLanguage) {
+            "ar" -> "عربي"
+            "en" -> "إنجليزي"
+            else -> Locale.forLanguageTag(normalizedTag)
+                .getDisplayLanguage(displayLocale)
+                .replaceFirstChar { it.titlecase(displayLocale) }
+        }
+    }
+    return when (sourceLanguage) {
+        "ar" -> "Arabic"
+        "en" -> "English"
+        else -> Locale.forLanguageTag(normalizedTag)
+            .getDisplayLanguage(displayLocale)
+            .replaceFirstChar { it.titlecase(displayLocale) }
+    }
 }
 
 private fun resultsBackground(): Brush = Brush.verticalGradient(
