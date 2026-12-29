@@ -204,13 +204,3 @@ jobs:
         with:
           name: mapping-${{ github.sha }}
           path: app/build/outputs/mapping/preview
-
-      - name: Publish APK as a release for this branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="exp-ai-tools-run${GITHUB_RUN_NUMBER}"
-          gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
-          gh release create "$tag" ./*.apk --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
-            --title "Experimental build: AI translation, fonts, floating window, chapter gaps" \
-            --notes "Built from commit $GITHUB_SHA. Experimental, not tested on a device."
