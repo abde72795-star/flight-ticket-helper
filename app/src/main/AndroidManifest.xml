@@ -658,6 +658,13 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- KMK --> <!-- Decodes pages to be translated apart from the app, after Ascent's DecodeService. -->
+        <service
+            android:name=".ui.reader.translate.AscentDecodeService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":decode" />
+
         <service
             android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
             android:enabled="false"

@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
+import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.CancellationException
@@ -7,14 +8,13 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
@@ -24,49 +24,44 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Two-page sliding reserve. A newly selected page cancels the previous reserve immediately; workers
- * pull the next page as soon as either page finishes, rather than waiting at fixed pair barriers.
- * The visible page is translated by its holder and always wins the shared PageOrder priority gate.
+ * Reads ahead of the reader the way Ascent's PageTranslation.translateAhead does: the next [AHEAD_PAGES] pages,
+ * and [NEXT_CHAPTER_PAGES] of the next chapter once those reach it. One pass runs at a time. A new page does not
+ * cancel the page being read; the pass ends after it and starts again from where the reader now is.
  */
 class TranslationLookahead(
     private val scope: CoroutineScope,
     private val preload: suspend (ReaderChapter) -> Unit,
 ) {
-    private data class Request(val page: ReaderPage, val next: ReaderChapter?)
-    private class Target(val chapter: ReaderChapter, val page: ReaderPage, val index: Int)
+    private class Request(val page: ReaderPage, val next: ReaderChapter?)
+    private data class Key(val chapterId: Long?, val index: Int)
+    private class Target(val chapter: ReaderChapter, val page: ReaderPage, val index: Int) {
+        val key get() = Key(chapter.chapter.id, index)
+    }
 
     private val requests = Channel<Request>(Channel.CONFLATED)
+    private val latest = MutableStateFlow<Request?>(null)
     private val visible = MutableStateFlow(true)
     private val preferences: TranslationPreferences by injectLazy()
-    private val readStrongly = ConcurrentHashMap.newKeySet<Pair<Long?, Int>>()
+    private val readStrongly = ConcurrentHashMap.newKeySet<Key>()
 
-    @Volatile
-    private var latestRequest: Request? = null
+    // KMK --> Ascent's PageRetries: what failed is tried again after a wait, and left alone once out of tries.
+    private val retries = AscentPageRetries<Key>()
+    private val failed = ConcurrentHashMap.newKeySet<Key>()
+    private val givenUp = ConcurrentHashMap.newKeySet<Key>()
+    // KMK <--
 
     @Volatile
     private var activeJob: Job? = null
 
-    // KMK -->
-    /** The chapter the running reserve reads and the last page index it has handed out so far. */
-    @Volatile
-    private var frontierChapterId: Long? = null
-
-    @Volatile
-    private var frontier = -1
-    // KMK <--
-
     init {
         scope.launch {
             for (request in requests) {
-                activeJob?.cancelAndJoin()
-                if (visible.value) {
-                    activeJob = launch(Dispatchers.IO) { process(request) }
-                } else {
-                    activeJob = launch(Dispatchers.IO) {
-                        visible.first { it }
-                        process(request)
-                    }
+                val job = launch(Dispatchers.IO) {
+                    visible.first { it }
+                    process(request)
                 }
+                activeJob = job
+                job.join()
             }
         }
     }
@@ -77,131 +72,114 @@ class TranslationLookahead(
         if (!value) {
             activeJob?.cancel()
         } else if (activeJob?.isActive != true) {
-            latestRequest?.let { requests.trySend(it) }
+            latest.value?.let { requests.trySend(it) }
         }
     }
 
     fun onPageSelected(page: ReaderPage, next: ReaderChapter?) {
         PageOrder.moveTo(page.chapter.chapter.id, page.index, next?.chapter?.id)
         val request = Request(page, next)
-        // KMK -->
-        // Turning to a page the running reserve has already reached (or is reading) changes only the priorities
-        // above; stopping it would throw away the page being read and start the chapter again. The reserve keeps
-        // going to the end of the chapter and then the next chapter's first page.
-        val running = activeJob?.isActive == true &&
-            frontierChapterId == page.chapter.chapter.id &&
-            page.index >= (latestRequest?.page?.index ?: Int.MAX_VALUE) &&
-            page.index <= frontier
-        latestRequest = request
-        if (running) return
-        // KMK <--
-        // Do not wait for a full page, a pair, or an old chapter to finish.
-        activeJob?.cancel()
+        latest.value = request
         requests.trySend(request)
     }
 
-    private suspend fun process(request: Request) = coroutineScope {
-        visible.first { it }
-        if (!preferences.enabled().get()) return@coroutineScope
+    private fun stale(request: Request) = latest.value !== request
 
+    private suspend fun process(request: Request) {
+        if (!preferences.enabled().get()) return
         val current = request.page.chapter
-        val pages = current.pages ?: return@coroutineScope
-        // KMK -->
-        frontierChapterId = current.chapter.id
-        frontier = request.page.index
-        // KMK <--
+        val pages = current.pages ?: return
         val mode = OcrScheduleMode.fromId(preferences.ocrScheduleMode().get())
-        val work = Channel<Target>() // Rendezvous: never queue a third decoded-page job behind the visible page.
-
-        val producer = launch {
-            try {
-                // The open page belongs to the foreground holder; background workers start immediately after it.
-                for (index in request.page.index + 1 until pages.size) {
-                    currentCoroutineContext().ensureActive()
-                    visible.first { it }
-                    frontier = index // KMK
-                    load(current, index, inNext = false)?.let { work.send(it) }
-                }
-                val next = request.next
-                if (next != null) {
-                    preload(next)
-                    if (next.state is ReaderChapter.State.Loading) {
-                        val state = withTimeoutOrNull(CHAPTER_LOAD_TIMEOUT_MS) {
-                            next.stateFlow.first {
-                                it is ReaderChapter.State.Loaded || it is ReaderChapter.State.Error
-                            }
-                        }
-                        if (state !is ReaderChapter.State.Loaded) return@launch
-                    }
-                    if (next.state is ReaderChapter.State.Loaded) {
-                        load(next, 0, inNext = true)?.let { work.send(it) }
-                    }
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                logcat(LogPriority.WARN, error) { "Could not fill the next-page translation reserve" }
-            } finally {
-                work.close()
+        // The chapter mode keeps reading to the end of the chapter; the others keep Ascent's window.
+        val reach = if (mode == OcrScheduleMode.FAST_CHAPTER) pages.size else AHEAD_PAGES
+        val from = request.page.index
+        val here = (from + 1..minOf(pages.lastIndex, from + reach)).map { Target(current, pages[it], it) }
+        try {
+            if (!translateInOrder(here, request, mode)) return
+            var window = here
+            val next = request.next
+            if (next != null && from + reach >= pages.lastIndex && loaded(next, request)) {
+                val ahead = next.pages.orEmpty().take(NEXT_CHAPTER_PAGES)
+                    .mapIndexed { index, page -> Target(next, page, index) }
+                window = here + ahead
+                if (!translateInOrder(ahead, request, mode)) return
             }
+            retryFailed(window, request)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            logcat(LogPriority.WARN, error) { "Could not fill the next-page translation reserve" }
         }
-
-        repeat(WINDOW_PAGES) {
-            launch(Dispatchers.IO) {
-                // KMK --> Failed pages are tried again once the others have been read.
-                val retries = AscentPageRetries<Target>()
-                val failed = ArrayDeque<Target>()
-                // KMK <--
-                for (target in work) {
-                    currentCoroutineContext().ensureActive()
-                    visible.first { it }
-                    val quick = when (mode) {
-                        OcrScheduleMode.HYBRID_LOOKAHEAD -> true
-                        OcrScheduleMode.SEQUENTIAL, OcrScheduleMode.FAST_CHAPTER ->
-                            target.index < QUICK_PAGES
-                    }
-                    val firstLevel = if (quick) preferences.scoutLevel().get().coerceIn(QUICK_LEVEL, 1) else ACCURATE_LEVEL
-                    val first = read(target, firstLevel, final = !quick, quick = quick)
-                    val key = target.chapter.chapter.id to target.index
-
-                    // A quick miss is only a scout result. Retry that page accurately, not the whole chapter.
-                    var last = first // KMK
-                    if (quick && !first.blank && first.found != true && key !in readStrongly) {
-                        val accurate = read(target, ACCURATE_LEVEL, final = true, quick = false)
-                        last = accurate // KMK
-                        if (accurate.found != null) readStrongly.add(key)
-                    } else if (!quick && first.found != null) {
-                        readStrongly.add(key)
-                    }
-                    // KMK -->
-                    if (last.failed) {
-                        retries.failed(target)
-                        failed.addLast(target)
-                    }
-                    // KMK <--
-                }
-                // KMK -->
-                while (failed.isNotEmpty()) {
-                    val target = failed.removeFirst()
-                    val wait = retries.waitBeforeRetry(target) ?: continue
-                    delay(wait)
-                    visible.first { it }
-                    if (!retries.take(target)) {
-                        failed.addLast(target)
-                        continue
-                    }
-                    if (read(target, ACCURATE_LEVEL, final = true, quick = false).failed) {
-                        retries.failed(target)
-                        failed.addLast(target)
-                    } else {
-                        retries.loaded(target)
-                    }
-                }
-                // KMK <--
-            }
-        }
-        producer.join()
     }
+
+    /** False once the reader has moved on, so the pass must start again. */
+    private suspend fun translateInOrder(targets: List<Target>, request: Request, mode: OcrScheduleMode): Boolean {
+        // Every missing page is asked for at once, so a slow one does not hold back the rest.
+        targets.forEach { it.page.chapter.pageLoader?.loadAhead(it.page) }
+        for (target in targets) {
+            visible.first { it }
+            if (stale(request)) return false
+            val key = target.key
+            if (key in givenUp || key in failed) continue
+            if (arrives(target.page, request)) translate(target, mode)
+        }
+        return !stale(request)
+    }
+
+    private suspend fun translate(target: Target, mode: OcrScheduleMode) {
+        val quick = when (mode) {
+            OcrScheduleMode.HYBRID_LOOKAHEAD -> true
+            OcrScheduleMode.SEQUENTIAL, OcrScheduleMode.FAST_CHAPTER -> target.index < QUICK_PAGES
+        }
+        val firstLevel = if (quick) preferences.scoutLevel().get().coerceIn(QUICK_LEVEL, 1) else ACCURATE_LEVEL
+        val first = read(target, firstLevel, final = !quick, quick = quick)
+        val key = target.key
+
+        // A quick miss is only a scout result. Retry that page accurately, not the whole chapter.
+        var last = first // KMK
+        if (quick && !first.blank && first.found != true && key !in readStrongly) {
+            val accurate = read(target, ACCURATE_LEVEL, final = true, quick = false)
+            last = accurate // KMK
+            if (accurate.found != null) readStrongly.add(key)
+        } else if (!quick && first.found != null) {
+            readStrongly.add(key)
+        }
+        // KMK -->
+        if (last.failed) {
+            retries.failed(key)
+            failed.add(key)
+        }
+        // KMK <--
+    }
+
+    // KMK --> Failed pages are tried again once the others have been read.
+    private suspend fun retryFailed(window: List<Target>, request: Request) {
+        val waiting = ArrayDeque(window.filter { it.key in failed })
+        while (waiting.isNotEmpty()) {
+            val target = waiting.removeFirst()
+            val key = target.key
+            val wait = retries.waitBeforeRetry(key)
+            if (wait == null) {
+                failed.remove(key)
+                givenUp.add(key)
+                continue
+            }
+            if (withTimeoutOrNull(wait) { latest.first { it !== request } } != null) return
+            visible.first { it }
+            if (!retries.take(key)) {
+                waiting.addLast(target)
+                continue
+            }
+            if (read(target, ACCURATE_LEVEL, final = true, quick = false).failed) {
+                retries.failed(key)
+                waiting.addLast(target)
+            } else {
+                failed.remove(key)
+                retries.loaded(key)
+            }
+        }
+    }
+    // KMK <--
 
     private class Outcome(val found: Boolean?, val blank: Boolean, val failed: Boolean = false)
 
@@ -235,38 +213,47 @@ class TranslationLookahead(
         }
     }
 
-    private suspend fun load(chapter: ReaderChapter, index: Int, inNext: Boolean): Target? {
-        return try {
-            if (inNext && chapter.state !is ReaderChapter.State.Loaded) return null
-            chapter.pages?.getOrNull(index)?.takeIf { awaitReady(it) }?.let { Target(chapter, it, index) }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Throwable) {
-            logcat(LogPriority.WARN, error) { "Could not load an upcoming page" }
-            null
+    private suspend fun loaded(chapter: ReaderChapter, request: Request): Boolean {
+        preload(chapter)
+        if (chapter.state is ReaderChapter.State.Loading) {
+            withTimeoutOrNull(CHAPTER_LOAD_TIMEOUT_MS) {
+                merge(
+                    chapter.stateFlow.filter {
+                        it is ReaderChapter.State.Loaded || it is ReaderChapter.State.Error
+                    }.map {},
+                    latest.filter { it !== request }.map {},
+                ).first()
+            }
         }
+        return !stale(request) && chapter.state is ReaderChapter.State.Loaded
     }
 
-    private suspend fun awaitReady(page: ReaderPage): Boolean {
-        if (page.status == eu.kanade.tachiyomi.source.model.Page.State.Ready) return true
+    /** Waits for the page's download, giving up as soon as the reader has moved on. */
+    private suspend fun arrives(page: ReaderPage, request: Request): Boolean {
+        if (page.status == Page.State.Ready) return true
         val loader = page.chapter.pageLoader ?: return false
         return coroutineScope {
-            val loading = launch { loader.loadPage(page) }
-            val state = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
-                page.statusFlow.first {
-                    it == eu.kanade.tachiyomi.source.model.Page.State.Ready ||
-                        it is eu.kanade.tachiyomi.source.model.Page.State.Error
-                }
+            val loading = if (loader.loadAhead(page)) null else launch { loader.loadPage(page) }
+            val ready = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+                merge(
+                    page.statusFlow.filter { it == Page.State.Ready || it is Page.State.Error }
+                        .map { it == Page.State.Ready },
+                    latest.filter { it !== request }.map { false },
+                ).first()
             }
-            loading.cancel()
-            state == eu.kanade.tachiyomi.source.model.Page.State.Ready
+            loading?.cancel()
+            ready == true
         }
     }
 
     private companion object {
         const val LOAD_TIMEOUT_MS = 20_000L
         const val QUICK_PAGES = 2
-        const val WINDOW_PAGES = 1
+
+        // Ascent: aheadTier * 2 + 8 and aheadTier + 4; the tier is 0 on a metered network and, as nothing in
+        // Ascent's sources raises it, everywhere else too.
+        const val AHEAD_PAGES = 8
+        const val NEXT_CHAPTER_PAGES = 4
         const val CHAPTER_LOAD_TIMEOUT_MS = 45_000L
         const val QUICK_LEVEL = 0
         const val ACCURATE_LEVEL = 2

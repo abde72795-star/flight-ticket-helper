@@ -140,6 +140,14 @@ internal class HttpPageLoader(
         }
     }
 
+    // KMK -->
+    override fun loadAhead(page: ReaderPage): Boolean {
+        if (page.status is Page.State.Error) page.status = Page.State.Queue
+        if (page.status == Page.State.Queue) queue.offer(PriorityPage(page, 0))
+        return true
+    }
+    // KMK <--
+
     /**
      * Retries a page. This method is only called from user interaction on the viewer.
      */

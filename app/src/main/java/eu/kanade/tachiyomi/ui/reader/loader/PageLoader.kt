@@ -29,6 +29,14 @@ abstract class PageLoader {
      */
     open suspend fun loadPage(page: ReaderPage) {}
 
+    // KMK -->
+    /**
+     * Asks for a page that will be wanted soon, behind the pages wanted now, without waiting for it.
+     * False when this loader has no such queue and [loadPage] must be used.
+     */
+    open fun loadAhead(page: ReaderPage): Boolean = false
+    // KMK <--
+
     /**
      * Retries the given [page] in case it failed to load. This method only makes sense when an
      * online source is used.

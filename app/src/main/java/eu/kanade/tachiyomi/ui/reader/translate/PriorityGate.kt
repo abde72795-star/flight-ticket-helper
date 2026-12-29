@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.translate
 // KMK -->
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 
 /**
  * A single permit that goes to the waiter with the lowest priority value. The value is read when the
@@ -32,6 +33,14 @@ internal class PriorityGate {
             throw e
         }
     }
+
+    // KMK -->
+    /** Ascent's Turns: a page not on screen waits a moment before taking a free permit, so the shown page can. */
+    suspend fun acquireAfterGrace(priority: () -> Int) {
+        if (priority() > 0 && synchronized(waiters) { !busy }) delay(GRACE_MS)
+        acquire(priority)
+    }
+    // KMK <--
 
     /** Held permit only: lets a waiter that is nearer to the reader go first, then takes it back. */
     suspend fun yieldTo(priority: () -> Int) {
@@ -79,6 +88,10 @@ internal class PriorityGate {
                 next.granted.complete(Unit)
             }
         }
+    }
+
+    private companion object {
+        const val GRACE_MS = 250L
     }
 }
 // KMK <--

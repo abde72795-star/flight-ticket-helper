@@ -3,7 +3,6 @@ package eu.kanade.tachiyomi.ui.reader.translate
 // KMK -->
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.BitmapRegionDecoder
 import android.graphics.Canvas
 import android.graphics.Rect
 import java.io.ByteArrayOutputStream
@@ -75,13 +74,13 @@ internal object AscentSlices {
         return true
     }
 
-    private fun cuts(decoder: BitmapRegionDecoder, width: Int, height: Int, count: Int): IntArray {
+    private fun cuts(decoder: AscentRegionDecoder, width: Int, height: Int, count: Int): IntArray {
         val cuts = IntArray(count + 1) { if (it == count) height else rows(height, count, it).first }
         val reach = width / 2
         for (index in 1 until count) {
             val top = (cuts[index] - reach).coerceAtLeast(0).let { it - (it and 1) }
             val bottom = (cuts[index] + reach).coerceAtMost(height)
-            val window = decoder.decodeRegion(Rect(0, top, width, bottom), BitmapFactory.Options()) ?: continue
+            val window = decoder.rows(top, bottom, width) ?: continue
             val pixels = IntArray(window.width * window.height)
             window.getPixels(pixels, 0, window.width, 0, 0, window.width, window.height)
             cuts[index] = top + quietCut(pixels, window.width, cuts[index] - top, (width / 20).coerceAtLeast(8))
@@ -110,9 +109,7 @@ internal object AscentSlices {
         height: Int,
         translateSlice: suspend (ByteArray) -> ByteArray?,
     ): ByteArray? {
-        @Suppress("DEPRECATION")
-        val decoder = BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
-            ?: throw PageTranslationException("Could not decode the image")
+        val decoder = AscentRegionDecoder(bytes)
         var page: Bitmap? = null
         try {
             // Half the memory of ARGB_8888; the whole strip has to be held to be encoded again.
@@ -129,7 +126,7 @@ internal object AscentSlices {
             for (index in 0 until count) {
                 val top = cuts[index]
                 val bottom = cuts[index + 1]
-                val original = decoder.decodeRegion(Rect(0, top, width, bottom), BitmapFactory.Options())
+                val original = decoder.rows(top, bottom, width)
                     ?: throw PageTranslationException("Could not decode the image")
                 val translated = try {
                     translateSlice(encode(original))
@@ -147,7 +144,7 @@ internal object AscentSlices {
             return if (changed) encode(whole) else null
         } finally {
             page?.recycle()
-            decoder.recycle()
+            decoder.close()
         }
     }
 

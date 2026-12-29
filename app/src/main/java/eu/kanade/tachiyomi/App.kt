@@ -112,6 +112,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     override fun onCreate() {
         super<Application>.onCreate()
         // KMK -->
+        // The page decoding process is isolated and only decodes: none of the app starts in it.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && getProcessName().endsWith(":decode")) return
+        // KMK <--
+        // KMK -->
         // Must be set before ONNX Runtime first loads: no uploader, events or device identifier.
         runCatching { android.system.Os.setenv("ORT_DISABLE_TELEMETRY", "1", true) }
         // KMK <--

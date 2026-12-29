@@ -978,7 +978,7 @@ object PageTranslationService {
                 val early = EarlyDraw()
                 var surface: Bitmap? = null
                 if (stored == null) {
-                    gate.acquire(priority)
+                    gate.acquireAfterGrace(priority)
                     gateHeld = true
                 }
                 metrics.mark("gate") // KMK
@@ -2271,6 +2271,8 @@ object PageTranslationService {
         val sample = AscentPageDecode.sampleSize(bounds.outWidth, bounds.outHeight, MAX_PIXELS)
             ?: throw PageTranslationException("This image is too large to translate")
         // KMK <--
+        // KMK: Ascent decodes pages in a process of their own; this one decodes when that cannot.
+        AscentDecodeClient.decode(bytes, sample)?.let { return it }
         val options = BitmapFactory.Options().apply {
             inSampleSize = sample // KMK
             inMutable = true
