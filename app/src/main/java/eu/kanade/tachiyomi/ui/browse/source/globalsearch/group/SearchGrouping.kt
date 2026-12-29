@@ -27,7 +27,8 @@ object SearchGrouping {
         for ((source, result) in items) {
             if (result !is SearchItemResult.Success) continue
             for (manga in filterRelevant(result.result, query)) {
-                val key = TitleNormalizer.normalize(manga.title).ifEmpty { manga.title }
+                val sourceTitle = manga.ogTitle.ifBlank { manga.title }
+                val key = TitleNormalizer.normalize(sourceTitle).ifEmpty { sourceTitle }
                 groups.getOrPut(key) { mutableListOf() }.add(GroupEntry(source, manga))
                 titles.putIfAbsent(key, manga.title)
             }

@@ -118,7 +118,7 @@ object LastChapterTracker {
             }
 
             val items = chapters.map { LastChapterResolver.Item(it.name, it.chapter_number) }
-            LastChapterEntry(LastChapterResolver.resolve(manga.title, items), items.size, now, failed = false)
+            LastChapterEntry(LastChapterResolver.resolve(manga.ogTitle.ifBlank { manga.title }, items), items.size, now, failed = false)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
