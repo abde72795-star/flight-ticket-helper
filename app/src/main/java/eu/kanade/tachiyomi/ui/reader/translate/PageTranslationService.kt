@@ -2755,7 +2755,9 @@ object PageTranslationService {
             if (old.isEmpty() || bestScore > oldScore + 0.01f) {
                 val rest = result.filterNot { it in old }
                 // The crop's margin may have re-read a neighbour the page already holds; only new lines are added.
-                val fresh = best.filter { line -> rest.none { PageWindows.overlaps(it.box, line.box) } }
+                val fresh = best.filter { line ->
+                    rest.none { AscentSameLine.same(it, line) { PageWindows.overlaps(it.box, line.box) } } // KMK
+                }
                 result = rest + fresh
             }
         }

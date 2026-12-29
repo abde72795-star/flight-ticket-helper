@@ -20,7 +20,8 @@ internal object OcrReadingSelector {
             .sortedByDescending { it.second }
             .forEach { (candidate, _) ->
                 val taken = kept.any {
-                    it.recogniser != candidate.recogniser && covers(it.block, candidate.block)
+                    it.recogniser != candidate.recogniser &&
+                        AscentSameLine.same(it.block, candidate.block) { covers(it.block, candidate.block) }
                 }
                 if (!taken) kept.add(candidate)
             }

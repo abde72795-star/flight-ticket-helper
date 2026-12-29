@@ -62,7 +62,7 @@ internal object PageWindows {
         val added = extra.filter { line ->
             val confidence = line.confidence
             line.text.isNotBlank() && (confidence == null || confidence >= ADD_CONFIDENCE) &&
-                base.none { overlaps(it.box, line.box) }
+                base.none { AscentSameLine.same(it, line) { overlaps(it.box, line.box) } }
         }
         if (added.isEmpty()) return base
         return PaddleOcrMath.orderBlocks(base + added)
