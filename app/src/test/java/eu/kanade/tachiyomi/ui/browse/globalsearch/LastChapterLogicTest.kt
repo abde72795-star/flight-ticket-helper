@@ -38,8 +38,16 @@ class LastChapterLogicTest {
     }
 
     @Test
-    fun `relevance requires every query word`() {
-        val tokens = listOf("solo", "leveling")
+    fun `relevance keeps cross-source title variants and rejects unrelated titles`() {
+        val query = TitleNormalizer.normalize("Maxed Out Leveling").split(' ').filter { it.isNotEmpty() }
+        SearchGrouping.isRelevant(query, "Leveling Beyond the Max") shouldBe true
+        SearchGrouping.isRelevant(query, "A Ghostly Song") shouldBe false
+        SearchGrouping.isRelevant(query, "After the Insomnia Was Cured") shouldBe false
+    }
+
+    @Test
+    fun `relevance allows title prefixes but rejects unrelated solo results`() {
+        val tokens = TitleNormalizer.normalize("Solo Leveling").split(' ').filter { it.isNotEmpty() }
         SearchGrouping.isRelevant(tokens, "Solo Leveling: Ragnarok") shouldBe true
         SearchGrouping.isRelevant(tokens, "Solo Max-Level Newbie") shouldBe false
     }
