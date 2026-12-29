@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.weight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.PushPin
@@ -119,11 +118,13 @@ fun GlobalSearchToolbar(
                 )
             }
             Spacer(modifier = Modifier.weight(1f))
-            IconButton(onClick = onToggleLayout) {
-                Icon(
-                    imageVector = if (showGrid) Icons.Outlined.ViewList else Icons.Outlined.GridView,
-                    contentDescription = if (showGrid) "List view" else "Grid view",
-                )
+            if (!hideSourceFilter) {
+                IconButton(onClick = onToggleLayout) {
+                    Icon(
+                        imageVector = if (showGrid) Icons.Outlined.ViewList else Icons.Outlined.GridView,
+                        contentDescription = if (showGrid) "List view" else "Grid view",
+                    )
+                }
             }
         }
 

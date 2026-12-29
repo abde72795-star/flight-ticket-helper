@@ -70,8 +70,8 @@ fun MigrateSearchScreen(
                     hideSourceFilter = true,
                     sourceFilter = state.sourceFilter,
                     onChangeSearchFilter = onChangeSearchFilter,
-                    onlyShowHasResults = state.onlyShowHasResults,
-                    onToggleResults = onToggleResults,
+                    showGrid = false,
+                    onToggleLayout = {},
                     scrollBehavior = scrollBehavior,
                     // KMK -->
                     toggleSelectionMode = bulkFavoriteScreenModel::toggleSelectionMode,
