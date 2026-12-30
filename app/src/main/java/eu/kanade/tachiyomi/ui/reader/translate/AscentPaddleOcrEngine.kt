@@ -33,7 +33,7 @@ internal class AscentPaddleOcrEngine(
 
     override suspend fun warm(sourceLanguage: String) {
         val language = AscentOcrLanguageResolver.resolve(sourceLanguage)
-        if (language == null || resources.resourcesForLanguage(language, quickAllowed = false) == null) {
+        if (language == null || resources.resourcesForLanguage(language, quickAllowed = true) == null) {
             fallback.warm(sourceLanguage)
         }
     }
@@ -100,8 +100,8 @@ internal class AscentPaddleOcrEngine(
 
             val covered = alreadyRead.map { it.box }
             val recognizer: AscentPaddlePageRecognizer = resources.pageRecognizer(
-                quickAllowed = false,
-                isValidText = { it.isNotBlank() },
+                quickAllowed = true,
+                isValidText = AscentK2kTextValidator::isValid,
                 acceptBounds = { bounds ->
                     val candidate = Rect(bounds.left, bounds.top, bounds.right, bounds.bottom)
                     covered.none { existing -> DoubtedReading.samePlace(existing, candidate) }

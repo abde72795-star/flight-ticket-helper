@@ -738,3 +738,9 @@ A full trace of `csb.z(Bitmap, List<Pair<...>>)` and `csb.l(Bitmap,zrb,pageOffse
 Updated `AscentZrb.p` from an opaque `List<Any>` to the source-proven `List<AscentZrb>`, and carried those children through `AscentCsbBackgroundState.nestedRegions`. Added a batch restoration hook to `AscentBackgroundRestorer`; the normal renderer uses it once per page, while `AscentGbcCsbBackgroundRestorer` processes all parent/child GBC regions first and defers all successful scanline cleanups until the end of that batch. The default non-batch behavior remains compatible with simple/injected restorers.
 
 Added tests for nested zrb state preservation and the renderer's one-call batch hook. This closes a real ordering/region-loss gap in the CSB port; it does not yet connect the Ascent renderer to the live Reader's final bitmap callback.
+
+## Source-faithful k2k quick-text gate
+
+Recovered `k2k.a(String)` from the complete DEX. It rejects blank input, every UTF-16 character in the inclusive U+0250–U+2070 interval, and direct letter↔digit transitions; punctuation/whitespace-separated digits remain valid. This is the method called by the source quick-recognizer fallback, not the adjacent static token regex fields.
+
+Added `AscentK2kTextValidator` and exact boundary/transition tests, then replaced the permissive `isNotBlank` injection in the production Ascent Paddle route with the source validator. The Ascent auto OCR route now permits the Latin-only Quick model when the runtime `quick` option allows it and both Quick assets are available; resource repository still falls back to the full recognizer when assets are absent, text fails validation, confidence is below threshold, or the crop is rotated. The model repository's runtime option can disable Quick explicitly. No cloud translation provider was touched.
