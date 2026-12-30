@@ -25,17 +25,24 @@ internal data class AscentCsbBackgroundState(
     val backgroundOverride: Int,
 )
 
-/** Only the scanline/balloon path is enabled until the missing urb/vrb bodies are recovered. */
+/**
+ * csb.m17416l adapter for all three original GBC routes:
+ * scanline/balloon (qrb+rrb+srb), flat (urb + fixed background) and Art (vrb per region).
+ *
+ * The optional speck cleanup is the original trb closure. It requires the original syo.c color
+ * selector; until that helper is source-recovered, the constructor must not silently invent one.
+ */
 internal class AscentGbcCsbBackgroundRestorer(
     private val gbc: AscentGbcBackgroundRestorer = AscentGbcBackgroundRestorer,
+    private val speckCleanup: AscentCsbSpeckCleanup? = null,
 ) : AscentBackgroundRestorer {
 
     override fun restore(bitmap: Bitmap, region: AscentRenderRegion): Boolean {
         val state = region.backgroundRepair ?: return false
+        val base = buildBaseBounds(state) ?: return false
+
         if (state.scanlineRuns.isEmpty()) {
-            // csb.l uses urb for flat regions and vrb for Art regions. Their class bodies
-            // are absent from the available source snapshot; do not substitute a guessed mask.
-            return false
+            return restoreFlatOrArt(bitmap, state, base)
         }
 
         val plan = buildScanlinePlan(state) ?: return false
@@ -51,9 +58,144 @@ internal class AscentGbcCsbBackgroundRestorer(
                 maximumStrokeShare = 1f,
             ),
         )
-        // csb.w() only emits a diagnostic when gbc reports zero; it does not perform another
-        // restoration algorithm. A zero result therefore remains a skipped text region.
+
+        if (restored > 0) {
+            // csb.l constructs trb with the source Rects expanded/inset by three pixels,
+            // plus the scanline rectangle candidates expanded by lineScale.
+            val outerRects = plan.shiftedSourceRects.map { rect ->
+                Rect(rect.left - 3, rect.top - 3, rect.right + 3, rect.bottom + 3)
+            }
+            val innerRects = plan.shiftedSourceRects.map { rect ->
+                Rect(rect.left + 3, rect.top + 3, rect.right - 3, rect.bottom - 3)
+            }
+            val scanlineRects = plan.shiftedSourceRects.map { rect ->
+                Rect(
+                    rect.left - state.lineScale,
+                    rect.top - state.lineScale,
+                    rect.right + state.lineScale,
+                    rect.bottom + state.lineScale,
+                )
+            }
+            speckCleanup?.clean(
+                AscentCsbSpeckCleanup.Request(
+                    bitmap = bitmap,
+                    area = Rect(plan.repairBounds),
+                    lineScale = state.lineScale,
+                    backgroundColor = state.backgroundOverride,
+                    outerRects = outerRects,
+                    innerRects = innerRects,
+                    scanlineRects = scanlineRects,
+                    scanlineGeometry = plan.geometry,
+                ),
+            )
+        }
+
+        // A zero GBC result affects diagnostics/background quality, not whether CSB continues
+        // to draw the translated text region. The renderer keeps drawing valid source regions.
         return restored > 0
+    }
+
+    private fun restoreFlatOrArt(
+        bitmap: Bitmap,
+        state: AscentCsbBackgroundState,
+        baseBounds: Rect,
+    ): Boolean {
+        val sourceRects = state.sourceRects.ifEmpty { listOf(state.mainArea) }
+        val shifted = sourceRects.map { rect ->
+            Rect(rect.left, rect.top - state.pageOffset, rect.right, rect.bottom - state.pageOffset)
+        }
+        val padding = max(
+            2,
+            ((if (state.isArt) ART_RECT_PADDING else FLAT_RECT_PADDING) * state.lineScale).toInt(),
+        )
+        val padded = shifted.map { rect ->
+            Rect(
+                rect.left - padding,
+                rect.top - padding,
+                rect.right + padding,
+                rect.bottom + padding,
+            )
+        }
+
+        if (!state.isArt) {
+            val changed = gbc.restore(
+                AscentGbcBackgroundRestorer.Request(
+                    bitmap = bitmap,
+                    area = baseBounds,
+                    lineScale = state.lineScale,
+                    regionFilter = null,
+                    sampleFilter = AscentUrbFilter(padded, state.optionalClip?.let { clip ->
+                        Rect(clip.left, clip.top - state.pageOffset, clip.right, clip.bottom - state.pageOffset)
+                    }),
+                    secondarySampleFilter = null,
+                    overrideBackground = state.backgroundOverride,
+                    maximumStrokeShare = 1f,
+                ),
+            )
+            return changed > 0
+        }
+
+        var changedPixels = 0
+        for (index in padded.indices) {
+            val sourceRect = padded[index]
+            val workRect = Rect(
+                sourceRect.left - ART_WORK_MARGIN,
+                sourceRect.top - ART_WORK_MARGIN,
+                sourceRect.right + ART_WORK_MARGIN,
+                sourceRect.bottom + ART_WORK_MARGIN,
+            )
+            changedPixels += gbc.restore(
+                AscentGbcBackgroundRestorer.Request(
+                    bitmap = bitmap,
+                    area = workRect,
+                    lineScale = state.lineScale,
+                    regionFilter = null,
+                    sampleFilter = AscentVrbFilter(sourceRect),
+                    secondarySampleFilter = null,
+                    overrideBackground = null,
+                    maximumStrokeShare = ART_MAXIMUM_STROKE_SHARE,
+                ),
+            )
+        }
+        return changedPixels > 0
+    }
+
+    private fun buildBaseBounds(state: AscentCsbBackgroundState): Rect? {
+        val sourceRects = state.sourceRects.ifEmpty { listOf(state.mainArea) }
+        val shifted = sourceRects.map { rect ->
+            Rect(rect.left, rect.top - state.pageOffset, rect.right, rect.bottom - state.pageOffset)
+        }
+        val padding = max(
+            2,
+            ((if (state.isArt) ART_RECT_PADDING else FLAT_RECT_PADDING) * state.lineScale).toInt(),
+        )
+        val padded = shifted.map { rect ->
+            Rect(
+                rect.left - padding,
+                rect.top - padding,
+                rect.right + padding,
+                rect.bottom + padding,
+            )
+        }
+        val expansionFactor = when {
+            state.isArt -> ART_AREA_EXPANSION
+            state.scanlineRuns.isNotEmpty() -> BALLOON_AREA_EXPANSION
+            else -> FLAT_AREA_EXPANSION
+        }
+        val expansion = max(MIN_AREA_EXPANSION, (state.lineScale * expansionFactor).toInt())
+        val bounds = Rect(
+            state.mainArea.left - expansion,
+            state.mainArea.top - expansion - state.pageOffset,
+            state.mainArea.right + expansion,
+            state.mainArea.bottom + expansion - state.pageOffset,
+        )
+        padded.forEach(bounds::union)
+
+        val optionalClip = state.optionalClip?.let { clip ->
+            Rect(clip.left, clip.top - state.pageOffset, clip.right, clip.bottom - state.pageOffset)
+        }
+        if (optionalClip != null && !state.isArt) bounds.union(optionalClip)
+        return bounds.takeIf { !it.isEmpty }
     }
 
     internal data class ScanlinePlan(
@@ -274,5 +416,7 @@ internal class AscentGbcCsbBackgroundRestorer(
         private const val SCANLINE_INSET_SHARE = 0.03f
         private const val RUN_RECT_EXPANSION = 4
         private const val MIN_FAILED_SAMPLE_POINTS = 3
+        private const val ART_WORK_MARGIN = 4
+        private const val ART_MAXIMUM_STROKE_SHARE = 0.55f
     }
 }
