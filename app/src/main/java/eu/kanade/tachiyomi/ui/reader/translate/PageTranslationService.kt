@@ -23,6 +23,7 @@ import android.util.LruCache
 import ai.onnxruntime.OrtEnvironment
 import android.widget.Toast
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.ui.reader.translate.ascent.AscentPaddleResourceRepository
 import eu.kanade.tachiyomi.ui.reader.translate.ai.AiException
 import eu.kanade.tachiyomi.ui.reader.translate.ai.AiProfileStore
 import eu.kanade.tachiyomi.ui.reader.translate.font.FontStore
