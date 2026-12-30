@@ -145,7 +145,9 @@ internal class AscentPageTranslationEngine<P : Any>(
         aheadLeftOpen.clear()
         stopFetching()
         fitCachesToPhone()
-        translator.warm(sourceLanguage)
+        if (translationEnabled()) {
+            translator.warm(sourceLanguage)
+        }
     }
 
     fun onPageShown(page: P) {
