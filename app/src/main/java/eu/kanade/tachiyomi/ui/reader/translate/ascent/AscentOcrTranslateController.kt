@@ -79,7 +79,9 @@ internal class AscentOcrTranslateController(
         if (initialEngine == AscentOcrRoutingPolicy.Engine.ML_KIT) {
             try {
                 return mlKitRunner.recognize(request.image, language)
-            } catch (error: Throwable) {
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
                 val kind = failureClassifier.classify(error)
                 if (
                     AscentOcrRoutingPolicy.initialFailureAction(

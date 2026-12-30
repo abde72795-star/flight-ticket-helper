@@ -163,8 +163,10 @@ class AscentOcrRoutingPolicyTest {
 
     @Test
     fun testOpaqueSourceAvailabilityOrdinalIsNotConvertedToAGuessedEnum() {
-        AscentOcrRoutingPolicy.requiresPaddleAttempt(0) shouldBe true
-        AscentOcrRoutingPolicy.requiresPaddleAttempt(1) shouldBe false
+        AscentOcrRoutingPolicy.requiresPaddleAttempt(Language.LATIN, 0) shouldBe true
+        AscentOcrRoutingPolicy.requiresPaddleAttempt(Language.LATIN, 1) shouldBe false
+        AscentOcrRoutingPolicy.requiresPaddleAttempt(Language.AUTO, 0) shouldBe false
+        AscentOcrRoutingPolicy.requiresPaddleAttempt(Language.AUTO, 1) shouldBe true
         AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(Language.AUTO, 1) shouldBe false
         AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(Language.AUTO, 2) shouldBe true
         AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(Language.AUTO, 4) shouldBe true

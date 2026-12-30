@@ -539,3 +539,8 @@ The PageTranslator adapter now sends all recognized strings for a complete strip
 ## Language resolver package correction
 
 Moved the Ascent script/language resolver into the ascent package so the route adapter and its focused unit tests reference the same internal component without cross-package visibility mistakes.
+
+
+## znh AUTO readiness switch correction
+
+The readiness switch is not shared between AUTO and an explicit recognizer language. AUTO's ready branch is the one that actually calls Paddle and maps a no-text result to an empty list; fetch/unavailable AUTO branches return empty before Paddle. The policy now keeps the AUTO ordinal-1 branch distinct from the ordinary-language ordinal-0 branch. ML Kit cancellation is also rethrown rather than swallowed by route fallback.

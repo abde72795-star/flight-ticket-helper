@@ -110,7 +110,15 @@ internal object AscentOcrRoutingPolicy {
      * is available in the diagnostic branch, preserve its source switch ordinal as an
      * opaque integer rather than assigning guessed language/status names.
      */
-    fun requiresPaddleAttempt(sourceSwitchOrdinal: Int): Boolean = sourceSwitchOrdinal == 0
+    fun requiresPaddleAttempt(
+        language: Language,
+        sourceSwitchOrdinal: Int,
+    ): Boolean = when (language) {
+        // znh's AUTO branch has a distinct readiness switch: the ready case invokes Paddle
+        // and only then converts a no-text result into an empty list.
+        Language.AUTO -> sourceSwitchOrdinal == 1
+        else -> sourceSwitchOrdinal == 0
+    }
 
     fun returnsEmptyBeforePaddleForAutoLanguage(
         language: Language,
