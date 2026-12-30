@@ -33,11 +33,12 @@ class ChromiumLensProtocolTest {
         val error = message(1 to varint(1))
         val response = message(1 to error)
 
-        val thrown = assertThrows(IllegalStateException::class.java) {
+        val thrown = runCatching {
             ChromiumLensProtocol.parseResponse(response, 800, 1200)
-        }
+        }.exceptionOrNull()
 
-        assertTrue(thrown.message.orEmpty().contains("server error type 1"))
+        assertTrue(thrown is IllegalStateException)
+        assertTrue(thrown?.message.orEmpty().contains("server error type 1"))
     }
 
     @Test
