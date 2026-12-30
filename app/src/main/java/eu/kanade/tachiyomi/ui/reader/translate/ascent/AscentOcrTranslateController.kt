@@ -1,9 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
-/**
- * Exception classification is supplied by the ML Kit module adapter, avoiding guessed
- * exception-class mappings when optional Play Feature Delivery artifacts are absent.
- */
+/** ML Kit exception classification keeps optional feature modules separate from permanent failure. */
 internal fun interface AscentMlKitFailureClassifier {
     fun classify(error: Throwable): Kind
 
@@ -26,18 +23,10 @@ internal interface AscentPaddleRunner {
     suspend fun recognize(
         image: ByteArray,
         language: AscentOcrModelRegistry.Language,
-        sourceSwitchOrdinal: Int,
     ): List<AscentPageOcr.Region>?
 }
 
-/**
- * woh/znh OCR routing controller.
- *
- * Routes are decided before execution by the source-derived znh policy. ML Kit exceptions
- * are handled according to the source distinction between closed recognizers, missing ML Kit,
- * optional feature failures and ordinary errors. Paddle readiness/status remains an opaque
- * source switch ordinal until the original n9i status declaration is available.
- */
+/** woh/znh OCR routing controller. */
 internal class AscentOcrTranslateController(
     private val mlKitRunner: AscentMlKitRunner,
     private val paddleRunner: AscentPaddleRunner,
@@ -54,7 +43,7 @@ internal class AscentOcrTranslateController(
         val specialRead: Boolean,
         val specialReadPrefersPaddle: Boolean,
         val preferMlKitFirst: Boolean,
-        val paddleStatusOrdinal: Int,
+        val paddleAvailability: AscentPaddleAvailability,
     )
 
     private val unavailableMlKitLanguages = HashSet<AscentOcrModelRegistry.Language>()
@@ -90,7 +79,6 @@ internal class AscentOcrTranslateController(
                 ) {
                     throw error
                 }
-
                 when (kind) {
                     AscentMlKitFailureClassifier.Kind.OPTIONAL_MODULE -> {
                         synchronized(optionalModuleFailures) {
@@ -108,12 +96,15 @@ internal class AscentOcrTranslateController(
         }
 
         if (
-            !AscentOcrRoutingPolicy.requiresPaddleAttempt(language, request.paddleStatusOrdinal)
+            !AscentOcrRoutingPolicy.requiresPaddleAttempt(
+                language,
+                request.paddleAvailability,
+            )
         ) {
             return if (
                 AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(
                     language,
-                    request.paddleStatusOrdinal,
+                    request.paddleAvailability,
                 )
             ) {
                 emptyList()
@@ -122,17 +113,12 @@ internal class AscentOcrTranslateController(
             }
         }
 
-        val paddleResult = paddleRunner.recognize(
-            image = request.image,
-            language = language,
-            sourceSwitchOrdinal = request.paddleStatusOrdinal,
-        )
-
+        val paddleResult = paddleRunner.recognize(request.image, language)
         if (
             paddleResult == null &&
             AscentOcrRoutingPolicy.returnsEmptyAfterPaddleMissForAutoLanguage(
                 language,
-                request.paddleStatusOrdinal,
+                request.paddleAvailability,
             )
         ) {
             return emptyList()
