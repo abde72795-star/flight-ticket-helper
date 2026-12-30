@@ -166,7 +166,7 @@ internal object AscentA5pSliceSupport {
         state.workingBitmap?.let { if (!it.isRecycled) return it }
         val encoded = state.cachedEncodedImage ?: originalEncodedPage
         val bitmap = AscentA5pBitmapCodec.decodeMutableArgb8888(encoded) ?: return null
-        state.workingBitmap = bitmap
+        state.setWorkingBitmap(bitmap)
 
         if (hasProgress && !showUntranslatedPictures) {
             val layout = processor.layout() ?: return bitmap
@@ -185,14 +185,14 @@ internal object AscentA5pSliceSupport {
      * a5p.m250w(): emit the single "first window not read ahead" message only once.
      */
     fun logFirstWindowNotReadAhead(
-        alreadyLogged: Boolean,
+        state: SliceState,
         pageKey: String,
         reason: String,
         log: (String) -> Unit,
-    ): Boolean {
-        if (alreadyLogged) return true
+    ) {
+        if (state.firstWindowLogEmitted) return
+        state.firstWindowLogEmitted = true
         log("first window of the page below $pageKey not read ahead: $reason")
-        return true
     }
 
     /**
@@ -375,6 +375,7 @@ internal class SliceState(
     var workingBitmap: Bitmap? = null
         private set
     var changed: Boolean = false
+    internal var firstWindowLogEmitted: Boolean = false
 
     internal fun setWorkingBitmap(bitmap: Bitmap) {
         workingBitmap = bitmap
