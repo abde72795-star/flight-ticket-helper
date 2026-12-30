@@ -5,6 +5,107 @@ import org.junit.jupiter.api.Test
 
 class AscentA5pWindowPolicyTest {
 
+
+    @Test
+    fun singleSliceNeighbourRequiresMatchingWidthAndExactlyOneSlice() {
+        val pages = mapOf(
+            0 to AscentImageDimensions.Dimensions(80, 300),
+            1 to AscentImageDimensions.Dimensions(80, 500),
+            2 to AscentImageDimensions.Dimensions(120, 300),
+        )
+        AscentA5pWindowPolicy.singleSliceNeighbourDimensions(
+            pageCount = 3,
+            pageIndex = 0,
+            expectedWidth = 80,
+            dimensionsAt = pages::get,
+        ) shouldBe pages[0]
+
+        AscentA5pWindowPolicy.singleSliceNeighbourDimensions(
+            pageCount = 3,
+            pageIndex = 1,
+            expectedWidth = 80,
+            dimensionsAt = pages::get,
+        ) shouldBe null
+
+        AscentA5pWindowPolicy.singleSliceNeighbourDimensions(
+            pageCount = 3,
+            pageIndex = 2,
+            expectedWidth = 80,
+            dimensionsAt = pages::get,
+        ) shouldBe null
+
+        AscentA5pWindowPolicy.singleSliceNeighbourDimensions(
+            pageCount = 3,
+            pageIndex = 3,
+            expectedWidth = 80,
+            dimensionsAt = pages::get,
+        ) shouldBe null
+    }
+
+    @Test
+    fun splitSliceNeighbourRequiresMoreThanOneSliceAndMatchingWidth() {
+        val pages = mapOf(
+            0 to AscentImageDimensions.Dimensions(80, 500),
+            1 to AscentImageDimensions.Dimensions(100, 500),
+            2 to AscentImageDimensions.Dimensions(80, 300),
+        )
+        AscentA5pWindowPolicy.splitSliceNeighbourDimensions(
+            pageCount = 3,
+            pageIndex = 0,
+            expectedWidth = 80,
+            dimensionsAt = pages::get,
+        ) shouldBe pages[0]
+
+        AscentA5pWindowPolicy.splitSliceNeighbourDimensions(
+            pageCount = 3,
+            pageIndex = 1,
+            expectedWidth = 80,
+            dimensionsAt = pages::get,
+        ) shouldBe null
+
+        AscentA5pWindowPolicy.splitSliceNeighbourDimensions(
+            pageCount = 3,
+            pageIndex = 2,
+            expectedWidth = 80,
+            dimensionsAt = pages::get,
+        ) shouldBe null
+    }
+
+    @Test
+    fun singleSliceNeighbourBudgetUsesSourceWidthAndCombinedByteCount() {
+        val current = AscentImageDimensions.Dimensions(80, 300)
+        val fitting = AscentImageDimensions.Dimensions(80, 200)
+        val tooWide = AscentImageDimensions.Dimensions(100, 200)
+
+        AscentA5pWindowPolicy.canAppendSingleSliceNeighbour(
+            current,
+            currentWorkingBytes = 20_000,
+            budgetBytes = 40_000,
+            neighbour = fitting,
+        ) shouldBe true
+
+        AscentA5pWindowPolicy.canAppendSingleSliceNeighbour(
+            current,
+            currentWorkingBytes = 20_000,
+            budgetBytes = 35_000,
+            neighbour = fitting,
+        ) shouldBe false
+
+        AscentA5pWindowPolicy.canAppendSingleSliceNeighbour(
+            current,
+            currentWorkingBytes = 20_000,
+            budgetBytes = 40_000,
+            neighbour = tooWide,
+        ) shouldBe false
+
+        AscentA5pWindowPolicy.canAppendSingleSliceNeighbour(
+            current,
+            currentWorkingBytes = 20_000,
+            budgetBytes = 40_000,
+            neighbour = null,
+        ) shouldBe false
+    }
+
     @Test
     fun expandsBudgetOnlyWhenTheCombinedAllocationFitsTheExpandedCeiling() {
         AscentA5pWindowPolicy.chooseWorkingBudget(
