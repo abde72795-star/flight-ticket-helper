@@ -612,3 +612,30 @@ Added `AscentRetryAllowance.kt` from the original `RetryAllowance.smali`, kept s
 - Added focused tests for linear/capped delays, timer movement, answered allowance reset, wait eligibility, settlement, and clear behavior.
 
 Integration boundary: this component is now source-backed and tested at the unit level, but the existing `AscentPageTranslationEngine` still uses `AscentPageRetries` in its page-index convenience methods. Replacing that usage and wiring retry callbacks to the PageTranslation lifecycle is a separate integration change; the two retry state machines must not be merged.
+
+## Thirty-fourth faithful PageTranslation port: ahead window and stitch continuation
+
+Updated `AscentPageTranslationEngine.translateAhead()` against the source `PageTranslation.translateAhead()` body:
+- Resolves the visible page by object identity inside the current chapter page list and aborts when the reader's showing pair no longer matches.
+- Builds the current-chapter window with `aheadTier * 2 + 8` pages.
+- Appends up to `aheadTier + 4` pages from the next chapter only when the current window reaches the chapter boundary; it does not fill unused quota by taking an arbitrary remainder.
+- Models `viewerStitches` continuation using the source's sequential next-page identity check, keeps that continuation page in the fetch-retention window, and preserves the distinct `aheadLeftOpen` retry path.
+- Preserves `aheadTried`, `isUnsettled`, and translated-cache checks before page reads; missing bytes schedule ahead fetching and readiness observation; a missing final stitch continuation is fetched and watched separately.
+- Preserves the source's bounded eight-attempt, 2,500 ms next-chapter arrival wait.
+- Adds explicit Reader-port callbacks for translation-enabled state, cached-page detection, and pending next-chapter availability. These are contracts for the concrete Shinpo Reader adapter, not defaulted guesses about Reader state.
+
+Integration boundary: this is a source-backed controller path but no concrete `AscentReaderPagePort<ReaderPage>` is instantiated in `ReaderViewModel` yet. Cache persistence, actual Reader invalidation/render handoff, and the production translator/OCR construction still need implementation before this component counts as end-to-end integrated.
+
+## Thirty-fifth faithful scheduling correction: Turns initial wait
+
+Rechecked `PageTranslation$Turns.enter()` directly in Smali and corrected `AscentTurns.enter()`:
+- A waiter is first appended to the shared waiting list.
+- If no turn is held, its distance is positive, and a nearer request may still arrive, it performs the initial 250 ms condition wait.
+- The source checks `isActive` only inside the subsequent arbitration loop; it does not reject an inactive request before the initial wait.
+- Nearest-distance arbitration, stable first waiter on ties, 250 ms re-evaluation, cancellation removal/signalling, and `leave()` signalling remain intact.
+
+## Retry lifecycle integration correction
+
+Connected the source-backed `AscentRetryAllowance` to the PageTranslation controller and serialised allowance mutation, timer scheduling, and chapter/settings reset under one monitor. A retry generation token prevents a cancelled timer from re-registering itself after `dropRetry()`. Due pages are delivered as one page-id set through `onPagesStale`, matching the source callback shape. Chapter `warm()` is gated by the translation-enabled setting; the default translator warm implementation remains a no-op.
+
+Verification boundary: these commits trigger the named Android Preview Kotlin build workflow. Do not count the controller as Reader-integrated until the concrete page adapter and image display path are connected, and do not count background restoration as ported until the complete `gbc.f()` body replaces the current custom eraser path.
