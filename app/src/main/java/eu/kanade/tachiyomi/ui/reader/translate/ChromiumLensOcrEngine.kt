@@ -249,6 +249,12 @@ internal object ChromiumLensProtocol {
     fun parseResponse(responseBytes: ByteArray, imageWidth: Int, imageHeight: Int): List<TextBlock> {
         require(responseBytes.isNotEmpty()) { "Empty response." }
         val serverResponse = ProtoReader(responseBytes).readFields()
+        serverResponse.firstBytes(1)?.let { errorBytes ->
+            val errorType = ProtoReader(errorBytes).readFields().firstVarint(1)?.toInt() ?: 0
+            if (errorType != 0) {
+                throw IllegalStateException("Lens API server error type $errorType.")
+            }
+        }
         val objectsBytes = serverResponse.firstBytes(2) ?: return emptyList()
         val objectsResponse = ProtoReader(objectsBytes).readFields()
         val textBytes = objectsResponse.firstBytes(3) ?: return emptyList()

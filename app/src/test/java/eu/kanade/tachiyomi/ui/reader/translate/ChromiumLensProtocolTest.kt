@@ -29,6 +29,18 @@ class ChromiumLensProtocolTest {
     }
 
     @Test
+    fun `surfaces a nonzero Lens server error instead of treating it as a blank page`() {
+        val error = message(1 to varint(1))
+        val response = message(1 to error)
+
+        val thrown = assertThrows(IllegalStateException::class.java) {
+            ChromiumLensProtocol.parseResponse(response, 800, 1200)
+        }
+
+        assertTrue(thrown.message.orEmpty().contains("server error type 1"))
+    }
+
+    @Test
     fun `parses paragraph text word separators vertical direction and rotated geometry`() {
         val geometry = geometry(0.5f, 0.5f, 0.4f, 0.2f, 0.1f)
         val firstWord = message(
