@@ -385,3 +385,14 @@ The adapter does not import, edit, or duplicate any provider implementation. The
 ## PageTranslation lifecycle state correction
 
 Recorded the current Reader page in \`onPageShown\` so ahead translation can resolve the active chapter's page list, and clear that reference on reader close. Removed temporary maps that were no longer required by the strip planner callback.
+
+
+## Twenty-third faithful Kotlin port: b2k recognizer ONNX execution
+
+Added \`AscentOrtRecognizerSessionRunner\` and \`AscentPaddleTextRecognizer\`:
+- creates recognizer input tensor with the source [1,3,48,width] shape from the separate recognizer preprocessing path;
+- invokes quick or full ONNX session with the source session input name;
+- validates output tensor dimensions and FloatBuffer length, then delegates to the CTC greedy decoder;
+- applies the b2k quick-vs-full confidence/text-validity fallback and rotated-region exclusion.
+
+The quadrilateral crop and h2k contour extraction that feed these recognizer regions remain separate dependencies. This component accepts an already extracted \`AscentOcrRegion\`; it does not claim the whole OCR path is connected yet.
