@@ -72,38 +72,100 @@ class AscentA5pWindowPolicyTest {
     }
 
     @Test
-    fun singleSliceNeighbourBudgetUsesSourceWidthAndCombinedByteCount() {
+    fun singleSliceNeighbourBudgetUsesAccumulatedVerticalHeight() {
         val current = AscentImageDimensions.Dimensions(80, 300)
         val fitting = AscentImageDimensions.Dimensions(80, 200)
         val tooWide = AscentImageDimensions.Dimensions(100, 200)
+        val split = AscentImageDimensions.Dimensions(80, 500)
 
         AscentA5pWindowPolicy.canAppendSingleSliceNeighbour(
-            current,
-            currentWorkingBytes = 20_000,
-            budgetBytes = 40_000,
+            current = current,
+            accumulatedHeight = 300,
+            maximumHeight = 500,
             neighbour = fitting,
         ) shouldBe true
 
         AscentA5pWindowPolicy.canAppendSingleSliceNeighbour(
-            current,
-            currentWorkingBytes = 20_000,
-            budgetBytes = 35_000,
+            current = current,
+            accumulatedHeight = 300,
+            maximumHeight = 499,
             neighbour = fitting,
         ) shouldBe false
 
         AscentA5pWindowPolicy.canAppendSingleSliceNeighbour(
-            current,
-            currentWorkingBytes = 20_000,
-            budgetBytes = 40_000,
+            current = current,
+            accumulatedHeight = 300,
+            maximumHeight = 600,
             neighbour = tooWide,
         ) shouldBe false
 
         AscentA5pWindowPolicy.canAppendSingleSliceNeighbour(
-            current,
-            currentWorkingBytes = 20_000,
-            budgetBytes = 40_000,
+            current = current,
+            accumulatedHeight = 300,
+            maximumHeight = 600,
+            neighbour = split,
+        ) shouldBe false
+
+        AscentA5pWindowPolicy.canAppendSingleSliceNeighbour(
+            current = current,
+            accumulatedHeight = 300,
+            maximumHeight = 600,
             neighbour = null,
         ) shouldBe false
+    }
+
+    @Test
+    fun stripWindowExpandsForwardThenBackwardWhileHeightBudgetAllows() {
+        val pages = listOf(
+            AscentImageDimensions.Dimensions(80, 100),
+            AscentImageDimensions.Dimensions(80, 100),
+            AscentImageDimensions.Dimensions(80, 200),
+            AscentImageDimensions.Dimensions(80, 100),
+            AscentImageDimensions.Dimensions(80, 100),
+        )
+
+        AscentA5pWindowPolicy.chooseStripWindow(
+            currentIndex = 2,
+            firstIndex = 0,
+            endExclusive = pages.size,
+            dimensionsAt = pages::getOrNull,
+            isDone = { false },
+            heightMultiplier = 7f,
+        ) shouldBe AscentA5pWindowPolicy.StripWindow(firstIndex = 1, endExclusive = 5)
+    }
+
+    @Test
+    fun stripWindowStopsAtDonePagesAndAtFirstWidthOrSliceMismatch() {
+        val pages = listOf(
+            AscentImageDimensions.Dimensions(80, 100),
+            AscentImageDimensions.Dimensions(80, 100),
+            AscentImageDimensions.Dimensions(80, 200),
+            AscentImageDimensions.Dimensions(80, 100),
+            AscentImageDimensions.Dimensions(80, 500),
+        )
+
+        AscentA5pWindowPolicy.chooseStripWindow(
+            currentIndex = 2,
+            firstIndex = 0,
+            endExclusive = pages.size,
+            dimensionsAt = pages::getOrNull,
+            isDone = { it == 3 },
+            heightMultiplier = 7f,
+        ) shouldBe AscentA5pWindowPolicy.StripWindow(firstIndex = 0, endExclusive = 3)
+    }
+
+    @Test
+    fun stripWindowReturnsNullWhenTheEntireInputWindowFits() {
+        val pages = List(5) { AscentImageDimensions.Dimensions(80, 100) }
+
+        AscentA5pWindowPolicy.chooseStripWindow(
+            currentIndex = 2,
+            firstIndex = 0,
+            endExclusive = pages.size,
+            dimensionsAt = pages::getOrNull,
+            isDone = { false },
+            heightMultiplier = 7f,
+        ) shouldBe null
     }
 
     @Test
