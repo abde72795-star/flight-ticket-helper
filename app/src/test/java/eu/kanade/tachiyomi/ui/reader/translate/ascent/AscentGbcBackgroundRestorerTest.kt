@@ -248,6 +248,35 @@ class AscentGbcBackgroundRestorerTest {
         assertTrue(samples.isEmpty())
     }
 
+    @Test
+    fun sourceSmoothingUpdatesOnlyInnerDilationPixelsWithoutAddingColorBias() {
+        val red = floatArrayOf(10f, 0f, 30f)
+        val green = floatArrayOf(20f, 0f, 40f)
+        val blue = floatArrayOf(30f, 0f, 50f)
+        val innerDilation = booleanArrayOf(false, true, false)
+        val allowedNeighbours = booleanArrayOf(true, false, true)
+
+        AscentGbcBackgroundRestorer.smoothReconstruction(
+            red = red,
+            green = green,
+            blue = blue,
+            smoothMask = innerDilation,
+            neighborMask = allowedNeighbours,
+            width = 3,
+            height = 1,
+        )
+
+        assertEquals(10f, red[0])
+        assertEquals(20f, green[0])
+        assertEquals(30f, blue[0])
+        assertEquals(20f, red[1])
+        assertEquals(30f, green[1])
+        assertEquals(40f, blue[1])
+        assertEquals(30f, red[2])
+        assertEquals(40f, green[2])
+        assertEquals(50f, blue[2])
+    }
+
     private fun sampledBitmap(width: Int, height: Int): Bitmap {
         val bitmap = mockk<Bitmap>()
         every { bitmap.width } returns width

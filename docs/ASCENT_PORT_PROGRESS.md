@@ -802,3 +802,17 @@ The GBC grid fallback has one more source threshold: after the EBC-only second p
 A direct trace of `gbc.f` labels `:goto_5d6` through `:cond_5f9` exposed two boolean-polarity errors in the prior Kotlin port. The flood-fill array marks exterior-reachable pixels, so the enclosed count must use `!exterior` (inside zArr2, non-stroke, not exterior-reachable), not `exterior`. Separately, the source push-pull repair mask is evaluated only where both QRB and the outer dilation are true; the previous Kotlin `if (allowed || outerDilation) continue` selected the inverse area. Added `isSourceBackgroundRepairPixel` to encode the source predicate and changed the enclosed count to the non-exterior side. Regression tests now cover both polarity boundaries and the exact 120/tie comparison. These are functional GBC correctness fixes; visual parity still requires a built/device run.
 
 The GBC push-pull pyramid's termination predicate was also corrected from `width > 1 && height > 1` to the source condition `width > 1 || height > 1`: reduction continues until both dimensions reach 1. Added edge-case tests for 1×N and N×1 regions, which were prematurely terminating in the previous Kotlin implementation.
+
+## Source-faithful YJH → ZRB producer recovery
+
+Recovered `woh.a1(Lyjh; String; float): zrb` and the complete `yjh` field shape from the full DEX tree. Added `AscentYjh` as a typed payload and `AscentZrbFactory` as the exact conversion:
+- `zrb.e = yjh.s ?: yjh.b`; `zrb.o = null` (the source constructor passes null).
+- The optional `woh.q1` entry is represented separately as a copy of `yjh.b` only when `yjh.s != null`; `layoutRect()` matches `woh.V2(zrb)`.
+- Scanline triples and Rect lists are copied, not aliased.
+- Child `yjh.r` entries are recursively mapped in order with empty names and scale 1.0.
+
+Added regression tests for all constructor fields consumed by `a1`, optional q1 layout override, defensive copies, and recursive child defaults. This completes the producer adapter from a source `yjh` region; it does not claim the OCR detector currently constructs a complete `yjh` payload.
+
+## GBC source smoothing correction
+
+The original `gbc.f` smoothing loop updates only pixels inside the inner-dilation mask and accumulates neighbour RGB channels with no colour bias. The prior Kotlin port inverted that mask and added an artificial +1 to left-neighbour channels. Corrected the helper and added an exact 3-pixel row regression test. No build or test execution is claimed for this unpushed batch.

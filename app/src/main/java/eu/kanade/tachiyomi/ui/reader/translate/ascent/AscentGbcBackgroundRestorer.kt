@@ -723,7 +723,7 @@ internal object AscentGbcBackgroundRestorer {
         return levels.first()
     }
 
-    private fun smoothReconstruction(
+    internal fun smoothReconstruction(
         red: FloatArray,
         green: FloatArray,
         blue: FloatArray,
@@ -732,24 +732,31 @@ internal object AscentGbcBackgroundRestorer {
         width: Int,
         height: Int,
     ) {
+        require(width > 0 && height > 0)
+        val area = Math.multiplyExact(width, height)
+        require(
+            red.size == area && green.size == area && blue.size == area &&
+                smoothMask.size == area && neighborMask.size == area
+        )
+
         repeat(SMOOTHING_PASSES) {
             for (y in 0 until height) {
                 val row = y * width
                 for (x in 0 until width) {
                     val index = row + x
-                    if (smoothMask[index]) continue
+                    // Source gbc.f smooths only pixels selected by the inner-dilation mask.
+                    if (!smoothMask[index]) continue
 
                     var redSum = 0f
                     var greenSum = 0f
                     var blueSum = 0f
                     var count = 0
 
-                    // The source adds its one-pixel bias only to the left neighbour;
-                    // right/top/bottom channels are accumulated without that bias.
+                    // Source accumulation adds zero to the left-neighbour channels.
                     if (x > 0 && neighborMask[index - 1]) {
-                        redSum += red[index - 1] + SMOOTH_BIAS
-                        greenSum += green[index - 1] + SMOOTH_BIAS
-                        blueSum += blue[index - 1] + SMOOTH_BIAS
+                        redSum += red[index - 1]
+                        greenSum += green[index - 1]
+                        blueSum += blue[index - 1]
                         count++
                     }
                     if (x < width - 1 && neighborMask[index + 1]) {
@@ -853,6 +860,6 @@ internal object AscentGbcBackgroundRestorer {
     const val CSB_DEFAULT_MAXIMUM_STROKE_SHARE = 1f
     const val CSB_RECT_FALLBACK_MAXIMUM_STROKE_SHARE = 0.55f
     private const val SMOOTHING_PASSES = 4
-    private const val SMOOTH_BIAS = 1f
+
     private const val OPAQUE_ALPHA = -0x1000000
 }
