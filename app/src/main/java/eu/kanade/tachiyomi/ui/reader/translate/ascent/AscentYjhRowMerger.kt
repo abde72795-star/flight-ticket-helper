@@ -112,7 +112,7 @@ internal object AscentYjhRowMerger {
             lower = base.b
         }
 
-        val verticalGap = upper.top - lower.bottom
+        val verticalGap = lower.top - upper.bottom
         val maxHeight = maxOf(base.h, candidate.h)
         if (verticalGap < -(maxHeight / VERTICAL_OVERLAP_DIVISOR) || verticalGap > maxHeight) {
             return false

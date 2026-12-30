@@ -22,13 +22,13 @@ class AscentYjhRowMergerTest {
             bounds = Rect(10, 10, 90, 40),
             region = Rect(0, 0, 100, 100),
             childRects = listOf(Rect(15, 15, 85, 35)),
-            lineCount = 2,
+            rowHeight = 30,
         )
         val loose = row(
             text = "world",
             bounds = Rect(20, 45, 80, 75),
             region = Rect(18, 43, 82, 77),
-            lineCount = 2,
+            rowHeight = 30,
             confidence = 0.8f,
             paragraphCount = 3,
         )
@@ -72,7 +72,7 @@ class AscentYjhRowMergerTest {
             text = "bottom",
             bounds = Rect(10, 45, 90, 75),
             region = Rect(0, 0, 100, 100),
-            lineCount = 2,
+            rowHeight = 30,
         )
         val loose = row(
             text = "top",
@@ -80,7 +80,7 @@ class AscentYjhRowMergerTest {
             region = Rect(0, 0, 100, 100),
             confidence = 0.9f,
             paragraphCount = 1,
-            lineCount = 2,
+            rowHeight = 30,
         )
 
         val result = AscentYjhRowMerger.merge(listOf(balloon, loose))
@@ -95,7 +95,7 @@ class AscentYjhRowMergerTest {
             text = "Hello",
             bounds = Rect(10, 10, 90, 40),
             region = Rect(0, 0, 100, 100),
-            lineCount = 2,
+            rowHeight = 30,
         )
         val loose = row(
             text = "world.",
@@ -103,7 +103,7 @@ class AscentYjhRowMergerTest {
             region = Rect(0, 0, 100, 100),
             confidence = 0.9f,
             paragraphCount = 1,
-            lineCount = 2,
+            rowHeight = 30,
         )
 
         val result = AscentYjhRowMerger.merge(listOf(balloon, loose))
@@ -118,7 +118,7 @@ class AscentYjhRowMergerTest {
             text = "Hello",
             bounds = Rect(10, 10, 90, 40),
             region = Rect(0, 0, 100, 100),
-            lineCount = 2,
+            rowHeight = 30,
         )
         val loose = row(
             text = "world",
@@ -126,7 +126,7 @@ class AscentYjhRowMergerTest {
             region = Rect(0, 0, 140, 100),
             confidence = 0.9f,
             paragraphCount = 1,
-            lineCount = 2,
+            rowHeight = 30,
         )
 
         val result = AscentYjhRowMerger.merge(listOf(balloon, loose))
@@ -155,7 +155,7 @@ class AscentYjhRowMergerTest {
         bounds: Rect = Rect(10, 10, 90, 40),
         region: Rect = Rect(0, 0, 100, 100),
         childRects: List<Rect> = emptyList(),
-        lineCount: Int = 2,
+        rowHeight: Int = 30,
         confidence: Float = 0f,
         paragraphCount: Int = 0,
         isArt: Boolean = false,
@@ -169,7 +169,7 @@ class AscentYjhRowMergerTest {
         e = Rect(region),
         f = 1,
         g = 2,
-        h = lineCount,
+        h = rowHeight,
         i = isArt,
         j = false,
         k = 4,
