@@ -152,7 +152,7 @@ class AscentOcrTranslateControllerTest {
             request(
                 language = AscentOcrModelRegistry.Language.AUTO,
                 forcePaddle = true,
-                paddleOrdinal = 0,
+                paddleOrdinal = 1,
             ),
         ) shouldBe emptyList()
         paddle.calls shouldBe 1

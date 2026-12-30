@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
 import ai.onnxruntime.OrtSession
+import io.mockk.mockk
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -53,19 +54,7 @@ class AscentPaddleTextRecognizerTest {
         quickRecognizerInputName = if (quickAvailable) "quick" else null,
     )
 
-    private fun fakeSession(): OrtSession =
-        java.lang.reflect.Proxy.newProxyInstance(
-            OrtSession::class.java.classLoader,
-            arrayOf(OrtSession::class.java),
-        ) { _, method, _ ->
-            when (method.name) {
-                "close" -> null
-                "toString" -> "fake-ort-session"
-                "hashCode" -> 1
-                "equals" -> false
-                else -> throw UnsupportedOperationException(method.name)
-            }
-        } as OrtSession
+    private fun fakeSession(): OrtSession = mockk(relaxed = true)
 
     @Test
     fun testQuickRecognizerAcceptsHighConfidenceValidText() = runTest {

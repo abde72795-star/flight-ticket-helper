@@ -516,3 +516,16 @@ Added `AscentPaddleOcrEngine` implementing the existing `UncoveredOcrEngine` con
 - Quick recognition remains disabled in production wiring until the missing k2k text-validity helper can be ported from a source-complete class.
 
 This is the first live OCR route integration in Shinpo. Device/runtime acceptance and reader-page validation remain separate gates.
+
+
+## Unit-test diagnostics and corrections
+
+A full release unit-test pass exposed several issues that compilation alone could not catch. Corrected:
+- ONNX Runtime `OrtSession` is a concrete class, so tests now use the project's existing MockK dependency instead of Java dynamic proxies.
+- The source queue must reject an inactive waiter before it can acquire an idle turn.
+- The AUTO-route “ready but Paddle miss” test now uses the source ordinal for the branch that attempts Paddle and then returns empty.
+- Confidence/mean-score tests use a small tolerance for Float-to-Double representation.
+- A test of the default n9i cache key now injects a deterministic clock instead of invoking the Android SystemClock stub.
+- JPEG SOF headers can be shorter than PNG IHDR headers; the generic minimum check now allows a valid 4-byte JPEG prefix while each parser retains its own segment-length checks.
+- p4p rejects invalid image bounds before attempting region decode.
+- Bitmap pixel tests explicitly use Robolectric's native graphics mode; LRU tests use valid encoded PNG input so decode actually touches the intended entry.

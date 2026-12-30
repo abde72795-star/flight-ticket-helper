@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
 import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Assertions.assertTrue
+import kotlin.math.abs
 import org.junit.jupiter.api.Test
 
 class AscentCtcGreedyDecoderTest {
@@ -23,7 +25,7 @@ class AscentCtcGreedyDecoderTest {
         )
 
         result.text shouldBe "A BA".replace(" ", "")
-        result.confidence shouldBe ((0.9f + 0.9f + 0.85f) / 3f)
+        assertTrue(abs(result.confidence - ((0.9f + 0.9f + 0.85f) / 3f)) < 0.000001f)
     }
 
     @Test

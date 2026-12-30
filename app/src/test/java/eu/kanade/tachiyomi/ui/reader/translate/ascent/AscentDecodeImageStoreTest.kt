@@ -8,11 +8,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.junit.jupiter.RobolectricExtension
 import java.io.ByteArrayOutputStream
 
 @ExtendWith(RobolectricExtension::class)
 @Config(sdk = [34], application = android.app.Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AscentDecodeImageStoreTest {
 
     @Test
@@ -37,12 +39,14 @@ class AscentDecodeImageStoreTest {
             idGenerator = { nextId++ },
         )
         val ids = (0 until 8).map {
-            (store.insert(byteArrayOf(it.toByte())) as AscentDecodeImageStore.InsertResult.Stored).image.id
+            (store.insert(encodedPage()) as AscentDecodeImageStore.InsertResult.Stored).image.id
         }
 
         store.contains(ids[0]) shouldBe true
-        assertTrue(store.decode(ids[0], sampleSize = 1) is AscentDecodeImageStore.DecodeResult.Failure)
-        val ninth = (store.insert(byteArrayOf(9)) as AscentDecodeImageStore.InsertResult.Stored).image.id
+        val touched = store.decode(ids[0], sampleSize = 1)
+        assertTrue(touched is AscentDecodeImageStore.DecodeResult.Success)
+        (touched as AscentDecodeImageStore.DecodeResult.Success).bitmap.recycle()
+        val ninth = (store.insert(encodedPage()) as AscentDecodeImageStore.InsertResult.Stored).image.id
 
         store.entryCount() shouldBe 8
         store.contains(ids[0]) shouldBe true

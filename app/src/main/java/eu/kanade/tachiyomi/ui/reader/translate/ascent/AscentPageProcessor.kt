@@ -114,7 +114,7 @@ internal object AscentImageDimensions {
             ((bytes[offset + 2].toInt() and 0xff) shl 8) or
             (bytes[offset + 3].toInt() and 0xff)
 
-    private const val MIN_HEADER_SIZE = 24
+    private const val MIN_HEADER_SIZE = 4
     private const val PNG_IHDR_END = 24
     private const val JPEG_EOI = 0xd9
     private const val JPEG_SOS = 0xda

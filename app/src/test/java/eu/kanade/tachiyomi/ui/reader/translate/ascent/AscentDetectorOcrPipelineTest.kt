@@ -5,22 +5,11 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
-import java.lang.reflect.Proxy
+import io.mockk.mockk
 
 class AscentDetectorOcrPipelineTest {
 
-    private fun unusedSession(): OrtSession =
-        Proxy.newProxyInstance(
-            OrtSession::class.java.classLoader,
-            arrayOf(OrtSession::class.java),
-        ) { _, method, _ ->
-            when (method.name) {
-                "toString" -> "unused-detector-session"
-                "hashCode" -> 1
-                "equals" -> false
-                else -> throw UnsupportedOperationException(method.name)
-            }
-        } as OrtSession
+    private fun unusedSession(): OrtSession = mockk(relaxed = true)
 
     @Test
     fun testPreparesB2kInputAndExtractsProbabilityRunsAndComponents() {

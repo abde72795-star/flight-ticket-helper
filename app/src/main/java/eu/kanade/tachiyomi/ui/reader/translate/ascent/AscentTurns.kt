@@ -26,6 +26,11 @@ internal class AscentTurns {
         lock.lock()
         try {
             waiting.add(waiter)
+            if (!isActive()) {
+                waiting.remove(waiter)
+                released.signalAll()
+                return false
+            }
             if (!taken && far() > 0 && nearerMayAsk()) {
                 released.await(WAIT_INTERVAL_MS, TimeUnit.MILLISECONDS)
             }

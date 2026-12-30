@@ -4,23 +4,11 @@ import ai.onnxruntime.OrtSession
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
-import java.lang.reflect.Proxy
+import io.mockk.mockk
 
 class AscentPaddlePageOcrEngineTest {
 
-    private fun fakeSession(): OrtSession =
-        Proxy.newProxyInstance(
-            OrtSession::class.java.classLoader,
-            arrayOf(OrtSession::class.java),
-        ) { _, method, _ ->
-            when (method.name) {
-                "close" -> null
-                "toString" -> "fake-ort-session"
-                "hashCode" -> 1
-                "equals" -> false
-                else -> throw UnsupportedOperationException(method.name)
-            }
-        } as OrtSession
+    private fun fakeSession(): OrtSession = mockk(relaxed = true)
 
     private fun sessions() = AscentOnnxSessionFactory.Sessions(
         detector = fakeSession(),

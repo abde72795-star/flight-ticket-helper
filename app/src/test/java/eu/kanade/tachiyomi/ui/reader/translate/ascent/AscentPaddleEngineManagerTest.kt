@@ -32,6 +32,7 @@ class AscentPaddleEngineManagerTest {
             createSession = { FakeSession(it.cacheKey) },
             quickEligible = { false },
             runtimeOptions = "raw-options",
+            clockMillis = { 0L },
         )
         val session = manager.acquire(
             AscentOcrModelRegistry.Language.LATIN,

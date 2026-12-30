@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
 import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Assertions.assertTrue
+import kotlin.math.abs
 import org.junit.jupiter.api.Test
 
 class AscentDetectorPolygonFilterTest {
@@ -45,7 +47,7 @@ class AscentDetectorPolygonFilterTest {
         val candidate = requireNotNull(filter())
         candidate.quadrilateral.toList() shouldBe listOf(10, 10, 40, 10, 40, 40, 10, 40)
         candidate.bounds shouldBe AscentDetectorPolygonFilter.Bounds(10, 10, 40, 40)
-        candidate.meanScore shouldBe 0.6
+        assertTrue(abs(candidate.meanScore - 0.6) < 0.000001)
         candidate.contourMinimumSide shouldBe 3.0
         candidate.adjustedMinimumSide shouldBe 5.1
     }

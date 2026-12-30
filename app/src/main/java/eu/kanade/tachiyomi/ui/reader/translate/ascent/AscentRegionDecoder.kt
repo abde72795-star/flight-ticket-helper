@@ -25,6 +25,9 @@ internal class AscentRegionDecoder(
 ) : Closeable {
 
     private val lock = Any()
+    private val imageDimensions by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AscentImageDimensions.read(encodedImage)
+    }
 
     private val regionDecoder: BitmapRegionDecoder? = try {
         BitmapRegionDecoder.newInstance(encodedImage, 0, encodedImage.size, false)
@@ -40,6 +43,10 @@ internal class AscentRegionDecoder(
      * Returns null when neither region nor full-image decoding can supply the request.
      */
     fun decode(top: Int, bottom: Int, width: Int): Bitmap? = synchronized(lock) {
+        val dimensions = imageDimensions ?: return@synchronized null
+        if (top < 0 || bottom <= top || bottom > dimensions.height || width <= 0 || width > dimensions.width) {
+            return@synchronized null
+        }
         val expectedHeight = bottom - top
         val options = BitmapFactory.Options().apply {
             inPreferredConfig = Bitmap.Config.ARGB_8888
