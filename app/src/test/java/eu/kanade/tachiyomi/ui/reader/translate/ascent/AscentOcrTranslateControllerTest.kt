@@ -28,7 +28,6 @@ class AscentOcrTranslateControllerTest {
         override suspend fun recognize(
             image: ByteArray,
             language: AscentOcrModelRegistry.Language,
-            sourceSwitchOrdinal: Int,
         ): List<AscentPageOcr.Region>? {
             calls++
             return result
@@ -40,7 +39,7 @@ class AscentOcrTranslateControllerTest {
         forcePaddle: Boolean = false,
         modeAllowsMlKit: Boolean = true,
         preferMlKitFirst: Boolean = false,
-        paddleOrdinal: Int = 0,
+        paddleAvailability: AscentPaddleAvailability = AscentPaddleAvailability.READY,
     ) = AscentOcrTranslateController.Request(
         image = byteArrayOf(1),
         language = language,
@@ -50,7 +49,7 @@ class AscentOcrTranslateControllerTest {
         specialRead = false,
         specialReadPrefersPaddle = false,
         preferMlKitFirst = preferMlKitFirst,
-        paddleStatusOrdinal = paddleOrdinal,
+        paddleAvailability = paddleAvailability,
     )
 
     @Test
@@ -127,7 +126,7 @@ class AscentOcrTranslateControllerTest {
     }
 
     @Test
-    fun testAutoLanguageFetchingStatusesReturnEmptyBeforePaddle() = runTest {
+    fun testAutoLanguageFailedAvailabilityReturnsEmptyBeforePaddle() = runTest {
         val mlKit = FakeMlKit()
         val paddle = FakePaddle()
         val controller = controller(mlKit, paddle)
@@ -136,14 +135,14 @@ class AscentOcrTranslateControllerTest {
             request(
                 language = AscentOcrModelRegistry.Language.AUTO,
                 forcePaddle = true,
-                paddleOrdinal = 2,
+                paddleAvailability = AscentPaddleAvailability.FAILED,
             ),
         ) shouldBe emptyList()
         paddle.calls shouldBe 0
     }
 
     @Test
-    fun testAutoLanguageReadyButNoTextReturnsEmptyAfterPaddleMiss() = runTest {
+    fun testAutoLanguageFetchingAvailabilityWithNoTextReturnsEmptyAfterPaddleMiss() = runTest {
         val mlKit = FakeMlKit()
         val paddle = FakePaddle(result = null)
         val controller = controller(mlKit, paddle)
@@ -152,7 +151,7 @@ class AscentOcrTranslateControllerTest {
             request(
                 language = AscentOcrModelRegistry.Language.AUTO,
                 forcePaddle = true,
-                paddleOrdinal = 1,
+                paddleAvailability = AscentPaddleAvailability.FETCHING,
             ),
         ) shouldBe emptyList()
         paddle.calls shouldBe 1
