@@ -88,10 +88,16 @@ internal class AscentA5pLongPageTranslationBatcher(
                 val outputBytes = if (translatedBytes.isEmpty()) encodedImages[index] else translatedBytes
                 decoded[key] = imageCodec.decode(outputBytes)
             }
-            for (key in request.nextKeys) {
+            for ((index, key) in request.nextKeys.withIndex()) {
                 val translatedBytes = translated[key] ?: continue
-                if (translatedBytes.isEmpty()) continue
-                decoded[key] = imageCodec.decode(translatedBytes)
+                // Match current-strip semantics: an empty output is a completed no-text page,
+                // not a missing result. Keep its original encoded image for the reader callback.
+                val outputBytes = if (translatedBytes.isEmpty()) {
+                    request.nextImages[index]
+                } else {
+                    translatedBytes
+                }
+                decoded[key] = imageCodec.decode(outputBytes)
             }
             return decoded
         } catch (error: Throwable) {
