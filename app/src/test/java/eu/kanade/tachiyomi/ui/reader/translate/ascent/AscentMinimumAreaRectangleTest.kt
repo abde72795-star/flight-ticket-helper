@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
 import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -77,8 +78,8 @@ class AscentMinimumAreaRectangleTest {
             ),
         )
 
-        abs(rectangle.minimumSide - hypot(5.0, 5.0)) < 1e-9 shouldBe true
-        abs(rectangle.area - 50.0) < 1e-9 shouldBe true
+        assertTrue(abs(rectangle.minimumSide - hypot(5.0, 5.0)) < 1e-9)
+        assertTrue(abs(rectangle.area - 50.0) < 1e-9)
     }
 
     @Test
