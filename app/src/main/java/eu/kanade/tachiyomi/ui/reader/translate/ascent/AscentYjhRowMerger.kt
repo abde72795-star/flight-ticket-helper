@@ -67,7 +67,7 @@ internal object AscentYjhRowMerger {
                     l = base.l,
                     m = 0f,
                     n = null,
-                    o = minOf(base.m, candidate.o),
+                    o = minOf(base.o, candidate.o),
                     p = base.p,
                     q = base.q + candidate.q,
                     r = listOf(candidate),
