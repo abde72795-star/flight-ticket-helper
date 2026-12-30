@@ -34,7 +34,11 @@ class AscentInpainterTest {
                 val dx = (x - 300) / 180.0
                 val dy = (y - 300) / 220.0
                 val d = dx * dx + dy * dy
-                if (d <= 1.0) page.pixels[y * 900 + x] = gray(255) else if (d <= 1.07) page.pixels[y * 900 + x] = gray(0)
+                if (d <= 1.0) {
+                    page.pixels[y * 900 + x] = gray(255)
+                } else if (d <= 1.07) {
+                    page.pixels[y * 900 + x] = gray(0)
+                }
             }
         }
         val columns = listOf(240, 290, 340)
