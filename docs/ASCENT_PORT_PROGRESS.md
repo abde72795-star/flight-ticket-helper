@@ -396,3 +396,8 @@ Added \`AscentOrtRecognizerSessionRunner\` and \`AscentPaddleTextRecognizer\`:
 - applies the b2k quick-vs-full confidence/text-validity fallback and rotated-region exclusion.
 
 The quadrilateral crop and h2k contour extraction that feed these recognizer regions remain separate dependencies. This component accepts an already extracted \`AscentOcrRegion\`; it does not claim the whole OCR path is connected yet.
+
+
+## PageTranslation ahead-window edge-case correction
+
+The reader-page reference is now validated against the live chapter page-list bounds before lookahead. Fetch jobs outside the newly calculated window are cancelled before returning from an all-ready/empty window, so stale work cannot remain registered merely because there is no missing page in the current window.

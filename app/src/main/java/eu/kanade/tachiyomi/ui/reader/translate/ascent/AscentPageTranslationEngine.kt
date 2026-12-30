@@ -237,7 +237,9 @@ internal class AscentPageTranslationEngine<P : Any>(
     private fun findVisibleChapterPages(showingPage: Pair<Long, Int>): List<P>? {
         val page = lastShownPage ?: return null
         if (reader.chapterId(page) != showingPage.first) return null
-        return reader.pagesOf(page)
+        val pages = reader.pagesOf(page) ?: return null
+        if (showingPage.second !in pages.indices) return null
+        return pages
     }
 
     @Volatile
@@ -248,8 +250,13 @@ internal class AscentPageTranslationEngine<P : Any>(
             .takeIf { it >= 0 } ?: pages.size
 
     private fun fetchAhead(pages: List<P>, firstMissing: Int) {
-        if (firstMissing !in pages.indices) return
         val ids = pages.map(reader::pageId)
+        val keep = ids.toSet()
+        val noLongerNeeded = AscentAheadFetches.toLetGo(fetching.keys, keep)
+        noLongerNeeded.forEach { key ->
+            fetching.remove(key)?.cancel()
+        }
+        if (firstMissing !in pages.indices) return
         val toAsk = AscentAheadFetches.toAsk(
             keys = ids,
             firstUnreadyIndex = firstMissing,
@@ -270,9 +277,6 @@ internal class AscentPageTranslationEngine<P : Any>(
             }
             fetching[key] = job
         }
-        val keep = ids.toSet()
-        val released = AscentAheadFetches.toLetGo(fetching.keys, keep)
-        stopFetching(keep - released.toSet())
     }
 
     private fun watchArrival(page: P) {
