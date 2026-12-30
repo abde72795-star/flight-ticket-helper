@@ -342,14 +342,13 @@ internal object AscentGbcBackgroundRestorer {
             val stepX = max(1, bounds.width() / FALLBACK_GRID_DIVISOR)
             val stepY = max(1, bounds.height() / FALLBACK_GRID_DIVISOR)
 
-            // Source order: when srb exists, sample its filtered grid first; if it still
-            // yields too few points, retry unfiltered. With no srb, the source skips pass 0
-            // and executes only the unfiltered pass 1.
+            // Source order: pass 0 is unrestricted when srb exists; if it yields too few
+            // samples, pass 1 applies srb. With no srb, retain the safe unrestricted fallback.
             if (secondaryFilter != null) {
-                sampleGrid(bitmap, bounds, qrb, secondaryFilter, stepX, stepY, borderSamples)
+                sampleGrid(bitmap, bounds, qrb, null, stepX, stepY, borderSamples)
                 if (borderSamples.size < MIN_BORDER_SAMPLES) {
                     borderSamples.clear()
-                    sampleGrid(bitmap, bounds, qrb, null, stepX, stepY, borderSamples)
+                    sampleGrid(bitmap, bounds, qrb, secondaryFilter, stepX, stepY, borderSamples)
                 }
             } else {
                 sampleGrid(bitmap, bounds, qrb, null, stepX, stepY, borderSamples)
@@ -403,17 +402,19 @@ internal object AscentGbcBackgroundRestorer {
 
         val backgroundCandidates = ArrayList<PaletteEntry>()
         for (border in borderPalette) {
-            var nearbyCount = 0
-            var hasNearbyTarget = false
-            for (target in targetPalette) {
-                if (AscentGbcMaskOps.rgbDistance(target.color, border.color) <= COLOR_CLUSTER_DISTANCE) {
-                    nearbyCount += target.count
-                    hasNearbyTarget = true
-                }
+            // m21272d over the border palette measures the share of border samples that
+            // belong to this nearby colour family; the target palette is a separate
+            // exclusion check and must not be used as the share numerator.
+            val nearbyBorderCount = borderPalette.asSequence()
+                .filter { AscentGbcMaskOps.rgbDistance(it.color, border.color) <= COLOR_CLUSTER_DISTANCE }
+                .sumOf(PaletteEntry::count)
+            val hasNearbyTarget = targetPalette.any {
+                AscentGbcMaskOps.rgbDistance(it.color, border.color) <= COLOR_CLUSTER_DISTANCE
             }
-            val share = nearbyCount.toFloat() / borderSamples.size.coerceAtLeast(1).toFloat()
+            val borderShare = nearbyBorderCount.toFloat() /
+                borderSamples.size.coerceAtLeast(1).toFloat()
             if (
-                share >= BACKGROUND_TARGET_SHARE ||
+                borderShare >= BACKGROUND_TARGET_SHARE ||
                 targetPalette.isEmpty() ||
                 !hasNearbyTarget
             ) {
@@ -695,18 +696,32 @@ internal object AscentGbcBackgroundRestorer {
                     var blueSum = 0f
                     var count = 0
 
-                    fun addNeighbor(neighbor: Int) {
-                        if (!neighborMask[neighbor]) return
-                        redSum += red[neighbor] + SMOOTH_BIAS
-                        greenSum += green[neighbor] + SMOOTH_BIAS
-                        blueSum += blue[neighbor] + SMOOTH_BIAS
+                    // The source adds its one-pixel bias only to the left neighbour;
+                    // right/top/bottom channels are accumulated without that bias.
+                    if (x > 0 && neighborMask[index - 1]) {
+                        redSum += red[index - 1] + SMOOTH_BIAS
+                        greenSum += green[index - 1] + SMOOTH_BIAS
+                        blueSum += blue[index - 1] + SMOOTH_BIAS
                         count++
                     }
-
-                    if (x > 0) addNeighbor(index - 1)
-                    if (x < width - 1) addNeighbor(index + 1)
-                    if (y > 0) addNeighbor(index - width)
-                    if (y < height - 1) addNeighbor(index + width)
+                    if (x < width - 1 && neighborMask[index + 1]) {
+                        redSum += red[index + 1]
+                        greenSum += green[index + 1]
+                        blueSum += blue[index + 1]
+                        count++
+                    }
+                    if (y > 0 && neighborMask[index - width]) {
+                        redSum += red[index - width]
+                        greenSum += green[index - width]
+                        blueSum += blue[index - width]
+                        count++
+                    }
+                    if (y < height - 1 && neighborMask[index + width]) {
+                        redSum += red[index + width]
+                        greenSum += green[index + width]
+                        blueSum += blue[index + width]
+                        count++
+                    }
 
                     if (count > 0) {
                         red[index] = redSum / count.toFloat()
