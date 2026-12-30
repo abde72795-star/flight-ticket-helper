@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.annotation.Config
-import org.robolectric.junit5.RobolectricExtension
+import org.robolectric.junit.jupiter.RobolectricExtension
 import java.io.ByteArrayOutputStream
 
 @ExtendWith(RobolectricExtension::class)

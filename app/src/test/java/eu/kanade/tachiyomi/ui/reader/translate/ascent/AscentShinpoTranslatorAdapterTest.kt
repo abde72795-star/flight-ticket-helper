@@ -9,7 +9,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.annotation.Config
-import org.robolectric.junit5.RobolectricExtension
+import org.robolectric.junit.jupiter.RobolectricExtension
 
 @ExtendWith(RobolectricExtension::class)
 @Config(sdk = [34], application = android.app.Application::class)

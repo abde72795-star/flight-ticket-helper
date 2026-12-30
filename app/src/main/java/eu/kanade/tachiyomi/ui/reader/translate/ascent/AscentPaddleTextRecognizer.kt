@@ -7,7 +7,7 @@ import java.nio.FloatBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal interface AscentRecognizerSessionRunner {
+internal fun interface AscentRecognizerSessionRunner {
     fun run(
         role: AscentOnnxSessionFactory.Role,
         session: OrtSession,

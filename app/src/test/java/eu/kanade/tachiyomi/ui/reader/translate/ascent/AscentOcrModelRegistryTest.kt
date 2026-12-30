@@ -31,11 +31,11 @@ class AscentOcrModelRegistryTest {
     @Test
     fun testAllModelFilesHaveExactLengthHashesAndImmutableRevisionUrls() {
         AscentOcrModelRegistry.allFiles.forEach { file ->
-            file.expectedBytes > 0L shouldBe true
-            file.sha256.length shouldBe 64
-            file.sha256.matches(Regex("^[a-f0-9]{64}$")) shouldBe true
+            check(file.expectedBytes > 0L)
+            check(file.sha256.length == 64)
+            check(file.sha256.matches(Regex("^[a-f0-9]{64}$")))
             val revision = file.downloadUrl.substringAfter("/resolve/").substringBefore('/')
-            revision.length shouldBe 40
+            check(revision.length == 40)
         }
 
         AscentOcrModelRegistry.allFiles.map { it.fileName }.distinct().size shouldBe 23
