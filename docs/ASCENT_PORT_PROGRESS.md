@@ -211,10 +211,23 @@ Separated the two different AUTO empty-result cases present in znh: fetching/una
 
 ## n9i cache-key and quick-recognizer source correction
 
-The complete decompiled \`n9i.m30522b()\` body in the diagnostic source was checked. The manager now follows its actual contract:
-- Cache key is produced from the recognizer model name, a suffix (\`""\` only when both optional quick files exist; otherwise \`"+quick"\`), and raw Ascent options \`a5p.f436s\`, passed through \`pxh.m33563r\`. The join is injected instead of substituting a guessed runtime version/profile key.
-- Quick selection requires both the source mode predicate and the exact script enum predicate (\`rkh.f77875e\`). The rkh enum declaration is absent from the committed source tree, so this predicate is injected rather than assuming Latin.
-- Present quick assets carry the small model, parsed dictionary and a default confidence of 0.97 (the caller supplies the parsed \`sure\` override).
+The complete decompiled `n9i.m30522b()` body in the diagnostic source was checked. The manager now follows its actual contract:
+- Cache key is produced from the recognizer model name, a suffix (`""` only when both optional quick files exist; otherwise `"+quick"`), and raw Ascent options `a5p.f436s`, passed through `pxh.m33563r`. The join is injected instead of substituting a guessed runtime version/profile key.
+- Quick selection requires both the source mode predicate and the exact script enum predicate (`rkh.f77875e`). The rkh enum declaration is absent from the committed source tree, so this predicate is injected rather than assuming Latin.
+- Present quick assets carry the small model, parsed dictionary and a default confidence of 0.97 (the caller supplies the parsed `sure` override).
 - The main recognizer dictionary is explicit session input; file loading/parsing remains in the model repository.
-- \`LinkageError\` marks the ORT runtime unavailable but leaves cached sessions intact in this catch branch. Ordinary \`Exception\` still closes and clears all sessions.
-- \`threads\` is independently passed to b2k; \`i2k\` contains max-pixels, block, spin and line-worker settings.
+- `LinkageError` marks the ORT runtime unavailable but leaves cached sessions intact in this catch branch. Ordinary `Exception` still closes and clears all sessions.
+- `threads` is independently passed to b2k; `i2k` contains max-pixels, block, spin and line-worker settings.
+
+
+## Twelfth faithful Kotlin port: u9i/iqi model download lifecycle
+
+Added `AscentOcrModelDownloader.kt` with focused unit tests from the full decompiled Ascent sources:
+- `u9i.m36502a/b/d/e/f/g/h/i`: per-file readiness, language-group readiness, network-keyed retry state, background single-file/group scheduling and disk-space gate.
+- `iqi.m25658a/b`: HTTP Range resume, strict Content-Range validation, 20s connect / 30s read timeout, 64 KiB streaming, SHA-256 verification, partial-file retention on short/interrupted reads, and final rename only after verification.
+- Single-file and language-group backoff starts at 60 seconds, doubles to a 30-minute cap, and is bypassed when the active network identity changes.
+- The original 20 MiB minimum free-space reserve is preserved separately from the model bytes required by the pending request.
+- The downloader uses the exact pinned files from `AscentOcrModelRegistry`; it does not download a model for AUTO, since the source resolves AUTO before requesting a recognizer.
+
+Boundary:
+- This commit ports file acquisition and readiness only. It does not claim the complete `b2k` ONNX detector/recognizer inference pipeline or connect downloads into `n9i`/the reader route yet.
