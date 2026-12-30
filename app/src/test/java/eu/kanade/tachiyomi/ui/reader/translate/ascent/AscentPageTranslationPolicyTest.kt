@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 class AscentPageTranslationPolicyTest {
 
     @Test
-    fun \`ahead counts preserve original tier formulas\`() {
+    fun `ahead counts preserve original tier formulas`() {
         AscentPageTranslationPolicy.aheadPages(0) shouldBe 8
         AscentPageTranslationPolicy.aheadPages(2) shouldBe 12
         AscentPageTranslationPolicy.aheadPages(5) shouldBe 18
@@ -15,14 +15,14 @@ class AscentPageTranslationPolicyTest {
     }
 
     @Test
-    fun \`core context and follow up group sizes match the source\`() {
+    fun `core context and follow up group sizes match the source`() {
         AscentPageTranslationPolicy.CORE_PAGES shouldBe 4
         AscentPageTranslationPolicy.CONTEXT_PAGES shouldBe 1
         AscentPageTranslationPolicy.FOLLOWING_PAGES shouldBe 8
     }
 
     @Test
-    fun \`cache budgets scale with the clamped phone tier\`() {
+    fun `cache budgets scale with the clamped phone tier`() {
         AscentPageTranslationPolicy.cacheMultiplier(-5) shouldBe 1
         AscentPageTranslationPolicy.cacheMultiplier(0) shouldBe 1
         AscentPageTranslationPolicy.cacheMultiplier(1) shouldBe 2
@@ -36,7 +36,7 @@ class AscentPageTranslationPolicyTest {
     }
 
     @Test
-    fun \`tall page detection uses a strict four times height ratio\`() {
+    fun `tall page detection uses a strict four times height ratio`() {
         AscentPageTranslationPolicy.manyScreensTall(100, 400) shouldBe false
         AscentPageTranslationPolicy.manyScreensTall(100, 401) shouldBe true
         AscentPageTranslationPolicy.manyScreensTall(0, 500) shouldBe false

@@ -14,7 +14,7 @@ import java.io.ByteArrayOutputStream
 class AscentRegionDecoderTest {
 
     @Test
-    fun \`decodes the requested rectangle without changing its pixel coordinates\`() {
+    fun `decodes the requested rectangle without changing its pixel coordinates`() {
         val decoder = AscentRegionDecoder(encodedPage())
         val region = decoder.decode(top = 5, bottom = 15, width = 20)
 
@@ -28,7 +28,7 @@ class AscentRegionDecoderTest {
     }
 
     @Test
-    fun \`returns null when the request exceeds the source image bounds\`() {
+    fun `returns null when the request exceeds the source image bounds`() {
         val decoder = AscentRegionDecoder(encodedPage())
 
         decoder.decode(top = 25, bottom = 35, width = 20) shouldBe null
@@ -38,12 +38,17 @@ class AscentRegionDecoderTest {
     }
 
     @Test
-    fun \`close is idempotent and later requests are rejected\`() {
+    fun `close releases the decoder and later requests use the full image fallback`() {
         val decoder = AscentRegionDecoder(encodedPage())
         decoder.close()
         decoder.close()
 
-        decoder.decode(top = 0, bottom = 5, width = 20) shouldBe null
+        val region = decoder.decode(top = 10, bottom = 15, width = 20)
+        region?.width shouldBe 20
+        region?.height shouldBe 5
+        region?.getPixel(0, 0) shouldBe Color.rgb(10, 40, 90)
+        region?.recycle()
+        decoder.close()
     }
 
     private fun encodedPage(): ByteArray {

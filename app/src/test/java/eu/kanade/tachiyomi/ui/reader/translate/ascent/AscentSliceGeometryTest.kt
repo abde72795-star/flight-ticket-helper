@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 class AscentSliceGeometryTest {
 
     @Test
-    fun \`normal images remain a single slice and threshold is strict\`() {
+    fun `normal images remain a single slice and threshold is strict`() {
         AscentSliceGeometry.sliceCount(100, 400) shouldBe 1
         AscentSliceGeometry.sliceCount(100, 401) shouldBe 2
         AscentSliceGeometry.sliceCount(0, 900) shouldBe 1
@@ -14,14 +14,14 @@ class AscentSliceGeometryTest {
     }
 
     @Test
-    fun \`tall image slice count uses the original two point five width target\`() {
+    fun `tall image slice count uses the original two point five width target`() {
         AscentSliceGeometry.sliceCount(100, 1_000) shouldBe 4
         AscentSliceGeometry.sliceCount(200, 2_100) shouldBe 5
         AscentSliceGeometry.sliceCount(100, 2_500) shouldBe 10
     }
 
     @Test
-    fun \`slice bounds are proportional even aligned and preserve exact outer edges\`() {
+    fun `slice bounds are proportional even aligned and preserve exact outer edges`() {
         val first = AscentSliceGeometry.slice(80, 101, "p", 0, 3)
         val second = AscentSliceGeometry.slice(80, 101, "p", 1, 3)
         val third = AscentSliceGeometry.slice(80, 101, "p", 2, 3)
@@ -35,7 +35,7 @@ class AscentSliceGeometryTest {
     }
 
     @Test
-    fun \`single slice keeps original key and whole page bounds\`() {
+    fun `single slice keeps original key and whole page bounds`() {
         val slice = AscentSliceGeometry.slice(50, 40, "chapter:page", 0, 1)
 
         slice.key shouldBe "chapter:page"
@@ -46,7 +46,7 @@ class AscentSliceGeometryTest {
     }
 
     @Test
-    fun \`multi slice key encodes slice index and total count\`() {
+    fun `multi slice key encodes slice index and total count`() {
         AscentSliceGeometry.slice(100, 1_000, "chapter:page", 2, 4).key shouldBe "chapter:page#2/4"
     }
 }

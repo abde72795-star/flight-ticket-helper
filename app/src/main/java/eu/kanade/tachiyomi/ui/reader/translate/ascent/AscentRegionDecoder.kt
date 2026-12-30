@@ -34,15 +34,12 @@ internal class AscentRegionDecoder(
 
     private var fullBitmap: Bitmap? = null
     private var hasLoggedOffsetCorrection = false
-    private var closed = false
 
     /**
      * Decodes [top] (inclusive) until [bottom] (exclusive), returning [width] pixels.
      * Returns null when neither region nor full-image decoding can supply the request.
      */
     fun decode(top: Int, bottom: Int, width: Int): Bitmap? = synchronized(lock) {
-        if (closed) return@synchronized null
-
         val expectedHeight = bottom - top
         val options = BitmapFactory.Options().apply {
             inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -61,7 +58,7 @@ internal class AscentRegionDecoder(
             if (!validOffset || region.width < width) {
                 Log.w(
                     LOG_TAG,
-                    "rows $top..$bottom came back \${region.width}x\${region.height}: cut from the whole page",
+                    "rows $top..$bottom came back ${region.width}x${region.height}: cut from the whole page",
                 )
                 region.recycle()
                 region = null
@@ -70,7 +67,7 @@ internal class AscentRegionDecoder(
                     hasLoggedOffsetCorrection = true
                     Log.i(
                         LOG_TAG,
-                        "rows $top..$bottom came back from row \${top - offset}: cut to the rows asked for",
+                        "rows $top..$bottom came back from row ${top - offset}: cut to the rows asked for",
                     )
                 }
 
@@ -113,9 +110,6 @@ internal class AscentRegionDecoder(
 
     override fun close() {
         synchronized(lock) {
-            if (closed) return
-            closed = true
-
             try {
                 regionDecoder?.recycle()
             } catch (_: Throwable) {

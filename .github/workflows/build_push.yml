@@ -6,7 +6,6 @@ on:
       - feature/tachiyomi-r10778
       - claude/balloon-field-ascent
       - claude/viewport-first-exp
-      - codex/ascent-faithful-port-2026-12-30
     paths:
       - '**'
       - '!**.md'

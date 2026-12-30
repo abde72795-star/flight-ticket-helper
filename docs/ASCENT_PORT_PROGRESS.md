@@ -1,39 +1,39 @@
 # Ascent faithful port — progress
 
 ## Fixed baseline
-- Shinpo repository: \`abde72795-star/flight-ticket-helper\`
+- Shinpo repository: `abde72795-star/flight-ticket-helper`
 - Base workflow: [52433512628](https://github.com/abde72795-star/flight-ticket-helper/actions/runs/52433512628)
-- Base commit: \`bf09378db3f483b2ee93d3db18383e9c98759b25\`
-- Isolated work branch: \`codex/ascent-faithful-port-2026-12-30\`
-- Ascent repository: \`abde72795-star/dex\`
-- Ascent source branch: \`ascent-diagnostic-experiment\`
+- Base commit: `bf09378db3f483b2ee93d3db18383e9c98759b25`
+- Isolated work branch: `codex/ascent-faithful-port-2026-12-30`
+- Ascent repository: `abde72795-star/dex`
+- Ascent source branch: `ascent-diagnostic-experiment`
 
 Claude branches are not modified, merged, or used as a base.
 
 ## Source files verified
-All hashes identify the files fetched from \`dex/ascent-diagnostic-experiment\`.
+All hashes identify the files fetched from `dex/ascent-diagnostic-experiment`.
 
 | Component | Source path | Blob SHA |
 |---|---|---|
-| PageTranslation | \`diagnostic-output/reader-source/smali_classes4/com/rlmobile/ascent/reader/app/ui/reader/PageTranslation.smali\` | \`041c18b2faa412270ae2f305d3d1330c55db9595\` |
-| AheadFetches | \`diagnostic-output/reader-source/smali_classes4/com/rlmobile/ascent/reader/app/ui/reader/AheadFetches.smali\` | \`a9d70d59a7782a54407d7a21b26b671d94a3735e\` |
-| PageRetries | \`diagnostic-output/reader-source/smali_classes4/com/rlmobile/ascent/reader/app/ui/reader/loader/PageRetries.smali\` | \`f05790f0ca1d33df426838b6cdd002c801db79dc\` |
-| DecodeService | \`diagnostic-output/reader-source/smali_classes4/com/rm/browser/ocr/decode/DecodeService.smali\` | \`51b2c8be3baa102ce8d7e7885c7e2b222eb44882\` |
-| a5p | \`diagnostic-output/reader-source/smali_classes4/a5p.smali\` | \`c8a6280d75345112cbe3828422dabe1baf90acf5\` |
-| p4p | \`diagnostic-output/reader-source/smali_classes4/p4p.smali\` | \`c8dc2593a581fac23f22d5f58599949b1e454548\` |
-| woh | \`diagnostic-output/reader-source/smali_classes4/woh.smali\` | \`808937de3b317b891445fe731c62e70e42c21782\` |
-| znh | \`diagnostic-output/reader-source/smali_classes4/znh.smali\` | \`93d12c82bce9b754e5e0e903fb16b1252ad17a0f\` |
-| n9i | \`diagnostic-output/reader-source/smali_classes4/n9i.smali\` | \`71c7ce47cda9622447470f1d98f5d849a19bc474\` |
-| a9i | \`diagnostic-output/reader-source/smali_classes4/a9i.smali\` | \`2e2e3def57aa29ad98feb0a0f8c67ad528e6e256\` |
-| gbc | \`diagnostic-output/reader-source/smali_classes4/gbc.smali\` | \`1023383c5ce89b9642e385f354208d7ad117b46f\` |
-| csb | \`diagnostic-output/reader-source/smali_classes4/csb.smali\` | \`4cf94bab05f4036549cfbc47e1db7320a724e22f\` |
+| PageTranslation | `diagnostic-output/reader-source/smali_classes4/com/rlmobile/ascent/reader/app/ui/reader/PageTranslation.smali` | `041c18b2faa412270ae2f305d3d1330c55db9595` |
+| AheadFetches | `diagnostic-output/reader-source/smali_classes4/com/rlmobile/ascent/reader/app/ui/reader/AheadFetches.smali` | `a9d70d59a7782a54407d7a21b26b671d94a3735e` |
+| PageRetries | `diagnostic-output/reader-source/smali_classes4/com/rlmobile/ascent/reader/app/ui/reader/loader/PageRetries.smali` | `f05790f0ca1d33df426838b6cdd002c801db79dc` |
+| DecodeService | `diagnostic-output/reader-source/smali_classes4/com/rm/browser/ocr/decode/DecodeService.smali` | `51b2c8be3baa102ce8d7e7885c7e2b222eb44882` |
+| a5p | `diagnostic-output/reader-source/smali_classes4/a5p.smali` | `c8a6280d75345112cbe3828422dabe1baf90acf5` |
+| p4p | `diagnostic-output/reader-source/smali_classes4/p4p.smali` | `c8dc2593a581fac23f22d5f58599949b1e454548` |
+| woh | `diagnostic-output/reader-source/smali_classes4/woh.smali` | `808937de3b317b891445fe731c62e70e42c21782` |
+| znh | `diagnostic-output/reader-source/smali_classes4/znh.smali` | `93d12c82bce9b754e5e0e903fb16b1252ad17a0f` |
+| n9i | `diagnostic-output/reader-source/smali_classes4/n9i.smali` | `71c7ce47cda9622447470f1d98f5d849a19bc474` |
+| a9i | `diagnostic-output/reader-source/smali_classes4/a9i.smali` | `2e2e3def57aa29ad98feb0a0f8c67ad528e6e256` |
+| gbc | `diagnostic-output/reader-source/smali_classes4/gbc.smali` | `1023383c5ce89b9642e385f354208d7ad117b46f` |
+| csb | `diagnostic-output/reader-source/smali_classes4/csb.smali` | `4cf94bab05f4036549cfbc47e1db7320a724e22f` |
 
 ## First Kotlin ports
-Added under \`app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ascent/\`:
-- \`AscentAheadFetches\`: \`below\`, \`pageOf\`, \`readyRun\`, \`toAsk\`, \`toLetGo\`.
-- \`AscentPageRetries\`: synchronized retry-state map, monotonic time source, retry reservation, permanent failure and reset semantics.
+Added under `app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ascent/`:
+- `AscentAheadFetches`: `below`, `pageOf`, `readyRun`, `toAsk`, `toLetGo`.
+- `AscentPageRetries`: synchronized retry-state map, monotonic time source, retry reservation, permanent failure and reset semantics.
 
-The PageRetries Smali delay array is \`0x7d0\`, \`0x1770\`, \`0x3a98\`: **2,000 / 6,000 / 15,000 ms**. A prose note saying 3,000 ms for the first delay is contradicted by these actual source literals; the code port follows Smali.
+The PageRetries Smali delay array is `0x7d0`, `0x1770`, `0x3a98`: **2,000 / 6,000 / 15,000 ms**. A prose note saying 3,000 ms for the first delay is contradicted by these actual source literals; the code port follows Smali.
 
 Unit tests cover bounds, strip-key identity, contiguous ready prefix, pending request calculation, cancellation candidates, retry schedule, exhausted attempts and reset.
 
@@ -49,29 +49,29 @@ The engine is not complete. Pending components include the full PageTranslation 
 
 ## Second faithful Kotlin port: p4p region decoder
 
-Added \`AscentRegionDecoder.kt\` and \`AscentRegionDecoderTest.kt\`.
+Added `AscentRegionDecoder.kt` and `AscentRegionDecoderTest.kt`.
 
 Source inspected in both decompiled Java and Smali:
-- \`Ascent_Engine_Extraction/source/p000_p4p.java.part01.txt\`
-- \`diagnostic-output/reader-source/smali_classes4/p4p.smali\`
-- Source Smali blob SHA: \`c8dc2593a581fac23f22d5f58599949b1e454548\`
+- `Ascent_Engine_Extraction/source/p000_p4p.java.part01.txt`
+- `diagnostic-output/reader-source/smali_classes4/p4p.smali`
+- Source Smali blob SHA: `c8dc2593a581fac23f22d5f58599949b1e454548`
 
-The implementation preserves the original region decode, vertical-offset correction, one-time full-image fallback cache, bounds checks, and disposal. Synchronization around decode/close prevents a close race. The previous \`RegionPageDecoder\` is untouched until its callers can be redirected safely.
+The implementation preserves the original region decode, vertical-offset correction, one-time full-image fallback cache, bounds checks, and disposal. Synchronization around decode/close prevents a close race. The previous `RegionPageDecoder` is untouched until its callers can be redirected safely.
 
 Tests cover requested pixel coordinates, out-of-bounds rejection, and idempotent close. Offset-correction behavior is not claimed as runtime-tested; it requires a fixture capable of reproducing the platform decoder's shifted-region response.
 
 
 ## Third faithful Kotlin port: PageTranslation policy
 
-Added \`AscentPageTranslationPolicy.kt\` and its unit tests, based on the decompiled PageTranslation source. Confirmed constants and formulas:
+Added `AscentPageTranslationPolicy.kt` and its unit tests, based on the decompiled PageTranslation source. Confirmed constants and formulas:
 - Core group: 4 pages
 - Context: 1 page on each side
 - Follow-up pages: 8
-- Ahead pages: \`aheadTier * 2 + 8\`
-- Next chapter pages: \`aheadTier + 4\`
+- Ahead pages: `aheadTier * 2 + 8`
+- Next chapter pages: `aheadTier + 4`
 - Main page cache: 16 MiB base
 - Partial cache: 12 MiB base
-- Cache multiplier: \`1 shl clamp(phoneTier, 0, 2)\` (1x, 2x or 4x)
+- Cache multiplier: `1 shl clamp(phoneTier, 0, 2)` (1x, 2x or 4x)
 - Tall-page predicate: positive width and height strictly greater than four times width
 
 This file contains the source-backed policy only; the PageTranslation lifecycle and asynchronous state machine still need to be ported and wired to ReaderViewModel.
@@ -79,12 +79,25 @@ This file contains the source-backed policy only; the PageTranslation lifecycle 
 
 ## Fourth faithful Kotlin port: a5p slice geometry
 
-Added \`AscentSliceGeometry.kt\` and unit tests, based on the Smali bodies of a5p.d() and a5p.k() (source blob SHA \`c8a6280d75345112cbe3828422dabe1baf90acf5\`).
+Added `AscentSliceGeometry.kt` and unit tests, based on the Smali bodies of a5p.d() and a5p.k() (source blob SHA `c8a6280d75345112cbe3828422dabe1baf90acf5`).
 
 - The split condition is strict: height > 4 × width.
 - Slice count is max(ceil(height / (width × 2.5)), 2).
 - Intermediate vertical boundaries are proportional and rounded down to even coordinates.
 - The first and final edges remain 0 and the original image height.
-- Split keys append \`#index/count\`; a single slice retains the original key.
+- Split keys append `#index/count`; a single slice retains the original key.
 
 The dimension parser a5p.n() is not claimed complete here: its PNG/JPEG paths and BitmapFactory fallback were inspected, but its WebP parsing depends on helper nnj, which was not present at the expected path in the diagnostic tree. That parser remains pending rather than being replaced with a guessed partial implementation.
+
+
+## Build workflow correction
+
+The requested baseline run \`52433512628\` was produced by \`translation-branch-build.yml\`, not generic \`build_push.yml\`. The isolated branch is now included in that exact workflow's branch filters and removed from the generic CI filter to avoid duplicate competing builds. This workflow formats inherited source with \`spotlessApply\`, checks it, compiles, tests and packages the preview APK.
+
+## p4p close semantics correction
+
+A second review of the actual \`p4p.close()\` Smali showed that the region decoder is recycled but not nulled/guarded; a subsequent decode attempts region decoding, catches the recycled-decoder failure, and can still use the full-image fallback. The Kotlin port therefore no longer rejects every post-close request. The regression test verifies the source-compatible full-image fallback after close.
+
+## Test-source syntax correction
+
+The first generated test draft escaped Kotlin backtick identifiers instead of emitting actual backticks. All affected test files and this report were normalized before the next build; the corrected syntax is what this branch commit contains.
