@@ -108,7 +108,7 @@ internal class AscentCsbSpeckCleanup(
             val componentMask = component.indexes.toHashSet()
             val firstRing = LinkedHashSet<Int>()
             for (index in component.indexes) {
-                forEachNeighbor8(index, width, height) { neighbor ->
+                AscentSyoColorSelector.forEachNeighbor(index, width, height) { neighbor ->
                     if (neighbor !in componentMask) firstRing += neighbor
                 }
             }
@@ -134,7 +134,7 @@ internal class AscentCsbSpeckCleanup(
 
             val secondRing = LinkedHashSet<Int>()
             for (index in firstRing) {
-                forEachNeighbor8(index, width, height) { neighbor ->
+                AscentSyoColorSelector.forEachNeighbor(index, width, height) { neighbor ->
                     if (neighbor !in componentMask && neighbor !in firstRing) {
                         secondRing += neighbor
                     }
@@ -142,7 +142,7 @@ internal class AscentCsbSpeckCleanup(
             }
 
             val secondRingCandidates = secondRing.filter { index ->
-                AscentGbcMaskOps.rgbDistance(pixels[index], request.backgroundColor) <= BACKGROUND_CANDIDATE_DISTANCE
+                AscentSyoColorSelector.rgbDistance(pixels[index], request.backgroundColor) <= BACKGROUND_CANDIDATE_DISTANCE
             }
             val opaqueBackground = request.backgroundColor or OPAQUE_ALPHA
             val fillColor = selectSourceColor(pixels, secondRingCandidates)
@@ -194,7 +194,7 @@ internal class AscentCsbSpeckCleanup(
                 touchesEdge = true
             }
 
-            forEachNeighbor8(index, width, height) { neighbor ->
+            AscentSyoColorSelector.forEachNeighbor(index, width, height) { neighbor ->
                 if (status[neighbor] == CANDIDATE) {
                     status[neighbor] = VISITED
                     queue[tail++] = neighbor
@@ -204,25 +204,6 @@ internal class AscentCsbSpeckCleanup(
         return Component(queue.copyOf(tail), touchesEdge)
     }
 
-    private inline fun forEachNeighbor8(
-        index: Int,
-        width: Int,
-        height: Int,
-        action: (Int) -> Unit,
-    ) {
-        val x = index % width
-        val y = index / width
-        for (dy in -1..1) {
-            val nextY = y + dy
-            if (nextY !in 0 until height) continue
-            val rowOffset = nextY * width
-            for (dx in -1..1) {
-                if (dx == 0 && dy == 0) continue
-                val nextX = x + dx
-                if (nextX in 0 until width) action(rowOffset + nextX)
-            }
-        }
-    }
 
     private fun readPixels(bitmap: Bitmap, bounds: Rect, width: Int, height: Int): IntArray {
         val pixels = IntArray(width * height)

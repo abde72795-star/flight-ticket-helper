@@ -31,18 +31,13 @@ class AscentSyoColorSelectorTest {
     }
 
     @Test
-    fun neighborIndexesMatchSourceRowMajorEightConnectivityWithoutWrapping() {
-        assertEquals(
-            listOf(0, 1, 3, 4),
-            AscentSyoColorSelector.neighborIndexes(index = 0, width = 3, height = 3),
-        )
-        assertEquals(
-            listOf(0, 1, 2, 3, 5, 6, 7, 8),
-            AscentSyoColorSelector.neighborIndexes(index = 4, width = 3, height = 3),
-        )
-        assertEquals(
-            listOf(1, 2, 4, 5),
-            AscentSyoColorSelector.neighborIndexes(index = 8, width = 3, height = 3),
-        )
+    fun neighborIterationMatchesSourceRowMajorEightConnectivityWithoutWrapping() {
+        fun neighbors(index: Int): List<Int> = buildList {
+            AscentSyoColorSelector.forEachNeighbor(index, width = 3, height = 3, action = ::add)
+        }
+
+        assertEquals(listOf(0, 1, 3, 4), neighbors(index = 0))
+        assertEquals(listOf(0, 1, 2, 3, 5, 6, 7, 8), neighbors(index = 4))
+        assertEquals(listOf(1, 2, 4, 5), neighbors(index = 8))
     }
 }

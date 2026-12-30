@@ -38,24 +38,31 @@ internal object AscentSyoColorSelector {
         )
     }
 
-    /** syo.a(III): neighbors in source row-major order, excluding the center and image exterior. */
-    fun neighborIndexes(index: Int, width: Int, height: Int): List<Int> {
+    /**
+     * syo.a(III): visit neighbors in source row-major order, excluding the center and image
+     * exterior. A callback keeps the same source ordering without allocating one list per pixel.
+     */
+    inline fun forEachNeighbor(
+        index: Int,
+        width: Int,
+        height: Int,
+        action: (Int) -> Unit,
+    ) {
         require(width > 0 && height > 0) { "Image dimensions must be positive" }
         require(index in 0 until Math.multiplyExact(width, height)) { "Pixel index is outside the image" }
 
         val row = index / width
         val column = index % width
-        val result = ArrayList<Int>(8)
         for (dy in -1..1) {
             val y = row + dy
             if (y !in 0 until height) continue
+            val rowOffset = y * width
             for (dx in -1..1) {
                 if (dx == 0 && dy == 0) continue
                 val x = column + dx
-                if (x in 0 until width) result += y * width + x
+                if (x in 0 until width) action(rowOffset + x)
             }
         }
-        return result
     }
 
     private object ColorChannels {
