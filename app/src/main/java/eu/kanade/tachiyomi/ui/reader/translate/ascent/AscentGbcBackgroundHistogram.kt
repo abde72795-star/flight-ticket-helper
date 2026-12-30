@@ -201,11 +201,9 @@ internal object AscentGbcBackgroundHistogram {
     }
 
     private fun meanColor(sums: LongArray, count: Int): Int =
-        Color.rgb(
-            (sums[0] / count).toInt(),
-            (sums[1] / count).toInt(),
-            (sums[2] / count).toInt(),
-        )
+        ((sums[0] / count).toInt() shl 16) or
+            ((sums[1] / count).toInt() shl 8) or
+            (sums[2] / count).toInt()
 
     private const val MIN_HISTOGRAM_SAMPLES = 24
     private const val MIN_CLASS_DISTANCE = 120
