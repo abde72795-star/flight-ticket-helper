@@ -1108,7 +1108,10 @@ object PageTranslationService {
                     ensureVisiblePage(publishStatus, priority)
                     // KMK -->
                     // A blank page is skipped straight away: no OCR, no translation, no drawing.
-                    if (stored == null && !forceRetranslate && manual.isEmpty() && BlankPageDetector.isBlank(bitmap)) {
+                    // Lens must see the page itself: a coarse 256px blank-page sample can miss very sparse, tiny dialogue.
+                    if (stored == null && !forceRetranslate && manual.isEmpty() &&
+                        !directChromiumLens && BlankPageDetector.isBlank(bitmap)
+                    ) {
                         blankPages.add(imageHash)
                         noTextPages.add(blocksKey)
                         scan?.onBlank?.invoke()
