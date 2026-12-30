@@ -24,7 +24,7 @@ class AscentPageTranslationEngineTest {
     ) : AscentReaderPagePort<Page> {
         val translated = mutableListOf<Pair<String, ByteArray>>()
 
-        override fun pagesOf(page: Page): List<Page> = pages
+        override fun pagesOf(page: Page): List<Page> = listOf(page)
         override fun pageId(page: Page): String = page.id
         override fun chapterId(page: Page): Long = page.chapter
         override fun pageIndex(page: Page): Int = page.index
