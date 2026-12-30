@@ -67,7 +67,6 @@ class AscentDetectorOcrPipelineTest {
     @Test
     fun testRejectsProbabilityCountThatDoesNotMatchOutputShape() {
         val pipeline = AscentDetectorOcrPipeline(
-            session = unusedSession(),
             inputName = "detector_input",
             runner = AscentDetectorOcrPipeline.SessionRunner { _, _, _ ->
                 AscentDetectorOcrPipeline.TensorOutput(
