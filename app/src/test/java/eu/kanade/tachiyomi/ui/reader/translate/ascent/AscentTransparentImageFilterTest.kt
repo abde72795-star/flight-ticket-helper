@@ -77,23 +77,40 @@ class AscentTransparentImageFilterTest {
         0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
     )
 
-    private fun pngHeader(colorType: Int): ByteArray = byteArrayOf(
-        0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-        0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
-        0, 0, 0, 1, 0, 0, 0, 1, 8, colorType.toByte(),
+    private fun pngHeader(colorType: Int): ByteArray = pngChunks(
+        colorType = colorType,
+        trailingChunk = "IEND",
+        trailingData = byteArrayOf(),
     )
 
-    private fun pngWithTrns(): ByteArray = byteArrayOf(
-        0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-        0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
-        0, 0, 0, 1, 0, 0, 0, 1, 8, 2,
-        0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0,
-        0, 0, 0, 1, 0x74, 0x52, 0x4e, 0x53,
-        0, 0, 0, 0,
+    private fun pngWithTrns(): ByteArray = pngChunks(
+        colorType = 2,
+        trailingChunk = "tRNS",
+        trailingData = byteArrayOf(0),
     )
+
+    private fun pngChunks(
+        colorType: Int,
+        trailingChunk: String,
+        trailingData: ByteArray,
+    ): ByteArray {
+        val headerChunk = ByteArray(25)
+        headerChunk[3] = 13
+        "IHDR".toByteArray().copyInto(headerChunk, 4)
+        headerChunk[8 + 3] = 1 // width = 1
+        headerChunk[12 + 3] = 1 // height = 1
+        headerChunk[16] = 8 // bit depth
+        headerChunk[17] = colorType.toByte()
+        val trailingChunkBytes = ByteArray(12 + trailingData.size)
+        val length = trailingData.size
+        trailingChunkBytes[3] = length.toByte()
+        trailingChunk.toByteArray().copyInto(trailingChunkBytes, 4)
+        trailingData.copyInto(trailingChunkBytes, 8)
+
+        return byteArrayOf(
+            0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+        ) + headerChunk + trailingChunkBytes
+    }
 
     private fun webp(chunk: String, payload: ByteArray): ByteArray {
         val bytes = ByteArray(30)
