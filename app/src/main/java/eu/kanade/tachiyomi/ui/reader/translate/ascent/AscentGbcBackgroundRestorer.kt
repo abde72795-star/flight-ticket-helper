@@ -76,9 +76,9 @@ internal object AscentGbcBackgroundRestorer {
                 val index = offset + x
                 val inRegion = request.regionFilter?.allows(pageX, pageY) ?: true
                 allowed[index] = inRegion
-                // Original gbc.f's second mask is true only outside qrb and inside ebc:
-                // zArr2 = !qrb(x,y) && ebc(x,y). It is intentionally not qrb && ebc.
-                letteringZone[index] = !inRegion && request.sampleFilter.allows(pageX, pageY)
+                // gbc.f stores qrb.a(x,y) in zArr1 and only invokes ebc.a(x,y)
+                // when that result is true; zArr2 is therefore qrb(x,y) && ebc(x,y).
+                letteringZone[index] = inRegion && request.sampleFilter.allows(pageX, pageY)
             }
         }
 
@@ -298,7 +298,7 @@ internal object AscentGbcBackgroundRestorer {
     ): IntArray {
         require(pixels.size == letteringZone.size)
         return pixels.indices.filter { index ->
-            !letteringZone[index] &&
+            letteringZone[index] &&
                 nearestRgbDistance(pixels[index], backgroundColors) > minimumBackgroundDistance
         }.toIntArray()
     }
