@@ -283,8 +283,9 @@ internal object AscentGbcBackgroundRestorer {
         backgroundDistance > ANTIALIAS_BACKGROUND_DISTANCE
 
     /**
-     * Candidate selection from gbc.f: only pixels accepted by the ebc lettering-zone predicate
-     * are considered, and they must be farther than the source background threshold.
+     * Candidate selection from gbc.f: candidates are outside zArr2 (the qrb ∩ ebc mask)
+     * and farther than the source background threshold. This is intentionally the inverse of
+     * the repair-zone predicate; the source samples the surrounding non-zone pixels for ink.
      */
     internal fun sourceCandidateIndexes(
         pixels: IntArray,
@@ -294,14 +295,14 @@ internal object AscentGbcBackgroundRestorer {
     ): IntArray {
         require(pixels.size == letteringZone.size)
         return pixels.indices.filter { index ->
-            letteringZone[index] &&
+            !letteringZone[index] &&
                 nearestRgbDistance(pixels[index], backgroundColors) > minimumBackgroundDistance
         }.toIntArray()
     }
 
     /**
-     * Source gbc.f stroke test: the closest letter palette must be within 120 RGB-Manhattan
-     * units and strictly closer than the closest background palette colour.
+     * Source gbc.f stroke test: the closest letter palette must be strictly greater than 120
+     * RGB-Manhattan units and strictly closer than the closest background palette colour.
      */
     internal fun isSourceLetterStrokeCandidate(
         pixel: Int,
@@ -309,7 +310,7 @@ internal object AscentGbcBackgroundRestorer {
         backgroundColors: IntArray,
     ): Boolean {
         val letterDistance = nearestRgbDistance(pixel, letterColors)
-        return letterDistance <= LETTER_DISTANCE &&
+        return letterDistance > LETTER_DISTANCE &&
             letterDistance < nearestRgbDistance(pixel, backgroundColors)
     }
 
