@@ -191,10 +191,10 @@ internal object ChromiumLensProtocol {
         require(width > 0 && height > 0) { "Invalid page dimensions." }
 
         val requestId = ProtoWriter().apply {
-            fixed64(1, random.nextLong() and Long.MAX_VALUE) // uuid
-            varint(2, 1) // sequence_id
-            varint(3, 1) // image_sequence_id
-            fixed64(7, System.currentTimeMillis() * 1_000L) // time_usec
+            varint(1, random.nextLong() and Long.MAX_VALUE) // uuid: uint64
+            varint(2, 1) // sequence_id: int32
+            varint(3, 1) // image_sequence_id: int32
+            varint(7, System.currentTimeMillis() * 1_000L) // time_usec: uint64
         }.toByteArray()
 
         val locale = ProtoWriter().apply {
@@ -384,11 +384,6 @@ internal object ChromiumLensProtocol {
         fun varint(field: Int, value: Long) {
             tag(field, WIRE_VARINT)
             writeVarint(value)
-        }
-
-        fun fixed64(field: Int, value: Long) {
-            tag(field, WIRE_FIXED64)
-            repeat(8) { index -> output.write((value ushr (index * 8)).toInt() and 0xFF) }
         }
 
         fun string(field: Int, value: String) = bytes(field, value.toByteArray(Charsets.UTF_8))

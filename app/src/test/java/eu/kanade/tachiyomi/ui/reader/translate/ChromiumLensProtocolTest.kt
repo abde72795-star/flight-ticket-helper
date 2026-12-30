@@ -14,6 +14,10 @@ class ChromiumLensProtocolTest {
         val root = ProtoReader(request).fields()
         val objects = ProtoReader(root.single { it.first == 1 }.second).fields()
         val requestContext = ProtoReader(objects.single { it.first == 1 }.second).fields()
+        val requestIdBytes = requestContext.single { it.first == 3 }.second
+        val requestIdWireTypes = ProtoReader(requestIdBytes).wireTypes()
+        assertEquals(0, requestIdWireTypes[1]) // uint64 uuid is a varint, not fixed64
+        assertEquals(0, requestIdWireTypes[7]) // uint64 time_usec is a varint, not fixed64
         val context = ProtoReader(requestContext.single { it.first == 4 }.second).fields()
         val locale = ProtoReader(context.single { it.first == 4 }.second).fields()
         val imageData = ProtoReader(objects.single { it.first == 3 }.second).fields()
@@ -119,6 +123,30 @@ class ChromiumLensProtocolTest {
     }
 
     private class ProtoReader(private val bytes: ByteArray) {
+        fun wireTypes(): Map<Int, Int> {
+            val result = linkedMapOf<Int, Int>()
+            var offset = 0
+            while (offset < bytes.size) {
+                val (tag, afterTag) = readVarint(bytes, offset)
+                offset = afterTag
+                val number = tag.toInt() ushr 3
+                val wire = tag.toInt() and 7
+                result[number] = wire
+                when (wire) {
+                    0 -> offset = readVarint(bytes, offset).second
+                    1 -> offset += 8
+                    2 -> {
+                        val (length, afterLength) = readVarint(bytes, offset)
+                        offset = afterLength + length.toInt()
+                    }
+                    5 -> offset += 4
+                    else -> error("Unsupported wire type $wire in test fixture")
+                }
+                require(offset <= bytes.size)
+            }
+            return result
+        }
+
         fun fields(): List<Pair<Int, ByteArray>> {
             val result = mutableListOf<Pair<Int, ByteArray>>()
             var offset = 0
