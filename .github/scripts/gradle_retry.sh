@@ -17,10 +17,10 @@ low_memory=(--no-parallel --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.en
 retry_gradle() {
   local attempt=1 status=0 log_file="$RUNNER_TEMP/gradle-attempt.log"
   while (( attempt <= 3 )); do
-    echo "Gradle command attempt ${attempt${/3: $*"
+    echo "Gradle command attempt ${attempt}/3: $*"
     set +e
-    ./gradlew "${low_memory[@]${" "$@" 2>&1 | tee "$log_file"
-    status=${PIPESTATUS[0]${
+    ./gradlew "${low_memory[@]}" "$@" 2>&1 | tee "$log_file"
+    status=${PIPESTATUS[0]}
     set -e
     if (( status == 0 )); then return 0; fi
     if ! grep -Eiq 'HTTP (429|5[0-9][0-9])|Too Many Requests|Service Unavailable|temporarily unavailable|Connection reset|Connection timed out|Read timed out|UnknownHostException|Could not (GET|HEAD)' "$log_file"; then
@@ -29,7 +29,7 @@ retry_gradle() {
     fi
     if (( attempt == 3 )); then break; fi
     local delay=$(( attempt * 20 ))
-    echo "Transient repository/network failure; retrying in ${delay${s."
+    echo "Transient repository/network failure; retrying in ${delay}s."
     sleep "$delay"
     ((attempt+=1))
   done
