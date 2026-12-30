@@ -598,6 +598,9 @@ internal object AscentGbcBackgroundRestorer {
         return visited
     }
 
+    internal fun sourcePushPullNeedsAnotherLevel(width: Int, height: Int): Boolean =
+        width > 1 || height > 1
+
     private fun pushPull(
         originalPixels: IntArray,
         restorationMask: BooleanArray,
@@ -621,7 +624,7 @@ internal object AscentGbcBackgroundRestorer {
         val levels = ArrayList<PyramidLevel>()
         levels += PyramidLevel(width, height, baseRed, baseGreen, baseBlue, baseCoverage)
 
-        while (levels.last().width > 1 && levels.last().height > 1) {
+        while (sourcePushPullNeedsAnotherLevel(levels.last().width, levels.last().height)) {
             val child = levels.last()
             val parentWidth = (child.width + 1) / 2
             val parentHeight = (child.height + 1) / 2

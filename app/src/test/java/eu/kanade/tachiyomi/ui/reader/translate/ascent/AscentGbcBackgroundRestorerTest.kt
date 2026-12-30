@@ -95,6 +95,14 @@ class AscentGbcBackgroundRestorerTest {
     }
 
     @Test
+    fun pushPullPyramidContinuesUntilBothDimensionsReachOne() {
+        assertTrue(AscentGbcBackgroundRestorer.sourcePushPullNeedsAnotherLevel(1, 5))
+        assertTrue(AscentGbcBackgroundRestorer.sourcePushPullNeedsAnotherLevel(5, 1))
+        assertTrue(AscentGbcBackgroundRestorer.sourcePushPullNeedsAnotherLevel(2, 2))
+        assertFalse(AscentGbcBackgroundRestorer.sourcePushPullNeedsAnotherLevel(1, 1))
+    }
+
+    @Test
     fun restorationMaskRequiresBothQrbAndOuterDilationBeforeColorClassification() {
         assertTrue(
             AscentGbcBackgroundRestorer.isSourceBackgroundRepairPixel(
