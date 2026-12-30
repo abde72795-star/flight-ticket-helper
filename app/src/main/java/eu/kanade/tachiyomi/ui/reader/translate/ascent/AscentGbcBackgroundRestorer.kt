@@ -89,7 +89,7 @@ internal object AscentGbcBackgroundRestorer {
             width = width,
             height = height,
             letteringZone = letteringZone,
-            qrb = request.regionFilter,
+            ebc = request.sampleFilter,
             secondaryFilter = request.secondarySampleFilter,
             overrideColor = request.overrideBackground,
         ) ?: return 0
@@ -334,28 +334,19 @@ internal object AscentGbcBackgroundRestorer {
         width: Int,
         height: Int,
         letteringZone: BooleanArray,
-        qrb: AscentGbcRegionFilter?,
+        ebc: AscentGbcRegionFilter,
         secondaryFilter: AscentGbcRegionFilter?,
         overrideColor: Int?,
     ): List<PaletteEntry>? {
         if (overrideColor != null) return listOf(PaletteEntry(overrideColor, 1))
 
-        val borderSamples = collectBorderSamples(bitmap, bounds, qrb)
-        if (borderSamples.size < MIN_BORDER_SAMPLES) {
-            borderSamples.clear()
-            val stepX = max(1, bounds.width() / FALLBACK_GRID_DIVISOR)
-            val stepY = max(1, bounds.height() / FALLBACK_GRID_DIVISOR)
-
-            // Source order: pass 0 is unrestricted when srb exists; if it yields too few
-            // samples, pass 1 applies srb. With no srb, retain the safe unrestricted fallback.
-            if (secondaryFilter != null) {
-                sampleGrid(bitmap, bounds, qrb, null, stepX, stepY, borderSamples)
-                if (borderSamples.size < MIN_BORDER_SAMPLES) {
-                    borderSamples.clear()
-                    sampleGrid(bitmap, bounds, qrb, secondaryFilter, stepX, stepY, borderSamples)
-                }
+        // gbc.a(Bitmap, ebc, samples, x, y) uses only the EBC predicate for border pixels;
+        // qrb is used earlier to form zArr1/zArr2, not for these background samples.
+        val borderSamples = collectBorderSamples(bitmap, bounds, ebc).let { samples ->
+            if (samples.size >= MIN_BORDER_SAMPLES) {
+                samples
             } else {
-                sampleGrid(bitmap, bounds, qrb, null, stepX, stepY, borderSamples)
+                collectFallbackGridSamples(bitmap, bounds, ebc, secondaryFilter)
             }
         }
 
@@ -445,10 +436,10 @@ internal object AscentGbcBackgroundRestorer {
         return backgroundCandidates.takeIf { it.isNotEmpty() }
     }
 
-    private fun collectBorderSamples(
+    internal fun collectBorderSamples(
         bitmap: Bitmap,
         bounds: Rect,
-        qrb: AscentGbcRegionFilter?,
+        ebc: AscentGbcRegionFilter,
     ): ArrayList<Int> {
         val samples = ArrayList<Int>(256)
         val stepX = max(1, bounds.width() / BORDER_STEP_X_DIVISOR)
@@ -458,18 +449,40 @@ internal object AscentGbcBackgroundRestorer {
             var x = bounds.left - ring
             val right = bounds.right + ring
             while (x <= right) {
-                addSample(bitmap, qrb, samples, x, bounds.top - ring)
-                addSample(bitmap, qrb, samples, x, bounds.bottom - 1 + ring)
+                addSample(bitmap, ebc, null, samples, x, bounds.top - ring)
+                addSample(bitmap, ebc, null, samples, x, bounds.bottom - 1 + ring)
                 x += stepX
             }
 
             var y = bounds.top - ring
             val bottom = bounds.bottom + ring
             while (y <= bottom) {
-                addSample(bitmap, qrb, samples, bounds.left - ring, y)
-                addSample(bitmap, qrb, samples, bounds.right - 1 + ring, y)
+                addSample(bitmap, ebc, null, samples, bounds.left - ring, y)
+                addSample(bitmap, ebc, null, samples, bounds.right - 1 + ring, y)
                 y += stepY
             }
+        }
+        return samples
+    }
+
+    internal fun collectFallbackGridSamples(
+        bitmap: Bitmap,
+        bounds: Rect,
+        ebc: AscentGbcRegionFilter,
+        secondaryFilter: AscentGbcRegionFilter?,
+    ): ArrayList<Int> {
+        val samples = ArrayList<Int>()
+        val stepX = max(1, bounds.width() / FALLBACK_GRID_DIVISOR)
+        val stepY = max(1, bounds.height() / FALLBACK_GRID_DIVISOR)
+
+        if (secondaryFilter != null) {
+            sampleGrid(bitmap, bounds, ebc, secondaryFilter, stepX, stepY, samples)
+            if (samples.size < MIN_BORDER_SAMPLES) {
+                samples.clear()
+                sampleGrid(bitmap, bounds, ebc, null, stepX, stepY, samples)
+            }
+        } else {
+            sampleGrid(bitmap, bounds, ebc, null, stepX, stepY, samples)
         }
         return samples
     }
@@ -477,8 +490,8 @@ internal object AscentGbcBackgroundRestorer {
     private fun sampleGrid(
         bitmap: Bitmap,
         bounds: Rect,
-        qrb: AscentGbcRegionFilter?,
-        filter: AscentGbcRegionFilter?,
+        ebc: AscentGbcRegionFilter,
+        secondaryFilter: AscentGbcRegionFilter?,
         stepX: Int,
         stepY: Int,
         output: MutableList<Int>,
@@ -487,7 +500,7 @@ internal object AscentGbcBackgroundRestorer {
         while (y < bounds.bottom) {
             var x = bounds.left
             while (x < bounds.right) {
-                if (filter == null || filter.allows(x, y)) addSample(bitmap, qrb, output, x, y)
+                addSample(bitmap, ebc, secondaryFilter, output, x, y)
                 x += stepX
             }
             y += stepY
@@ -496,14 +509,14 @@ internal object AscentGbcBackgroundRestorer {
 
     private fun addSample(
         bitmap: Bitmap,
-        qrb: AscentGbcRegionFilter?,
+        ebc: AscentGbcRegionFilter,
+        secondaryFilter: AscentGbcRegionFilter?,
         output: MutableList<Int>,
         x: Int,
         y: Int,
     ) {
-        AscentGbcMaskOps.collectSample(bitmap, x, y, output) { sampleX, sampleY ->
-            qrb?.allows(sampleX, sampleY) ?: true
-        }
+        if (secondaryFilter != null && !secondaryFilter.allows(x, y)) return
+        AscentGbcMaskOps.collectSample(bitmap, x, y, output, ebc::allows)
     }
 
     private fun nearestDistance(color: Int, palette: List<PaletteEntry>): Int {

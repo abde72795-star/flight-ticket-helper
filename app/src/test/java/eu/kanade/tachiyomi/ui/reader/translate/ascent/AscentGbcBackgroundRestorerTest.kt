@@ -1,5 +1,9 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
+import android.graphics.Bitmap
+import android.graphics.Rect
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -131,4 +135,46 @@ class AscentGbcBackgroundRestorerTest {
             ),
         )
     }
+
+    @Test
+    fun borderPaletteSamplesUseEbcRatherThanQrb() {
+        val bitmap = sampledBitmap(width = 10, height = 10)
+        val samples = AscentGbcBackgroundRestorer.collectBorderSamples(
+            bitmap = bitmap,
+            bounds = Rect(3, 3, 7, 7),
+            ebc = AscentGbcRegionFilter { x, _ -> x % 2 == 0 },
+        )
+
+        assertTrue(samples.isNotEmpty())
+        assertTrue(samples.all { (it % 20) % 2 == 0 })
+    }
+
+    @Test
+    fun sparseSrbPassFallsBackToEbcOnlyAndDoesNotReverseTheSourceOrder() {
+        val bitmap = sampledBitmap(width = 20, height = 20)
+        val samples = AscentGbcBackgroundRestorer.collectFallbackGridSamples(
+            bitmap = bitmap,
+            bounds = Rect(1, 1, 5, 5),
+            ebc = AscentGbcRegionFilter { x, _ -> x >= 2 },
+            secondaryFilter = AscentGbcRegionFilter { x, _ -> x == 1 },
+        )
+
+        // EBC∩SRB has no matches, so the source clears that sparse pass and retries EBC alone:
+        // 3 columns × 4 rows = 12 samples. The old reversed pass would return zero here.
+        assertEquals(12, samples.size)
+        assertTrue(samples.all { (it % 20) >= 2 })
+    }
+
+    private fun sampledBitmap(width: Int, height: Int): Bitmap {
+        val bitmap = mockk<Bitmap>()
+        every { bitmap.width } returns width
+        every { bitmap.height } returns height
+        every { bitmap.getPixel(any(), any()) } answers {
+            val x = firstArg<Int>()
+            val y = secondArg<Int>()
+            y * width + x
+        }
+        return bitmap
+    }
+
 }
