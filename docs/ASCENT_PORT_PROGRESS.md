@@ -764,3 +764,9 @@ The source `k2k.a(String)` validator is now implemented and wired into the produ
 Added a focused runtime-options test for the absent-option caller-default behavior. No translation provider, cloud API, or existing provider configuration was changed.
 
 The JPEG cursor port also follows the source's unusual repeated-SOI handling: after the initial image signature, only EOI and SOS terminate the marker walk; a later D8 marker is parsed as a length-bearing segment. Added a targeted regression test so this non-standard but source-observable edge case is not silently normalized away.
+
+## PageTranslation pipeline lock and direct-result semantics
+
+The original `PageTranslation.translateInTurn()` uses one shared `withPipeline()` lock around both ordinary page translation and strip translation. The Kotlin port previously locked only strip calls, allowing concurrent direct-page provider requests. Moved the lock boundary to cover both paths, with a second active-page/language validation after acquiring it and before publishing the result.
+
+The original also treats a zero-length translator result as its "no text" sentinel and caches/returns the original input image. The direct-page path previously cached the empty byte array itself; it now normalizes the sentinel to the original image. Added coroutine tests for serialized direct requests, dropping an in-flight result after a source-language change, and preserving the original image on the empty-result path. The code change is committed but not yet built or test-run.

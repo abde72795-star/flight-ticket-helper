@@ -463,24 +463,39 @@ internal class AscentPageTranslationEngine<P : Any>(
         synchronized(imageLock) { imageCache.get(key) }?.let { return it }
 
         val plan = createStripPlan(page, bytes, sourceLanguage, targetLanguage)
-        if (plan == null) {
-            val translated = translator.translate(bytes, key, sourceLanguage)
-            if (translated == null) {
-                unsettled(page, ahead)
-                return null
-            }
-            synchronized(imageLock) { imageCache.put(key, translated) }
-            reader.onPageTranslated(page, translated, ahead)
-            settled(page, ahead)
-            answered()
-            return translated
-        }
-
         return pipelineMutex.withLock {
+            // The source PageTranslation.withPipeline() serializes both ordinary and strip
+            // translations. Recheck after waiting so an obsolete request cannot publish.
+            if (!isRequestCurrent(page, sourceLanguage, targetLanguage)) {
+                return@withLock null
+            }
+
+            synchronized(imageLock) { imageCache.get(key) }?.let { return@withLock it }
+
+            if (plan == null) {
+                val translatedBytes = translator.translate(bytes, key, sourceLanguage)
+                if (!isRequestCurrent(page, sourceLanguage, targetLanguage)) {
+                    return@withLock null
+                }
+                if (translatedBytes == null) {
+                    unsettled(page, ahead)
+                    return@withLock null
+                }
+
+                // Ascent treats an empty translator result as the "no text" sentinel:
+                // keep/cache the original page instead of caching zero bytes as an image.
+                val translated = translatedBytes.takeIf { it.isNotEmpty() } ?: bytes
+                synchronized(imageLock) { imageCache.put(key, translated) }
+                reader.onPageTranslated(page, translated, ahead)
+                settled(page, ahead)
+                answered()
+                return@withLock translated
+            }
+
             val entered = withContext(Dispatchers.Default) {
                 turns.enter(
                     far = { reader.distance(page, onScreen, nextProgress.get()) },
-                    isActive = { reader.isActive(page) },
+                    isActive = { isRequestCurrent(page, sourceLanguage, targetLanguage) },
                     nearerMayAsk = { reader.nearerMayAsk(page, onScreen) },
                 )
             }
@@ -503,10 +518,7 @@ internal class AscentPageTranslationEngine<P : Any>(
                     nextImages = plan.nextImages,
                 )
 
-                if (!reader.isActive(page) ||
-                    sourceLanguage != currentSourceLanguage ||
-                    targetLanguage != currentTargetLanguage
-                ) {
+                if (!isRequestCurrent(page, sourceLanguage, targetLanguage)) {
                     return@withLock null
                 }
                 if (progress.gaveWay()) return@withLock null
@@ -546,6 +558,15 @@ internal class AscentPageTranslationEngine<P : Any>(
             }
         }
     }
+
+    private fun isRequestCurrent(
+        page: P,
+        sourceLanguage: String,
+        targetLanguage: String,
+    ): Boolean =
+        reader.isActive(page) &&
+            sourceLanguage == currentSourceLanguage &&
+            targetLanguage == currentTargetLanguage
 
     private fun createStripPlan(
         page: P,
