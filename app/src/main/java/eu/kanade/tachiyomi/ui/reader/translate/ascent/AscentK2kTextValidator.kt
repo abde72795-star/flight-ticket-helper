@@ -14,7 +14,14 @@ internal object AscentK2kTextValidator {
         var previous = ' '
         for (current in text) {
             val code = current.code
-            if (code in MIN_REJECTED_SCRIPT_CODE..MAX_REJECTED_SCRIPT_CODE) return false
+            // Source condition: reject U+0250..U+1FFF and U+2070 onward, but
+            // allow the general-punctuation/symbol block U+2000..U+206F.
+            if (
+                code >= MIN_REJECTED_SCRIPT_CODE &&
+                (code < FIRST_ALLOWED_SYMBOL_CODE || code >= FIRST_REJECTED_POST_SYMBOL_CODE)
+            ) {
+                return false
+            }
 
             if (Character.isDigit(current) && Character.isLetter(previous)) return false
             if (Character.isLetter(current) && Character.isDigit(previous)) return false
@@ -25,5 +32,6 @@ internal object AscentK2kTextValidator {
     }
 
     private const val MIN_REJECTED_SCRIPT_CODE = 0x0250
-    private const val MAX_REJECTED_SCRIPT_CODE = 0x2070
+    private const val FIRST_ALLOWED_SYMBOL_CODE = 0x2000
+    private const val FIRST_REJECTED_POST_SYMBOL_CODE = 0x2070
 }
