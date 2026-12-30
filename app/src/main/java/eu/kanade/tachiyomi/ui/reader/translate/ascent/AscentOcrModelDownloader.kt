@@ -207,6 +207,10 @@ internal class AscentOcrModelDownloader(
     internal fun retryDelayForLanguage(language: Language): Long? =
         synchronized(stateLock) { languageRetries[language]?.let { (it.retryAt - elapsedRealtime()).coerceAtLeast(0L) } }
 
+    /** u9i retry state used by n9i.l(): FAILED begins at the third recorded attempt. */
+    internal fun languageRetryAttempts(language: Language): Int =
+        synchronized(stateLock) { languageRetries[language]?.attempt ?: 0 }
+
     internal fun isFileDownloadActive(fileName: String): Boolean =
         synchronized(stateLock) { fileName in activeFiles }
 
