@@ -426,3 +426,16 @@ Changed ahead-fetch and readiness-watch jobs to \`CoroutineStart.LAZY\`, registe
 ## Translation adapter: preserve Ascent strip as one OCR operation
 
 Refactored \`AscentPageOcr\` to expose \`recognizeStrip(request)\`, returning OCR regions keyed by page. \`translateStrip\` now invokes OCR once for the entire group and passes through every original strip parameter (core bounds, want, context flags, follow-up page images/keys and Progress). Text translation remains a per-recognized-string callback into Shinpo's existing translator, and output regions are sent to the Ascent renderer. This avoids degrading the Ascent strip method into repeated per-page OCR calls.
+
+
+## Twenty-fifth faithful Kotlin component: woh/znh OCR route controller
+
+Added \`AscentOcrTranslateController\` with explicit ML Kit and Paddle adapters:
+- route selection delegates to source-derived znh mode/language policy;
+- ML Kit closed-recognizer failures propagate;
+- ordinary ML Kit failure marks that language unavailable and proceeds to Paddle;
+- optional-module failure records the per-language timestamp without making ML Kit globally unavailable;
+- Paddle readiness remains an opaque n9i source-switch ordinal, preserving AUTO empty-result branches without inventing names;
+- language-specific unavailable state can be cleared when the optional module becomes available again.
+
+The exact ML Kit exception mapping and concrete ReadService adapter are supplied by the source ML Kit module integration; this controller does not reinterpret unrelated failures as a closed recognizer.
