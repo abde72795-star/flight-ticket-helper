@@ -921,7 +921,8 @@ object PageTranslationService {
         // KMK -->
         // Quick → accurate lookahead belongs to Auto only. Manual OCR choices remain authoritative:
         // a manual PP/ML Kit engine is never silently replaced by another model.
-        val autoModeSelected = OcrEngineMode.fromId(preferences.ocrEngine().get()) == OcrEngineMode.ASCENT_AUTO
+        val selectedOcrMode = OcrEngineMode.fromId(preferences.ocrEngine().get())
+        val autoModeSelected = selectedOcrMode == OcrEngineMode.ASCENT_AUTO
         val quickPage = scan?.quick == true && autoModeSelected
         // KMK <--
         val selectedLevel = scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel()
@@ -980,8 +981,19 @@ object PageTranslationService {
         if (publishStatus && preferences.ocrDiagnostics().get()) aheadReports.remove(imageHash)?.let { copyDiagnostics(it) }
         val pageKey = TranslatedPageCache.key(imageHash, cacheOcrId, source, target, "$signature|manual=${manual.hashCode()}", PageRenderer.VERSION, style)
         // KMK -->
-        val readyKey = TranslatedPageCache.key(imageHash, "any-pass", source, target, "$signature|manual=${manual.hashCode()}", PageRenderer.VERSION, style)
-        if (!forceRetranslate && manual.isEmpty() && imageHash in blankPages) {
+        // Reuse quick/accurate passes of the same engine, never a page produced by a different OCR choice.
+        val readyKey = TranslatedPageCache.key(
+            imageHash,
+            "any-pass-${selectedOcrMode.id}",
+            source,
+            target,
+            "$signature|manual=${manual.hashCode()}",
+            PageRenderer.VERSION,
+            style,
+        )
+        if (!forceRetranslate && manual.isEmpty() &&
+            selectedOcrMode != OcrEngineMode.CHROMIUM_LENS && imageHash in blankPages
+        ) {
             scan?.onBlank?.invoke()
             scan?.onRecognised?.invoke(false)
             report(job, Status.Idle) // KMK
