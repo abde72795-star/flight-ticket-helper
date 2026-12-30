@@ -8,14 +8,14 @@ import org.junit.jupiter.api.Test
 class AscentGbcBackgroundRestorerTest {
 
     @Test
-    fun candidatePixelsMustBeOutsideTheSourceSecondaryMask() {
+    fun candidatePixelsMustBeInsideTheSourceQrbAndEbcIntersection() {
         val pixels = intArrayOf(
             0xff640000.toInt(),
             0xff960000.toInt(),
             0xff540000.toInt(),
             0xff5a0000.toInt(),
         )
-        val letteringZone = booleanArrayOf(false, true, false, false)
+        val letteringZone = booleanArrayOf(true, false, true, true)
         val background = intArrayOf(0xff000000.toInt())
 
         val selected = AscentGbcBackgroundRestorer.sourceCandidateIndexes(
@@ -25,9 +25,9 @@ class AscentGbcBackgroundRestorerTest {
             minimumBackgroundDistance = 84,
         )
 
-        // zArr2 is true only for !qrb && ebc, so candidate index 1 is excluded.
-        // Index 2 is outside zArr2 but exactly 84 away and fails the strict > check.
-        // Indices 0 and 3 are outside zArr2 and strictly beyond the background threshold.
+        // Index 1 is outside zArr2 and is excluded despite its background distance.
+        // Index 2 is inside zArr2 but exactly 84 away and fails the strict > check.
+        // Indices 0 and 3 are inside zArr2 and strictly beyond the background threshold.
         assertArrayEquals(intArrayOf(0, 3), selected)
     }
 
