@@ -157,3 +157,16 @@ The factory remains injected because Ascent's concrete \`b2k\`/ONNX session crea
 ## Registry/session test-source correction
 
 Moved the SHA-256 pattern initialization before the model descriptors so descriptor validation cannot read an uninitialized object field. Normalized test backticks and corrected the final backoff assertion to the 600,000 ms cap.
+
+
+## Ninth faithful Kotlin port: DecodeService encoded-image store
+
+Added \`AscentDecodeImageStore.kt\` and Robolectric tests from DecodeService TX1/TX2/TX3 and its \`xq6\` entry behavior:
+- Validates encoded payload size up to 32 MiB and checks decoded bounds before registration.
+- Generates non-zero random 64-bit image IDs.
+- Access-ordered LRU: at most 8 entries and 96 MiB combined encoded bytes; eviction closes the per-image decoder and adjusts accounting.
+- TX2 decode supports full image or clipped region, clamps sample size to 1..1024, uses ARGB_8888 and sRGB, lazily creates one BitmapRegionDecoder per stored image, and rejects output above 16,000,000 pixels.
+- TX3 release decrements memory accounting and closes that image's decoder.
+- Store shutdown closes all remaining decoders.
+
+The core keeps status codes 0..4 aligned with the Binder protocol. SharedMemory parcel marshalling and the Binder client/service wrapper are still a separate integration commit; this core does not claim those IPC endpoints are complete.
