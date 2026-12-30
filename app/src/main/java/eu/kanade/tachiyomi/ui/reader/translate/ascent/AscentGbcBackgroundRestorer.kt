@@ -407,7 +407,7 @@ internal object AscentGbcBackgroundRestorer {
             // exclusion check and must not be used as the share numerator.
             val nearbyBorderCount = borderPalette.asSequence()
                 .filter { AscentGbcMaskOps.rgbDistance(it.color, border.color) <= COLOR_CLUSTER_DISTANCE }
-                .sumOf(PaletteEntry::count)
+                .fold(0) { total, cluster -> total + cluster.count }
             val hasNearbyTarget = targetPalette.any {
                 AscentGbcMaskOps.rgbDistance(it.color, border.color) <= COLOR_CLUSTER_DISTANCE
             }
