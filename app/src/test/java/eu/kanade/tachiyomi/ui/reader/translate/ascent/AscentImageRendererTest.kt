@@ -37,7 +37,7 @@ class AscentImageRendererTest {
     }
 
     @Test
-    fun testRendererSkipsWhenBackgroundRestorationFails() {
+    fun testRendererStillDrawsTranslatedTextWhenBackgroundRemovalReturnsZero() {
         val bitmap = Bitmap.createBitmap(100, 80, Bitmap.Config.ARGB_8888)
         var calls = 0
         val renderer = AscentImageRenderer { _, _ ->
@@ -52,8 +52,8 @@ class AscentImageRendererTest {
 
         calls shouldBe 1
         result.restoredRegions shouldBe 0
-        result.drawnRegions shouldBe 0
-        result.skippedRegions shouldBe 1
+        result.drawnRegions shouldBe 1
+        result.skippedRegions shouldBe 0
         bitmap.recycle()
     }
 
