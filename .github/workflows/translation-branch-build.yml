@@ -90,52 +90,33 @@ jobs:
             echo "Not the bandrs branch; preserving the Shinpo/app icon unchanged."
           fi
 
-      - name: Compile, test and build preview APK (retry transient network failures)
+      - name: Apply Kotlin formatting
         shell: bash
-        run: |
-          set -uo pipefail
-          # KMK -->
-          # Log memory and disk every 30s, so a runner shutdown can be diagnosed from the log.
-          ( while true; do
-              echo "[monitor $(date -u +%T)] $(free -m | awk '/^Mem:/{print "mem_used="$3"MB mem_avail="$7"MB"} /^Swap:/{print "swap_used="$3"MB"}' | tr '\n' ' ')disk_free=$(df -h --output=avail / | tail -1 | tr -d ' ')"
-              sleep 30
-            done ) &
-          monitor_pid=$!
-          trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
-          # Lower peak memory: one task at a time and smaller Gradle/Kotlin heaps (CI only).
-          low_memory=(--no-parallel --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8" "-Pkotlin.daemon.jvmargs=-Xmx2g")
-          # KMK <--
-          retry_gradle() {
-            local attempt=1 status=0 log_file="$RUNNER_TEMP/gradle-attempt.log"
-            while (( attempt <= 3 )); do
-              echo "Gradle command attempt ${attempt}/3: $*"
-              set +e
-              ./gradlew "${low_memory[@]}" "$@" 2>&1 | tee "$log_file"
-              status=${PIPESTATUS[0]}
-              set -e
-              if (( status == 0 )); then return 0; fi
-              if ! grep -Eiq 'HTTP (429|5[0-9][0-9])|Too Many Requests|Service Unavailable|temporarily unavailable|Connection reset|Connection timed out|Read timed out|UnknownHostException|Could not (GET|HEAD)' "$log_file"; then
-                echo "Non-transient Gradle failure; stopping without retry."
-                return "$status"
-              fi
-              if (( attempt == 3 )); then break; fi
-              local delay=$(( attempt * 20 ))
-              echo "Transient repository/network failure; retrying in ${delay}s."
-              sleep "$delay"
-              ((attempt+=1))
-            done
-            return "$status"
-          }
-          # Normalize the inherited source tree before enforcing the formatting gate.
-          retry_gradle spotlessApply --console=plain
-          retry_gradle spotlessCheck --console=plain
-          retry_gradle :app:compilePreviewKotlin --stacktrace --console=plain
-          retry_gradle :app:testReleaseUnitTest --console=plain
-          retry_gradle verifySqlDelightMigration --console=plain
-          # KMK: free the daemons' memory before packaging the APK.
-          ./gradlew --stop
-          retry_gradle assemblePreview --console=plain
+        run: bash .github/scripts/gradle_retry.sh spotlessApply --console=plain
 
+      - name: Verify Kotlin formatting
+        shell: bash
+        run: bash .github/scripts/gradle_retry.sh spotlessCheck --console=plain
+
+      - name: Compile Preview Kotlin (acceptance gate)
+        shell: bash
+        run: bash .github/scripts/gradle_retry.sh :app:compilePreviewKotlin --stacktrace --console=plain
+
+      - name: Run release unit tests
+        shell: bash
+        run: bash .github/scripts/gradle_retry.sh :app:testReleaseUnitTest --console=plain
+
+      - name: Verify SQLDelight migrations
+        shell: bash
+        run: bash .github/scripts/gradle_retry.sh verifySqlDelightMigration --console=plain
+
+      - name: Stop Gradle daemons before packaging
+        shell: bash
+        run: ./gradlew --stop
+
+      - name: Assemble preview APK
+        shell: bash
+        run: bash .github/scripts/gradle_retry.sh assemblePreview --console=plain
       - name: Verify APK ABI, native runtime and absence of OCR weights
         shell: bash
         run: bash .github/scripts/verify_ocr_apk.sh
