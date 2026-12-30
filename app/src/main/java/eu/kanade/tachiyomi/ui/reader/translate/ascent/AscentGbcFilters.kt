@@ -73,9 +73,9 @@ internal class AscentQrbFilter(
 
 /**
  * rrb.a(II)Z, directly following rrb.smali:
- * accept either rectangle list immediately; otherwise accept the source row-scanline when
- * the point is inside the anchor Rect or any additional source Rect; the alternate branch
- * requires the optional clip Rect and the csb.m17418n column envelope.
+ * accept either rectangle list immediately; otherwise, if the source row-scanline matches,
+ * accept when the point is inside the anchor Rect OR outside every additional run Rect.
+ * The alternate branch requires the optional clip Rect and the csb.m17418n column envelope.
  */
 internal class AscentRrbFilter(
     private val primaryRects: List<Rect>,
@@ -91,7 +91,7 @@ internal class AscentRrbFilter(
         if (secondaryRects.any { it.contains(x, y) }) return true
 
         if (rowSegments.inRowSegments(x, y) &&
-            (anchorRect.contains(x, y) || additionalRects.any { it.contains(x, y) })
+            (anchorRect.contains(x, y) || additionalRects.none { it.contains(x, y) })
         ) {
             return true
         }
