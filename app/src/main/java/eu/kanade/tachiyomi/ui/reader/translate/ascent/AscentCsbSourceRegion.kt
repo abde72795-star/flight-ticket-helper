@@ -34,9 +34,9 @@ internal data class AscentZrb(
     fun toBackgroundState(pageOffset: Int): AscentCsbBackgroundState =
         AscentCsbBackgroundState(
             mainArea = Rect(e),
-            sourceRects = l.map(::Rect),
+            sourceRects = l.map { Rect(it) },
             scanlineBounds = Rect(d),
-            scanlineRuns = b.map(IntArray::copyOf),
+            scanlineRuns = b.map { it.copyOf() },
             lineScale = f,
             pageOffset = pageOffset,
             isArt = j,
