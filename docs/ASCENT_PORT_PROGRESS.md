@@ -326,3 +326,15 @@ Added \`AscentDetectorPolygonFilter\` for the verified portion of b2k.j() after 
 - Applies the optional Reader-side region filter through an injected bounds predicate.
 
 The missing h2k contour extraction and corner-order helper implementations remain explicit integration dependencies; this code consumes their four-point output and does not invent a substitute contour algorithm.
+
+
+## Nineteenth faithful Kotlin port: a5p image dimensions and region-slice facade
+
+Added \`AscentImageDimensions\` and \`AscentPageProcessor\`:
+- PNG IHDR and JPEG SOF dimensions are read directly from the encoded header.
+- WebP/other formats and unrecognized headers go through Android BitmapFactory bounds fallback, not a guessed WebP parser (the original nnj helper is missing from the committed diagnostic source snapshot).
+- Page layout uses the exact a5p slice-count/boundary helpers and source page key.
+- A single p4p decoder instance is reused across slice requests so the original full-image fallback is cached.
+- Slice dimensions and bounds are validated, then decoded slices are drawn at their original vertical offsets into the page Bitmap.
+
+The larger a5p group/window coordinator, full-image reuse, DecodeService selection and long-page multi-source assembly remain separate methods to port; this facade does not claim all a5p methods are complete.

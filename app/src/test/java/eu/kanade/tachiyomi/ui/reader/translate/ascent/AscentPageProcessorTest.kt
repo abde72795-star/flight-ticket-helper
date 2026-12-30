@@ -1,0 +1,116 @@
+package eu.kanade.tachiyomi.ui.reader.translate.ascent
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.robolectric.annotation.Config
+import org.robolectric.junit5.RobolectricExtension
+import java.io.ByteArrayOutputStream
+
+@ExtendWith(RobolectricExtension::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class AscentPageProcessorTest {
+
+    @Test
+    fun testPngHeaderDimensionsAreReadWithoutFullBitmapDecode() {
+        val dimensions = AscentImageDimensions.read(pngImage())
+        dimensions?.width shouldBe 40
+        dimensions?.height shouldBe 100
+    }
+
+    @Test
+    fun testJpegDimensionsAreReadFromStartOfFrameMarker() {
+        val jpegHeader = byteArrayOf(
+            0xff.toByte(), 0xd8.toByte(),
+            0xff.toByte(), 0xc0.toByte(),
+            0x00, 0x11,
+            0x08,
+            0x00, 0x64,
+            0x00, 0x28,
+            0x03,
+            0x01, 0x11, 0x00,
+            0x02, 0x11, 0x00,
+            0x03, 0x11, 0x00,
+        )
+
+        val dimensions = AscentImageDimensions.read(jpegHeader)
+        dimensions?.width shouldBe 40
+        dimensions?.height shouldBe 100
+    }
+
+    @Test
+    fun testInvalidAndTruncatedHeadersReturnNull() {
+        AscentImageDimensions.read(byteArrayOf(1, 2, 3)) shouldBe null
+        AscentImageDimensions.read(ByteArray(32)) shouldBe null
+    }
+
+    @Test
+    fun testLayoutUsesOriginalSliceCountAndKeys() {
+        val processor = AscentPageProcessor(
+            encodedImage = pngImage(),
+            pageKey = "chapter:page",
+        )
+
+        val layout = requireNotNull(processor.layout())
+        layout.width shouldBe 40
+        layout.height shouldBe 100
+        layout.slices.size shouldBe 1
+        layout.slices.single().top shouldBe 0
+        layout.slices.single().bottom shouldBe 100
+        layout.slices.single().key shouldBe "chapter:page"
+        processor.close()
+    }
+
+    @Test
+    fun testTallPageSlicesDecodeAndCompositeAtOriginalVerticalOffsets() {
+        val image = solidPage(width = 20, height = 101)
+        val processor = AscentPageProcessor(image, "long-page")
+        val layout = requireNotNull(processor.layout())
+
+        layout.slices.size shouldBe 3
+        val destination = Bitmap.createBitmap(20, 101, Bitmap.Config.ARGB_8888)
+        layout.slices.forEach { slice ->
+            val bitmap = requireNotNull(processor.decodeSlice(slice))
+            processor.drawSlice(destination, slice, bitmap) shouldBe true
+            bitmap.recycle()
+        }
+
+        destination.getPixel(0, 0) shouldBe Color.rgb(0, 80, 140)
+        destination.getPixel(0, 100) shouldBe Color.rgb(100, 80, 140)
+        destination.recycle()
+        processor.close()
+    }
+
+    @Test
+    fun testRejectsDecodedSlicesWithMismatchedDimensions() {
+        val processor = AscentPageProcessor(solidPage(20, 30), "page")
+        val destination = Bitmap.createBitmap(20, 30, Bitmap.Config.ARGB_8888)
+        val slice = AscentSliceGeometry.slice(20, 30, "page", 0, 1)
+        val wrong = Bitmap.createBitmap(10, 30, Bitmap.Config.ARGB_8888)
+
+        processor.drawSlice(destination, slice, wrong) shouldBe false
+
+        wrong.recycle()
+        destination.recycle()
+        processor.close()
+    }
+
+    private fun pngImage(): ByteArray = solidPage(width = 40, height = 100)
+
+    private fun solidPage(width: Int, height: Int): ByteArray {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                bitmap.setPixel(x, y, Color.rgb(y.coerceAtMost(255), 80, 140))
+            }
+        }
+        return ByteArrayOutputStream().use { output ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+            bitmap.recycle()
+            output.toByteArray()
+        }
+    }
+}
