@@ -369,3 +369,14 @@ Added \`AscentPageTranslationEngine\` plus Reader/Translator port interfaces. Th
 - single-page fallback through the original \`translate(image,key,sourceLang)\` contract if strip planning is not applicable.
 
 This remains an engine/controller port behind \`AscentReaderPagePort\` and \`AscentPageTranslator\`; the concrete Shinpo ReaderPage adapter and ReaderViewModel redirection are still pending. Existing Shinpo translation providers remain untouched.
+
+
+## Twenty-second faithful integration component: Ascent ↔ Shinpo translation adapter
+
+Added \`AscentShinpoTranslatorAdapter\` implementing the original PageTranslator method shapes:
+- \`translate(image,key,sourceLang)\`
+- \`translateStrip(keys,images,want,coreFrom,coreTo,sourceLang,targetLang,moreAbove,moreBelow,progress,nextKeys,nextImages)\`
+
+The adapter sends OCR to an injected Ascent recognizer, sends only each recognized text string to an injected Shinpo text-translation callback, then gives the translated Ascent regions to the Ascent renderer. Image decoding/encoding are injected so page format and output quality remain host-controlled.
+
+The adapter does not import, edit, or duplicate any provider implementation. The actual \`TextTranslator\` function reference is supplied at construction. The OCR callback still needs the concrete \`woh/znh/b2k\` engine; it is not replaced with Shinpo's old OCR.
