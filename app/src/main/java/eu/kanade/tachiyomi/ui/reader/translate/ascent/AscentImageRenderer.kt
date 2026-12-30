@@ -28,6 +28,8 @@ internal data class AscentRenderRegion(
     val sourceFontSizePx: Float? = null,
     val fontScale: Float = 1f,
     val isVertical: Boolean = false,
+    /** Original zrb metadata required by csb.l -> gbc.f background restoration. */
+    val backgroundRepair: AscentCsbBackgroundState? = null,
 )
 
 /** Required adapter to the original gbc background restoration stage. */
