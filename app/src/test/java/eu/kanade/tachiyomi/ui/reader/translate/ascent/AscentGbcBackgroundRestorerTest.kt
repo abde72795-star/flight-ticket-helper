@@ -59,10 +59,10 @@ class AscentGbcBackgroundRestorerTest {
 
 
     @Test
-    fun enclosedPixelsAreCountedInsideTheLetteringZoneAndOutsideExterior() {
-        val strokes = booleanArrayOf(false, false, false, true)
-        val letteringZone = booleanArrayOf(true, true, false, true)
-        val exterior = booleanArrayOf(false, true, false, false)
+    fun enclosedPixelCountUsesExteriorReachabilityAndExcludesExistingStrokes() {
+        val strokes = booleanArrayOf(false, false, true, false)
+        val letteringZone = booleanArrayOf(true, true, true, true)
+        val exterior = booleanArrayOf(true, false, true, false)
 
         val enclosed = AscentGbcBackgroundRestorer.sourceEnclosedLetterPixelCount(
             strokes = strokes,
@@ -75,9 +75,9 @@ class AscentGbcBackgroundRestorerTest {
 
     @Test
     fun enclosedInteriorFillChangesOnlyNonExteriorPixelsInsideTheLetteringZone() {
-        val strokes = booleanArrayOf(false, false, false, true)
-        val letteringZone = booleanArrayOf(true, true, false, true)
-        val exterior = booleanArrayOf(false, true, false, false)
+        val strokes = booleanArrayOf(false, false, true, false)
+        val letteringZone = booleanArrayOf(true, true, true, true)
+        val exterior = booleanArrayOf(true, false, true, false)
 
         AscentGbcBackgroundRestorer.applySourceEnclosedInteriorFill(
             strokes = strokes,
@@ -86,7 +86,7 @@ class AscentGbcBackgroundRestorerTest {
             maximumEnclosedShare = 0.5f,
         )
 
-        assertArrayEquals(booleanArrayOf(true, false, false, true), strokes)
+        assertArrayEquals(booleanArrayOf(false, true, true, true), strokes)
     }
 
     @Test
