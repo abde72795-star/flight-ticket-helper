@@ -47,10 +47,10 @@ internal interface AscentTranslationImageCodec {
 /** This callback is wired to Shinpo's existing TextTranslator; it does not own providers. */
 internal fun interface ShinpoTextTranslation {
     suspend fun translate(
-        text: String,
+        texts: List<String>,
         sourceLanguage: String,
         targetLanguage: String,
-    ): String?
+    ): List<String>?
 }
 
 /**
@@ -94,7 +94,13 @@ internal class AscentShinpoTranslatorAdapter(
         val recognized = ocr.recognizeStrip(request)
         val regions = recognized.firstOrNull { it.key == key }?.regions.orEmpty()
         if (regions.isEmpty()) return ByteArray(0)
-        return translateAndRender(image, regions, sourceLanguage, currentTargetLanguage())
+        val translated = textTranslation.translate(
+            regions.map(AscentPageOcr.Region::sourceText),
+            sourceLanguage,
+            currentTargetLanguage(),
+        ) ?: return null
+        if (translated.size != regions.size) return null
+        return renderTranslatedPage(image, regions, translated)
     }
 
     override suspend fun translateStrip(
@@ -138,44 +144,62 @@ internal class AscentShinpoTranslatorAdapter(
         )
         val recognizedByKey = recognizedPages.associateBy(AscentPageOcr.PageRegions::key)
         val result = LinkedHashMap<String, ByteArray>()
+        data class PendingPage(
+            val index: Int,
+            val key: String,
+            val regions: List<AscentPageOcr.Region>,
+        )
 
+        val pending = ArrayList<PendingPage>()
+        val texts = ArrayList<String>()
         for (index in keys.indices) {
             val key = keys[index]
-            val recognized = recognizedByKey[key] ?: continue
             if (!progress.wanted((index + 1).toFloat() / keys.size.toFloat())) break
-            if (recognized.regions.isEmpty()) {
+            val regions = recognizedByKey[key]?.regions ?: continue
+            if (regions.isEmpty()) {
                 result[key] = ByteArray(0)
                 continue
             }
+            pending += PendingPage(index, key, regions)
+            texts += regions.map(AscentPageOcr.Region::sourceText)
+        }
 
-            val translated = translateAndRender(
-                image = images[index],
-                regions = recognized.regions,
-                sourceLanguage = sourceLanguage,
-                targetLanguage = targetLanguage,
+        // Use Shinpo's existing list-based text service once for the complete strip.
+        val translatedTexts = if (texts.isEmpty()) {
+            emptyList()
+        } else {
+            textTranslation.translate(texts, sourceLanguage, targetLanguage) ?: return null
+        }
+        if (translatedTexts.size != texts.size) return null
+
+        var translatedOffset = 0
+        for (page in pending) {
+            val pageTexts = translatedTexts.subList(
+                translatedOffset,
+                translatedOffset + page.regions.size,
+            )
+            translatedOffset += page.regions.size
+            val translated = renderTranslatedPage(
+                image = images[page.index],
+                regions = page.regions,
+                translatedTexts = pageTexts,
             ) ?: continue
-            result[key] = translated
-            progress.soFar(key, translated)
+            result[page.key] = translated
+            progress.soFar(page.key, translated)
         }
         return result
     }
 
-    private suspend fun translateAndRender(
+    private suspend fun renderTranslatedPage(
         image: ByteArray,
         regions: List<AscentPageOcr.Region>,
-        sourceLanguage: String,
-        targetLanguage: String,
+        translatedTexts: List<String>,
     ): ByteArray? {
+        if (regions.size != translatedTexts.size) return null
         val bitmap = imageCodec.decode(image) ?: return null
         try {
-            val translatedRegions = ArrayList<AscentRenderRegion>(regions.size)
-            for (region in regions) {
-                val translatedText = textTranslation.translate(
-                    text = region.sourceText,
-                    sourceLanguage = sourceLanguage,
-                    targetLanguage = targetLanguage,
-                ) ?: return null
-                translatedRegions += region.renderRegion.copy(translatedText = translatedText)
+            val translatedRegions = regions.mapIndexed { index, region ->
+                region.renderRegion.copy(translatedText = translatedTexts[index])
             }
             if (!renderPage(bitmap, translatedRegions)) return null
             return imageCodec.encode(bitmap)

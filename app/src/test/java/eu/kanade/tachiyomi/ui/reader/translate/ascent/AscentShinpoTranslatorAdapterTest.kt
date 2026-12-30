@@ -26,7 +26,7 @@ class AscentShinpoTranslatorAdapterTest {
                 request.keys shouldBe listOf("page-key")
                 listOf(pageRegions("page-key", "Hello"))
             },
-            translate = { text, _, _ -> translatedText = text; "مرحبا" },
+            translate = { texts, _, _ -> translatedText = texts.single(); listOf("مرحبا") },
             render = { _, regions ->
                 renderedCount = regions.size
                 regions.single().translatedText shouldBe "مرحبا"
@@ -46,6 +46,7 @@ class AscentShinpoTranslatorAdapterTest {
     fun testTranslateStripMakesOneOcrCallForWholeGroupAndPreservesMetadata() = runTest {
         var ocrCalls = 0
         var captured: AscentPageOcr.StripRequest? = null
+        var translatedBatch = emptyList<String>()
         val progressKeys = mutableListOf<String>()
         val adapter = adapter(
             recognize = { request ->
@@ -53,7 +54,10 @@ class AscentShinpoTranslatorAdapterTest {
                 captured = request
                 request.keys.map { key -> pageRegions(key, "text:$key") }
             },
-            translate = { text, _, _ -> "T:$text" },
+            translate = { texts, _, _ ->
+                translatedBatch = texts
+                texts.map { "T:$it" }
+            },
             render = { _, _ -> true },
         )
         val progress = object : AscentPageTranslator.Progress {
@@ -80,6 +84,7 @@ class AscentShinpoTranslatorAdapterTest {
         )
 
         ocrCalls shouldBe 1
+        translatedBatch shouldBe listOf("text:p0", "text:p1")
         captured?.keys shouldBe listOf("p0", "p1")
         captured?.want shouldBe 1
         captured?.coreFrom shouldBe 1
@@ -116,7 +121,7 @@ class AscentShinpoTranslatorAdapterTest {
 
     private fun adapter(
         recognize: suspend (AscentPageOcr.StripRequest) -> List<AscentPageOcr.PageRegions>,
-        translate: suspend (String, String, String) -> String?,
+        translate: suspend (List<String>, String, String) -> List<String>?,
         render: (Bitmap, List<AscentRenderRegion>) -> Boolean,
     ) = AscentShinpoTranslatorAdapter(
         ocr = object : AscentPageOcr {
