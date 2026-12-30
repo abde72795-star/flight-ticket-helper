@@ -570,9 +570,9 @@ object PageTranslationService {
         AscentPaddleResourceRepository(
             context = application,
             environment = OrtEnvironment.getEnvironment(),
-            // k2k's text-validity helper is not present in the available Ascent source snapshot;
-            // keep Quick recognition disabled until that validator is ported exactly.
-            runtimeOptions = "quick=0",
+            // No explicit quick override: source z allows the Latin Quick recognizer when both
+            // model assets are ready and the recovered k2k text gate accepts its output.
+            runtimeOptions = "",
         )
     }
     private val ascentPaddleV5 by lazy { AscentPaddleOcrEngine(ascentPaddleResources, paddleOcrV5) }

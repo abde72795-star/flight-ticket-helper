@@ -756,3 +756,9 @@ Updated `AscentImageDimensions.readJpeg` to follow that cursor behavior with bou
 The original `a5p.o` uses an outer `q4p` LRU capped at four language groups and per-group `LinkedHashMap` caches capped at eight pages. On every language-group switch, it looks up the previously active group and removes its eldest entries until only the two most recently used page states remain.
 
 The Kotlin long-page processor already matched the 4/8 capacities but had omitted the previous-group trim. Added the active-group lifecycle and close/recycle of evicted page states, plus a regression test that populates three pages in one group, switches language groups, and verifies the oldest state is evicted while the two newest remain. This is A5P cache-lifecycle parity, not a claim that the entire recursive `a5p.o` translation coordinator is complete.
+
+## Production Quick OCR activation
+
+The source `k2k.a(String)` validator is now implemented and wired into the production Ascent Paddle page recognizer. Removed the obsolete `quick=0` runtime override from `PageTranslationService`; the production resource repository now uses the caller's source default (`quickAllowed=true`) and retains explicit runtime disable support. Quick remains Latin-only and is used only when both Quick assets are available; missing assets, rejected text, low confidence, or rotated crop continue to fall back to the full recognizer.
+
+Added a focused runtime-options test for the absent-option caller-default behavior. No translation provider, cloud API, or existing provider configuration was changed.

@@ -23,6 +23,13 @@ class AscentRuntimeOptionsTest {
     }
 
     @Test
+    fun testQuickCanUseTheSourceCallersDefaultWhenNoOverrideIsPresent() {
+        val options = AscentRuntimeOptions("")
+        options.boolean("quick", true) shouldBe true
+        options.boolean("quick", false) shouldBe false
+    }
+
+    @Test
     fun testValuesAreNotTrimmedAndOnlyExactOneEnablesBooleanOptions() {
         val options = AscentRuntimeOptions("quick= 1,block=true,spin=1")
         options.boolean("quick", false) shouldBe false
