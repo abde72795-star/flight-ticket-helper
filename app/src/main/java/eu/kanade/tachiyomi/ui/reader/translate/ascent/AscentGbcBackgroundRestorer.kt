@@ -283,9 +283,10 @@ internal object AscentGbcBackgroundRestorer {
         backgroundDistance > ANTIALIAS_BACKGROUND_DISTANCE
 
     /**
-     * Candidate selection from gbc.f: candidates are outside zArr2 (the qrb ∩ ebc mask)
-     * and farther than the source background threshold. This is intentionally the inverse of
-     * the repair-zone predicate; the source samples the surrounding non-zone pixels for ink.
+     * Source gbc.f candidate selection: a pixel must be inside zArr2, formed by the
+     * intersection of the qrb geometry predicate and the ebc page-region predicate.
+     * The source then requires its RGB distance from the selected background palette
+     * to be strictly greater than 45 (override) or 84 (ordinary background).
      */
     internal fun sourceCandidateIndexes(
         pixels: IntArray,
@@ -295,14 +296,15 @@ internal object AscentGbcBackgroundRestorer {
     ): IntArray {
         require(pixels.size == letteringZone.size)
         return pixels.indices.filter { index ->
-            !letteringZone[index] &&
+            letteringZone[index] &&
                 nearestRgbDistance(pixels[index], backgroundColors) > minimumBackgroundDistance
         }.toIntArray()
     }
 
     /**
-     * Source gbc.f stroke test: the closest letter palette must be strictly greater than 120
-     * RGB-Manhattan units and strictly closer than the closest background palette colour.
+     * Source gbc.f stroke test: distance to the nearest letter palette must be <=120
+     * and strictly less than distance to the nearest background palette colour.
+     * Smali branches to rejection only when letterDistance > 0x78 or >= backgroundDistance.
      */
     internal fun isSourceLetterStrokeCandidate(
         pixel: Int,
@@ -310,7 +312,7 @@ internal object AscentGbcBackgroundRestorer {
         backgroundColors: IntArray,
     ): Boolean {
         val letterDistance = nearestRgbDistance(pixel, letterColors)
-        return letterDistance > LETTER_DISTANCE &&
+        return letterDistance <= LETTER_DISTANCE &&
             letterDistance < nearestRgbDistance(pixel, backgroundColors)
     }
 
