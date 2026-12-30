@@ -71,28 +71,28 @@ internal class AscentQrbFilter(
 }
 
 /**
- * rrb.a(II)Z: source ebc callback for a CSB text region. The first path requires the point to
- * avoid both rectangle lists and the scanline row segment, then fall outside the source region
- * and extra rectangles. The second path is the alternate stroked-region path using the
- * optional clip rectangle and csb.m17418n.
+ * rrb.a(II)Z, directly following rrb.smali:
+ * accept either rectangle list immediately; otherwise accept the source row-scanline when
+ * the point is inside the anchor Rect or any additional source Rect; the alternate branch
+ * requires the optional clip Rect and the csb.m17418n column envelope.
  */
 internal class AscentRrbFilter(
     private val primaryRects: List<Rect>,
     private val secondaryRects: List<Rect>,
     private val rowSegments: AscentCsbScanlineGeometry,
-    private val excludedBounds: Rect,
+    private val anchorRect: Rect,
     private val additionalRects: List<Rect>,
     private val optionalClip: Rect?,
     private val columnEnvelope: AscentCsbScanlineGeometry,
 ) : AscentGbcRegionFilter {
     override fun allows(x: Int, y: Int): Boolean {
-        val inPrimary = primaryRects.any { it.contains(x, y) }
-        val inSecondary = secondaryRects.any { it.contains(x, y) }
+        if (primaryRects.any { it.contains(x, y) }) return true
+        if (secondaryRects.any { it.contains(x, y) }) return true
 
-        if (!inPrimary && !inSecondary && rowSegments.inRowSegments(x, y)) {
-            if (!excludedBounds.contains(x, y) && additionalRects.none { it.contains(x, y) }) {
-                return true
-            }
+        if (rowSegments.inRowSegments(x, y) &&
+            (anchorRect.contains(x, y) || additionalRects.any { it.contains(x, y) })
+        ) {
+            return true
         }
 
         return optionalClip?.contains(x, y) == true &&
