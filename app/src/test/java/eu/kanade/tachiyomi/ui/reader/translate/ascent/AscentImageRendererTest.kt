@@ -80,7 +80,7 @@ class AscentImageRendererTest {
     @Test
     fun testRendererUsesSourceLayoutConstants() {
         AscentImageRenderer.LINE_SPACING_MULTIPLIER shouldBe 1.05f
-        AscentImageRenderer.TEXT_SIZE_SEARCH_ITERATIONS shouldBe 9
+        AscentCsbRenderStyle.TEXT_SIZE_SEARCH_ITERATIONS shouldBe 9
         AscentImageRenderer.BREAK_STRATEGY shouldBe 1
         AscentImageRenderer.HYPHENATION_FREQUENCY shouldBe 2
     }
