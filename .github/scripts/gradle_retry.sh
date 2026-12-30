@@ -5,7 +5,7 @@ set -uo pipefail
 # GitHub Actions step while preserving the original low-memory runner settings.
 (
   while true; do
-    echo "[monitor $(date -u +%T)] $(free -m | awk '/^Mem:/{print "mem_used="$3"MB mem_avail="$7"MB"} /^Swap:/{print "swap_used="$3"MB"}' | tr '\n' ' ')disk_free=$(df -h --output=avail / | tail -1 | tr -d ' ')"
+    echo "[monitor $(date -u +%T)] $(free -m | awk '/^Mem:/{print \"mem_used=\"$3\"MB mem_avail=\"$7\"MB\"} /^Swap:/{print \"swap_used=\"$3\"MB\"}' | tr '\n' ' ')disk_free=$(df -h --output=avail / | tail -1 | tr -d ' ')"
     sleep 30
   done
 ) &
