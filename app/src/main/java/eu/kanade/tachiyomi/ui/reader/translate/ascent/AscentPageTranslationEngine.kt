@@ -119,6 +119,7 @@ internal class AscentPageTranslationEngine<P : Any>(
     private val fetching = ConcurrentHashMap<String, Job>()
     private val retryJobLock = Any()
     private var retryJob: Job? = null
+    private var retryGeneration = 0L
     private val imageLock = Any()
     private val partialLock = Any()
     private val showing = AtomicReference<Pair<Long, Int>?>(null)
@@ -202,39 +203,52 @@ internal class AscentPageTranslationEngine<P : Any>(
     }
 
     fun resetRetryBudget() {
-        retries.restart()
+        synchronized(retryJobLock) {
+            retries.restart()
+        }
     }
 
-    fun retryComing(page: P): Boolean = retries.worthWaiting(reader.pageId(page))
+    fun retryComing(page: P): Boolean = synchronized(retryJobLock) {
+        retries.worthWaiting(reader.pageId(page))
+    }
 
-    fun isUnsettled(page: P): Boolean = retries.isUnsettled(reader.pageId(page))
+    fun isUnsettled(page: P): Boolean = synchronized(retryJobLock) {
+        retries.isUnsettled(reader.pageId(page))
+    }
 
     fun askedAfresh(page: P) {
-        retries.afresh(reader.pageId(page))
+        synchronized(retryJobLock) {
+            retries.afresh(reader.pageId(page))
+        }
     }
 
     private fun dropRetry() {
         synchronized(retryJobLock) {
+            retryGeneration++
             retryJob?.cancel()
             retryJob = null
+            retries.clear()
         }
-        retries.clear()
     }
 
-    private fun retryIn(delayMs: Long?) {
+    private fun retryIn(delayMs: Long?, generation: Long) {
         if (delayMs == null) return
         synchronized(retryJobLock) {
+            if (generation != retryGeneration) return
             retryJob?.cancel()
             val job = workerScope.launch(start = CoroutineStart.LAZY) {
                 delay(delayMs)
-                val now = retryClock()
-                val due = retries.due(now)
-                val next = retries.next(now)
-                synchronized(retryJobLock) {
-                    if (retryJob === coroutineContext[Job]) retryJob = null
+                val outcome = synchronized(retryJobLock) {
+                    if (generation != retryGeneration) return@launch
+                    if (retryJob !== coroutineContext[Job]) return@launch
+                    val now = retryClock()
+                    val due = retries.due(now)
+                    val next = retries.next(now)
+                    retryJob = null
+                    due to next
                 }
-                retryIn(next)
-                if (due.isNotEmpty()) reader.onPagesStale(due)
+                retryIn(outcome.second, generation)
+                if (outcome.first.isNotEmpty()) reader.onPagesStale(outcome.first)
             }
             retryJob = job
             job.start()
@@ -242,17 +256,22 @@ internal class AscentPageTranslationEngine<P : Any>(
     }
 
     private fun answered() {
-        retryIn(retries.answered(retryClock()))
+        synchronized(retryJobLock) {
+            retryIn(retries.answered(retryClock()), retryGeneration)
+        }
     }
 
     private fun unsettled(page: P, ahead: Boolean) {
         if (ahead) return
-        retryIn(retries.failed(reader.pageId(page), retryClock()))
+        synchronized(retryJobLock) {
+            retryIn(retries.failed(reader.pageId(page), retryClock()), retryGeneration)
+        }
     }
 
     private fun settled(page: P, ahead: Boolean) {
         val id = reader.pageId(page)
-        if (retries.settled(id) && !ahead) reader.onPagesStale(setOf(id))
+        val becameSettled = synchronized(retryJobLock) { retries.settled(id) }
+        if (becameSettled && !ahead) reader.onPagesStale(setOf(id))
     }
 
     fun stopFetching(keepPageIds: Set<String> = emptySet()) {
