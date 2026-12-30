@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
 import android.graphics.Bitmap
-import android.graphics.Color
 
 /**
  * Faithful Kotlin ports of the small bitmap/mask primitives used by gbc.m21269a..m21273e.
@@ -55,9 +54,9 @@ internal object AscentGbcMaskOps {
 
         val clusters = ArrayList<Accumulator>()
         for (color in samples) {
-            val red = Color.red(color)
-            val green = Color.green(color)
-            val blue = Color.blue(color)
+            val red = red(color)
+            val green = green(color)
+            val blue = blue(color)
             var nearest: Accumulator? = null
             var nearestDistance = Int.MAX_VALUE
 
@@ -92,7 +91,7 @@ internal object AscentGbcMaskOps {
             )
             .map { (_, cluster) ->
                 ColorCluster(
-                    color = Color.rgb(
+                    color = rgb(
                         cluster.redSum / cluster.count,
                         cluster.greenSum / cluster.count,
                         cluster.blueSum / cluster.count,
@@ -160,9 +159,9 @@ internal object AscentGbcMaskOps {
 
     /** gbc.m21272d: absolute per-channel RGB difference, ignoring alpha. */
     fun rgbDistance(first: Int, second: Int): Int =
-        kotlin.math.abs(Color.red(first) - Color.red(second)) +
-            kotlin.math.abs(Color.green(first) - Color.green(second)) +
-            kotlin.math.abs(Color.blue(first) - Color.blue(second))
+        kotlin.math.abs(red(first) - red(second)) +
+            kotlin.math.abs(green(first) - green(second)) +
+            kotlin.math.abs(blue(first) - blue(second))
 
     /** gbc.m21273e: queue a flattened pixel index once unless another mask blocks it. */
     fun enqueueIfAvailable(
@@ -181,4 +180,10 @@ internal object AscentGbcMaskOps {
         queue[tail] = index
         return tail + 1
     }
+    private fun red(color: Int): Int = (color ushr 16) and 0xff
+    private fun green(color: Int): Int = (color ushr 8) and 0xff
+    private fun blue(color: Int): Int = color and 0xff
+
+    private fun rgb(red: Int, green: Int, blue: Int): Int =
+        0xff000000.toInt() or (red shl 16) or (green shl 8) or blue
 }
