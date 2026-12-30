@@ -311,3 +311,18 @@ Added \`AscentDetectorPostprocessor\` with the source-backed front half of b2k.j
 - Runs are connected only across adjacent rows whose x ranges overlap/touch; deterministic union-find roots preserve source run order; at most 3,000 components continue to contour tracing.
 
 The downstream polygon contour builder, component area/fill tests and quadrilateral quality filters call h2k/g2k helpers whose class bodies are absent from the available source tree. This commit stops at the proven connected-run stage rather than substituting an unverified contour algorithm.
+
+
+## Seventeenth faithful Kotlin port: b2k quadrilateral score and geometry filter
+
+Added \`AscentDetectorPolygonFilter\` for the verified portion of b2k.j() after contour extraction:
+- Rejects source polygon area <3.
+- Applies an injected corner-order normalization callback (the h2k.b body is absent).
+- Clips its floor/ceil bounding box to the detector probability-map bounds.
+- Reproduces signed edge-distance point inclusion with a 0.5-pixel tolerance and averages only included detector scores.
+- Rejects mean confidence <0.4.
+- Reproduces the 1.4 harmonic-side inset allowance and minimum adjusted side length of 5.
+- Maps the four normalized corners back to original image coordinates with Math.rint and bounds clamping.
+- Applies the optional Reader-side region filter through an injected bounds predicate.
+
+The missing h2k contour extraction and corner-order helper implementations remain explicit integration dependencies; this code consumes their four-point output and does not invent a substitute contour algorithm.

@@ -1,0 +1,107 @@
+package eu.kanade.tachiyomi.ui.reader.translate.ascent
+
+import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Test
+
+class AscentDetectorPolygonFilterTest {
+
+    private val square = doubleArrayOf(
+        1.0, 1.0,
+        4.0, 1.0,
+        4.0, 4.0,
+        1.0, 4.0,
+    )
+
+    private fun scoreMap(value: Float = 0.6f) = FloatArray(6 * 6) { value }
+
+    private fun filter(
+        area: Double = 9.0,
+        scores: FloatArray = scoreMap(),
+        acceptBounds: (AscentDetectorPolygonFilter.Bounds) -> Boolean = { true },
+    ) = AscentDetectorPolygonFilter.filter(
+        contourQuadrilateral = square,
+        contourArea = area,
+        probabilityMap = scores,
+        mapWidth = 6,
+        mapHeight = 6,
+        imageWidth = 60,
+        imageHeight = 60,
+        normalizeCorners = { it },
+        acceptBounds = acceptBounds,
+    )
+
+    @Test
+    fun testPolygonAreaBelowThreeIsRejected() {
+        filter(area = 2.99) shouldBe null
+    }
+
+    @Test
+    fun testMeanProbabilityBelowPointFourIsRejected() {
+        filter(scores = scoreMap(0.39f)) shouldBe null
+    }
+
+    @Test
+    fun testAcceptedPolygonMapsAllFourCornersToSourceImageCoordinates() {
+        val candidate = requireNotNull(filter())
+        candidate.quadrilateral.toList() shouldBe listOf(10, 10, 40, 10, 40, 40, 10, 40)
+        candidate.bounds shouldBe AscentDetectorPolygonFilter.Bounds(10, 10, 40, 40)
+        candidate.meanScore shouldBe 0.6
+        candidate.reportedArea shouldBe 9.0
+        candidate.adjustedMinimumSide shouldBe 5.1
+    }
+
+    @Test
+    fun testAdjustedMinimumSideMustReachFivePixels() {
+        val smallQuad = doubleArrayOf(
+            1.0, 1.0,
+            2.0, 1.0,
+            2.0, 2.0,
+            1.0, 2.0,
+        )
+        val candidate = AscentDetectorPolygonFilter.filter(
+            contourQuadrilateral = smallQuad,
+            contourArea = 3.0,
+            probabilityMap = scoreMap(),
+            mapWidth = 6,
+            mapHeight = 6,
+            imageWidth = 60,
+            imageHeight = 60,
+            normalizeCorners = { it },
+        )
+        candidate shouldBe null
+    }
+
+    @Test
+    fun testReaderBoundsCallbackCanRejectOtherwiseValidCandidate() {
+        filter(acceptBounds = { false }) shouldBe null
+        filter(acceptBounds = { it.left == 10 && it.right == 40 }) shouldBe requireNotNull(
+            filter(),
+        )
+    }
+
+    @Test
+    fun testInvalidProbabilityShapeAndDegeneratePolygonAreRejected() {
+        AscentDetectorPolygonFilter.filter(
+            contourQuadrilateral = square,
+            contourArea = 9.0,
+            probabilityMap = FloatArray(4),
+            mapWidth = 6,
+            mapHeight = 6,
+            imageWidth = 60,
+            imageHeight = 60,
+            normalizeCorners = { it },
+        ) shouldBe null
+
+        val degenerate = doubleArrayOf(1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0)
+        AscentDetectorPolygonFilter.filter(
+            contourQuadrilateral = degenerate,
+            contourArea = 9.0,
+            probabilityMap = scoreMap(),
+            mapWidth = 6,
+            mapHeight = 6,
+            imageWidth = 60,
+            imageHeight = 60,
+            normalizeCorners = { it },
+        ) shouldBe null
+    }
+}
