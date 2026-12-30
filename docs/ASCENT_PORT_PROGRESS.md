@@ -744,3 +744,10 @@ Added tests for nested zrb state preservation and the renderer's one-call batch 
 Recovered `k2k.a(String)` from the complete DEX. It rejects blank input, every UTF-16 character in the inclusive U+0250–U+2070 interval, and direct letter↔digit transitions; punctuation/whitespace-separated digits remain valid. This is the method called by the source quick-recognizer fallback, not the adjacent static token regex fields.
 
 Added `AscentK2kTextValidator` and exact boundary/transition tests, then replaced the permissive `isNotBlank` injection in the production Ascent Paddle route with the source validator. The Ascent auto OCR route now permits the Latin-only Quick model when the runtime `quick` option allows it and both Quick assets are available; resource repository still falls back to the full recognizer when assets are absent, text fails validation, confidence is below threshold, or the crop is rotated. The model repository's runtime option can disable Quick explicitly. No cloud translation provider was touched.
+
+## A5P JPEG cursor parity correction
+
+Inspected the complete `a5p.n([B)[I` Smali body instead of relying on generic JPEG marker parsing. Its cursor requires an FF marker exactly at the current offset, skips only repeated FF fill bytes, stops at SOI/EOI/SOS and restart/TEM markers according to the source, validates SOF length >=7, and advances non-SOF segments by the original `segmentLength + 4` cursor expression. The prior Kotlin parser searched forward for any later FF byte and therefore accepted malformed byte gaps the source rejects.
+
+Updated `AscentImageDimensions.readJpeg` to follow that cursor behavior with bounds-safe arithmetic and added regression tests for arbitrary-byte gaps, repeated FF prefixes, and short SOF segments. The PNG and WebP dimension branches remain source-matched; the Android bounds decode remains the fallback.
+

@@ -54,41 +54,59 @@ internal object AscentImageDimensions {
         return dimensionsOrNull(width, height)
     }
 
+    /**
+     * Direct port of a5p.m243n()'s JPEG marker walk. The source requires every marker
+     * to begin at the current cursor (it does not scan past arbitrary bytes), skips repeated
+     * 0xFF fill bytes, and advances non-SOF segments by the exact source cursor expression.
+     */
     private fun readJpeg(bytes: ByteArray): Dimensions? {
-        if (bytes[0] != 0xff.toByte() || bytes[1] != 0xd8.toByte()) return null
-        var position = 2
+        if (bytes.size < JPEG_MIN_SIZE ||
+            unsigned(bytes[0]) != JPEG_SOI_PREFIX ||
+            unsigned(bytes[1]) != JPEG_SOI
+        ) {
+            return null
+        }
 
-        while (position < bytes.size) {
-            while (position < bytes.size && (bytes[position].toInt() and 0xff) != 0xff) {
-                position++
+        var markerOffset = JPEG_SOI_SIZE
+        while (markerOffset.toLong() + JPEG_MIN_REMAINING_MARKER_BYTES <= bytes.size.toLong()) {
+            if (unsigned(bytes[markerOffset]) != JPEG_MARKER_PREFIX) return null
+
+            var markerByteOffset = markerOffset + 1
+            while (
+                markerByteOffset < bytes.size &&
+                unsigned(bytes[markerByteOffset]) == JPEG_MARKER_PREFIX
+            ) {
+                markerOffset = markerByteOffset
+                markerByteOffset++
             }
-            if (position >= bytes.size) return null
+            if (markerByteOffset >= bytes.size) return null
 
-            while (position < bytes.size && (bytes[position].toInt() and 0xff) == 0xff) {
-                position++
-            }
-            if (position >= bytes.size) return null
-
-            val marker = bytes[position++].toInt() and 0xff
-            if (marker == JPEG_EOI || marker == JPEG_SOS) return null
-            if (marker == JPEG_SOI || marker == JPEG_TEM || marker in JPEG_RESTART_FIRST..JPEG_RESTART_LAST) {
+            val marker = unsigned(bytes[markerByteOffset])
+            if (
+                marker == JPEG_TEM ||
+                marker in JPEG_RESTART_FIRST..JPEG_RESTART_LAST
+            ) {
+                markerOffset += JPEG_MARKER_SIZE
                 continue
             }
-            if (position + 2 > bytes.size) return null
+            if (marker == JPEG_SOI || marker == JPEG_EOI || marker == JPEG_SOS) return null
 
-            val segmentLength = readUInt16BigEndian(bytes, position)
-            if (segmentLength < 2 || position.toLong() + segmentLength > bytes.size.toLong()) {
-                return null
-            }
+            val lengthOffset = markerOffset + JPEG_MARKER_SIZE
+            if (lengthOffset.toLong() + 2L > bytes.size.toLong()) return null
+            val segmentLength = readUInt16BigEndian(bytes, lengthOffset)
+            if (segmentLength < 2) return null
 
             if (marker in JPEG_SOF_MARKERS) {
-                if (segmentLength < 7) return null
-                val height = readUInt16BigEndian(bytes, position + 3)
-                val width = readUInt16BigEndian(bytes, position + 5)
+                if (segmentLength < JPEG_MIN_SOF_LENGTH) return null
+                val height = readUInt16BigEndian(bytes, markerOffset + JPEG_SOF_HEIGHT_OFFSET)
+                val width = readUInt16BigEndian(bytes, markerOffset + JPEG_SOF_WIDTH_OFFSET)
                 return dimensionsOrNull(width, height)
             }
 
-            position += segmentLength
+            // a5p.smali advances from the 0xFF marker cursor by segmentLength + 4.
+            val nextOffset = markerOffset.toLong() + segmentLength.toLong() + JPEG_NON_SOF_ADVANCE_EXTRA
+            if (nextOffset > Int.MAX_VALUE) return null
+            markerOffset = nextOffset.toInt()
         }
         return null
     }
@@ -182,10 +200,20 @@ internal object AscentImageDimensions {
     private const val WEBP_MIN_SIZE = 30
     private const val WEBP_CHUNK_OFFSET = 12
     private const val WEBP_DIMENSION_MASK = 0x3fff
+    private const val JPEG_MIN_SIZE = 4
+    private const val JPEG_SOI_PREFIX = 0xff
+    private const val JPEG_SOI = 0xd8
+    private const val JPEG_MARKER_PREFIX = 0xff
+    private const val JPEG_TEM = 0x01
     private const val JPEG_EOI = 0xd9
     private const val JPEG_SOS = 0xda
-    private const val JPEG_SOI = 0xd8
-    private const val JPEG_TEM = 0x01
+    private const val JPEG_SOI_SIZE = 2
+    private const val JPEG_MARKER_SIZE = 2
+    private const val JPEG_MIN_REMAINING_MARKER_BYTES = 4L
+    private const val JPEG_MIN_SOF_LENGTH = 7
+    private const val JPEG_SOF_HEIGHT_OFFSET = 5
+    private const val JPEG_SOF_WIDTH_OFFSET = 7
+    private const val JPEG_NON_SOF_ADVANCE_EXTRA = 4L
     private const val JPEG_RESTART_FIRST = 0xd0
     private const val JPEG_RESTART_LAST = 0xd7
 
