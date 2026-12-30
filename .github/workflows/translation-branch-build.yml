@@ -43,9 +43,9 @@ permissions:
   actions: read
 
 concurrency:
-  # Keep compile/test gates for every commit; later pushes must not cancel earlier runs.
-  group: shinpo-final-ocr-inpaint-${{ github.ref }}-${{ github.sha }}
-  cancel-in-progress: false
+  # One active validation per branch. A newer batched push supersedes stale source snapshots.
+  group: ascent-batched-validation-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   validate-and-build:
