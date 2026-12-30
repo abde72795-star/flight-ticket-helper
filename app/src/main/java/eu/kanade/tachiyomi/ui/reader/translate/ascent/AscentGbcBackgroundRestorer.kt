@@ -285,10 +285,10 @@ internal object AscentGbcBackgroundRestorer {
         backgroundDistance > ANTIALIAS_BACKGROUND_DISTANCE
 
     /**
-     * Source gbc.f candidate selection: a pixel must be outside zArr2, where
-     * zArr2 = !qrb(x,y) && ebc(x,y).
-     * The source then requires its RGB distance from the selected background palette
-     * to be strictly greater than 45 (override) or 84 (ordinary background).
+     * Source gbc.f candidate selection: a pixel must be inside zArr2, where
+     * zArr2 = qrb(x,y) && ebc(x,y). The source then requires its RGB distance from
+     * the selected background palette to be strictly greater than 45 (override)
+     * or 84 (ordinary background).
      */
     internal fun sourceCandidateIndexes(
         pixels: IntArray,
