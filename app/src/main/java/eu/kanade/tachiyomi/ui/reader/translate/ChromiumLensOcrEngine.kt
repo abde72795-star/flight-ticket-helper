@@ -353,16 +353,20 @@ internal object ChromiumLensProtocol {
         }
         val xs = corners.filterIndexed { index, _ -> index % 2 == 0 }
         val ys = corners.filterIndexed { index, _ -> index % 2 == 1 }
-        val left = floor(xs.min()).toInt().coerceIn(0, imageWidth)
-        val top = floor(ys.min()).toInt().coerceIn(0, imageHeight)
-        val right = ceil(xs.max()).toInt().coerceIn(left, imageWidth)
-        val bottom = ceil(ys.max()).toInt().coerceIn(top, imageHeight)
+        val minX = xs.minOrNull() ?: return null
+        val maxX = xs.maxOrNull() ?: return null
+        val minY = ys.minOrNull() ?: return null
+        val maxY = ys.maxOrNull() ?: return null
+        val left = floor(minX).toInt().coerceIn(0, imageWidth)
+        val top = floor(minY).toInt().coerceIn(0, imageHeight)
+        val right = ceil(maxX).toInt().coerceIn(left, imageWidth)
+        val bottom = ceil(maxY).toInt().coerceIn(top, imageHeight)
         if (right <= left || bottom <= top) return null
 
         var degrees = Math.toDegrees(atan2(sine.toDouble() * sy, cosine.toDouble() * sx)) % 180.0
         if (degrees > 90.0) degrees -= 180.0
         if (degrees <= -90.0) degrees += 180.0
-        val angle = if (abs(degrees) < TextGeometry.MIN_TILT || abs(degrees) > TextGeometry.MAX_TILT) 0f else degrees.toFloat()
+        val angle = if (abs(degrees) < TextGeometry.MIN_TILT.toDouble() || abs(degrees) > TextGeometry.MAX_TILT.toDouble()) 0f else degrees.toFloat()
         return ParsedGeometry(Rect(left, top, right, bottom), angle, corners)
     }
 
