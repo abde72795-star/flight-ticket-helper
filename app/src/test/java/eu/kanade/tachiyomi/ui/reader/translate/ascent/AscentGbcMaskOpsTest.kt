@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
 import android.graphics.Bitmap
-import android.graphics.Color
+import io.mockk.every
+import io.mockk.mockk
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
@@ -10,10 +11,13 @@ class AscentGbcMaskOpsTest {
 
     @Test
     fun testCollectSampleHonorsImageBoundsAndOptionalFilter() {
-        val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply {
-            setPixel(0, 0, Color.RED)
-            setPixel(1, 0, Color.GREEN)
-        }
+        val red = 0xffff0000.toInt()
+        val green = 0xff00ff00.toInt()
+        val bitmap = mockk<Bitmap>()
+        every { bitmap.width } returns 2
+        every { bitmap.height } returns 2
+        every { bitmap.getPixel(0, 0) } returns red
+        every { bitmap.getPixel(1, 0) } returns green
         val samples = mutableListOf<Int>()
 
         AscentGbcMaskOps.collectSample(bitmap, 0, 0, samples)
@@ -21,15 +25,14 @@ class AscentGbcMaskOpsTest {
         AscentGbcMaskOps.collectSample(bitmap, -1, 0, samples)
         AscentGbcMaskOps.collectSample(bitmap, 2, 0, samples)
 
-        samples shouldBe listOf(Color.RED)
-        bitmap.recycle()
+        samples shouldBe listOf(red)
     }
 
     @Test
     fun testColorClusteringUsesManhattanThresholdAndStableMostCommonOrder() {
-        val red = Color.rgb(100, 10, 10)
-        val nearRed = Color.rgb(110, 10, 10)
-        val blue = Color.rgb(10, 10, 100)
+        val red = 0xff640a0a.toInt()
+        val nearRed = 0xff6e0a0a.toInt()
+        val blue = 0xff0a0a64.toInt()
         val clusters = AscentGbcMaskOps.clusterColors(
             samples = listOf(red, nearRed, blue, blue, blue),
             maximumDistance = 40,
@@ -38,7 +41,7 @@ class AscentGbcMaskOpsTest {
         clusters shouldHaveSize 2
         clusters[0] shouldBe AscentGbcMaskOps.ColorCluster(blue, 3)
         clusters[1] shouldBe AscentGbcMaskOps.ColorCluster(
-            Color.rgb(105, 10, 10),
+            0xff690a0a.toInt(),
             2,
         )
     }
@@ -74,8 +77,8 @@ class AscentGbcMaskOpsTest {
     @Test
     fun testRgbDistanceIgnoresAlphaAndSumsChannelDifferences() {
         AscentGbcMaskOps.rgbDistance(
-            Color.argb(255, 100, 120, 140),
-            Color.argb(0, 90, 150, 140),
+            0xff64788c.toInt(),
+            0x005a968c,
         ) shouldBe 40
     }
 
