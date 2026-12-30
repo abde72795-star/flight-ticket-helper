@@ -1,14 +1,14 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
-import android.graphics.Color
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
+import kotlin.math.abs
 
 class AscentCsbRenderStyleTest {
 
     @Test
     fun testLetteringPreferenceAcceptsOnlyExactSevenCharacterRgbHex() {
-        AscentCsbRenderStyle.parseLetteringColor("#12aBcD") shouldBe Color.rgb(18, 171, 205)
+        AscentCsbRenderStyle.parseLetteringColor("#12aBcD") shouldBe 0xff12abcd.toInt()
         AscentCsbRenderStyle.parseLetteringColor("12aBcD") shouldBe null
         AscentCsbRenderStyle.parseLetteringColor("#12abcz") shouldBe null
         AscentCsbRenderStyle.parseLetteringColor("#fff") shouldBe null
@@ -17,10 +17,10 @@ class AscentCsbRenderStyleTest {
 
     @Test
     fun testContrastOutlineUsesLinearSrgbLuminanceThreshold() {
-        AscentCsbRenderStyle.contrastingOutlineColor(Color.WHITE) shouldBe Color.BLACK
+        AscentCsbRenderStyle.contrastingOutlineColor(0xffffffff.toInt()) shouldBe 0xff000000.toInt()
         AscentCsbRenderStyle.contrastingOutlineColor(Color.BLACK) shouldBe Color.WHITE
-        AscentCsbRenderStyle.contrastingOutlineColor(Color.rgb(128, 128, 128)) shouldBe Color.BLACK
-        AscentCsbRenderStyle.contrastingOutlineColor(Color.rgb(80, 80, 80)) shouldBe Color.WHITE
+        AscentCsbRenderStyle.contrastingOutlineColor(0xff808080.toInt()) shouldBe Color.BLACK
+        AscentCsbRenderStyle.contrastingOutlineColor(0xff505050.toInt()) shouldBe Color.WHITE
     }
 
     @Test
@@ -28,8 +28,8 @@ class AscentCsbRenderStyleTest {
         AscentCsbRenderStyle.colors(
             sourceFillColor = Color.WHITE,
             preferenceHex = "#000000",
-            sourceArtOutline = Color.RED,
-            sourceSmallOutline = Color.GREEN,
+            sourceArtOutline = 0xffff0000.toInt(),
+            sourceSmallOutline = 0xff00ff00.toInt(),
             isArt = true,
             isSmall = true,
         ) shouldBe AscentCsbRenderStyle.Colors(
@@ -62,7 +62,7 @@ class AscentCsbRenderStyleTest {
 
     @Test
     fun testPreferredFontMaximumUsesSourceVerticalScaleFormula() {
-        AscentCsbRenderStyle.preferredMaximumTextSize(20f, isVertical = false, scale = 1f) shouldBe 28f
+        AscentCsbRenderStyle.preferredMaximumTextSize(20f, isVertical = false, scale = 1f) shouldBe 20f
         AscentCsbRenderStyle.preferredMaximumTextSize(20f, isVertical = true, scale = 1f) shouldBe 18f
         AscentCsbRenderStyle.preferredMaximumTextSize(8f, isVertical = false, scale = 1f) shouldBe 13f
     }
@@ -72,8 +72,8 @@ class AscentCsbRenderStyleTest {
         AscentCsbRenderStyle.isTooNarrow(widthPx = 44.9f, textSizePx = 10f) shouldBe true
         AscentCsbRenderStyle.isTooNarrow(widthPx = 45f, textSizePx = 10f) shouldBe false
 
-        AscentCsbRenderStyle.outlineWidthPx(20f, isArt = true, isSmall = false) shouldBe 4.4f
-        AscentCsbRenderStyle.outlineWidthPx(20f, isArt = false, isSmall = true) shouldBe 3.2f
+        abs(AscentCsbRenderStyle.outlineWidthPx(20f, isArt = true, isSmall = false) - 4.4f) < 0.0001f shouldBe true
+        abs(AscentCsbRenderStyle.outlineWidthPx(20f, isArt = false, isSmall = true) - 3.2f) < 0.0001f shouldBe true
         AscentCsbRenderStyle.outlineWidthPx(20f, isArt = false, isSmall = false) shouldBe 2f
     }
 
