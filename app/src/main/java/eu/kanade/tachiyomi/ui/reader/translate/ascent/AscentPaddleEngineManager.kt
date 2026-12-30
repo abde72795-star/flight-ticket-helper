@@ -4,12 +4,12 @@ package eu.kanade.tachiyomi.ui.reader.translate.ascent
  * Source-backed n9i session pool and device profile.
  *
  * Model-file lookup and dictionary parsing are supplied by the model repository (u9i/t1k).
- * The cache-key join is injected until pxh.m33563r is ported from its source class.
+ * The cache-key join is the direct pxh.m33565r concatenation port.
  */
 internal class AscentPaddleEngineManager<S : AutoCloseable>(
     private val createSession: (SessionRequest) -> S,
     private val quickEligible: (AscentOcrModelRegistry.Language) -> Boolean,
-    private val cacheKeyFactory: (modelName: String, quickSuffix: String, options: String) -> String,
+    private val cacheKeyFactory: (modelName: String, quickSuffix: String, options: String) -> String = AscentOcrCacheKey::build,
     private val runtimeOptions: String,
     private val clockMillis: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) : AutoCloseable {

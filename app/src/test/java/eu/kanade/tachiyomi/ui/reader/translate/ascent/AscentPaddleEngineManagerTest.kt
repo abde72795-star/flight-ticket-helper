@@ -27,6 +27,24 @@ class AscentPaddleEngineManagerTest {
     )
 
     @Test
+    fun testDefaultCacheKeyUsesSourceConcatenation() {
+        val manager = AscentPaddleEngineManager(
+            createSession = { FakeSession(it.cacheKey) },
+            quickEligible = { false },
+            runtimeOptions = "raw-options",
+        )
+        val session = manager.acquire(
+            AscentOcrModelRegistry.Language.LATIN,
+            profile(),
+            dictionaryEntries = listOf("a"),
+            quickModeEnabled = false,
+        )
+
+        session?.id shouldBe "latin.onnx+quickraw-options"
+        manager.close()
+    }
+
+    @Test
     fun testReusesAMatchingSessionAndRetainsLeastRecentlyUsedOrder() {
         val created = mutableListOf<FakeSession>()
         val manager = manager(

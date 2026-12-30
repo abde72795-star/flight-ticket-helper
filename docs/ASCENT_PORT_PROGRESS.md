@@ -480,3 +480,13 @@ Added `AscentPerspectiveCropper` from the b2k.f body:
 - The Paddle page OCR engine now defaults to both source-backed h2k contour extraction and b2k perspective cropping.
 
 Added tests for axis-aligned sampling, perspective interpolation, source rounding, tall-region rotation and invalid inputs. RTL output ordering and b2k's optional reverse-orientation recognition retry remain pending.
+
+
+## Twenty-eighth faithful Kotlin port: t1k dictionary parser and n9i cache key
+
+Added `AscentOcrDictionaryParser` as a literal line-oriented port of t1k.m35686a():
+- exact two-space `character_dict:` header and exact two-space `- ` list prefix;
+- CRLF normalization, space-only trimming, YAML single-quote unescaping and stop-at-first-non-list semantics;
+- missing header or empty section returns null, matching the source helper.
+
+Added `AscentOcrCacheKey` from pxh.m33565r(): the key is exactly the concatenation of model name, the caller-selected quick suffix and raw Ascent options, with no inserted separators. The session manager now has this source implementation as its default while retaining injectable keys for isolated tests.
