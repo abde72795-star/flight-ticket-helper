@@ -223,8 +223,13 @@ internal class AscentA5pLongPageProcessor(
                         if (descriptor.pageIndex == currentPageIndex) {
                             if (slice.index !in range) return@forEach
                             if (working == null) {
-                                working = AscentA5pBitmapCodec.decodeMutableArgb8888(currentBytes)
-                                if (working != null) state.slices.setWorkingBitmap(working!!)
+                                working = AscentA5pSliceSupport.workingBitmap(
+                                    processor = currentProcessor,
+                                    state = state.slices,
+                                    originalEncodedPage = currentBytes,
+                                    hasProgress = true,
+                                    showUntranslatedPictures = showUntranslatedPictures,
+                                )
                             }
                             val destination = working ?: return@forEach
                             Canvas(destination).drawBitmap(
