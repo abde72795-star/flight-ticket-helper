@@ -231,6 +231,8 @@ internal class AscentPageProcessor(
         dimensionReader(encodedImage)
     }
 
+    internal fun encodedImageForA5p(): ByteArray = encodedImage
+
     fun layout(): PageLayout? {
         val dimensions = imageDimensions ?: return null
         val count = AscentSliceGeometry.sliceCount(dimensions.width, dimensions.height)
