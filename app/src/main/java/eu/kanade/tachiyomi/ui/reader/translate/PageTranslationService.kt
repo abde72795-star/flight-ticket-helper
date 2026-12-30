@@ -121,6 +121,18 @@ object PageTranslationService {
     val recent: StateFlow<RecentPage?> = _recent
 
     @Serializable
+    private class StoredWordBox(
+        val text: String,
+        val separator: String,
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int,
+        val angle: Float = 0f,
+        val corners: List<Float> = emptyList(),
+    )
+
+    @Serializable
     private class StoredBlock(
         val left: Int,
         val top: Int,
@@ -135,6 +147,16 @@ object PageTranslationService {
         val angle: Float = 0f,
         val corners: List<Float> = emptyList(),
         // KMK <--
+        /** Defaults empty so caches created by older Shinpo versions remain readable. */
+        val wordBoxes: List<StoredWordBox> = emptyList(),
+    )
+
+    private fun OcrWordBox.toStoredWordBox() = StoredWordBox(
+        text, separator, box.left, box.top, box.right, box.bottom, angle, corners,
+    )
+
+    private fun StoredWordBox.toOcrWordBox() = OcrWordBox(
+        text, separator, Rect(left, top, right, bottom), angle, corners,
     )
 
     /** Recognised text and its translation, kept apart from the drawn image so a new font needs no new request. */
@@ -226,7 +248,17 @@ object PageTranslationService {
     private fun withManual(blocks: List<TranslatedBlock>, manual: List<StoredBlock>): List<TranslatedBlock> {
         if (manual.isEmpty()) return blocks
         val added = manual.map {
-            TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.corners) // KMK
+            TranslatedBlock(
+                Rect(it.left, it.top, it.right, it.bottom),
+                it.original,
+                it.translated,
+                it.id,
+                it.readingOrder,
+                it.verticalSource,
+                it.angle,
+                it.corners,
+                it.wordBoxes.map { word -> word.toOcrWordBox() },
+            ) // KMK
         }
         return blocks.filterNot { block -> added.any { Rect.intersects(it.box, block.box) } } + added
     }
@@ -1130,7 +1162,17 @@ object PageTranslationService {
                     var profileName = ""
                     if (stored != null) {
                         translatedBlocks = stored.map {
-                            TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.corners) // KMK
+                            TranslatedBlock(
+                Rect(it.left, it.top, it.right, it.bottom),
+                it.original,
+                it.translated,
+                it.id,
+                it.readingOrder,
+                it.verticalSource,
+                it.angle,
+                it.corners,
+                it.wordBoxes.map { word -> word.toOcrWordBox() },
+            ) // KMK
                         }
                         complete = translatedBlocks.all { it.translated.isNotBlank() }
                     } else {
@@ -1139,7 +1181,17 @@ object PageTranslationService {
                         // the full reading below still redraws everything, but the reader is not left waiting for it.
                         if (cachedPartial != null && publishStatus && !accurateRetranslate && !forceRetranslate) {
                             val saved = cachedPartial.filter { it.translated.isNotBlank() }.map {
-                                TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.corners)
+                                TranslatedBlock(
+                Rect(it.left, it.top, it.right, it.bottom),
+                it.original,
+                it.translated,
+                it.id,
+                it.readingOrder,
+                it.verticalSource,
+                it.angle,
+                it.corners,
+                it.wordBoxes.map { word -> word.toOcrWordBox() },
+            )
                             }
                             if (saved.isNotEmpty()) {
                                 report(job, Status.Working(running.value, Status.Stage.RENDERING))
@@ -1684,6 +1736,7 @@ object PageTranslationService {
                                                 block.id,
                                                 block.readingOrder,
                                                 block.verticalSource, block.angle, block.corners,
+                                                block.wordBoxes.map { word -> word.toStoredWordBox() },
                                             )
                                         }
                                         blocksCache.put(
@@ -1779,7 +1832,11 @@ object PageTranslationService {
                                 }.joinToString("")
                         }
                         val toStore = translatedBlocksResult.map {
-                            StoredBlock(it.box.left, it.box.top, it.box.right, it.box.bottom, it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.outline()) // KMK
+                            StoredBlock(
+                                it.box.left, it.box.top, it.box.right, it.box.bottom,
+                                it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle,
+                                it.outline(), it.wordBoxes.map { word -> word.toStoredWordBox() },
+                            ) // KMK
                         }
                         // Cache only complete, script-validated pages; failed bubbles can be retried on this page.
                         if (complete) blocksCache.put(blocksKey, json.encodeToString(toStore).toByteArray(Charsets.UTF_8))
