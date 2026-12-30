@@ -777,5 +777,5 @@ A source-range review of the original `k2k.a(String)` Smali corrected the Unicod
 
 Recovered `h1n.b([B)` and `h1n.a(Bitmap)` from the complete DEX. The byte probe distinguishes JPEG, PNG color-type/`tRNS` metadata, and WebP `VP8`/`VP8L`/`VP8X` alpha flags. The bitmap pass samples every fourth pixel on every fourth row, counting alpha below 250; it requires at least eight transparent samples and a 1% sample ratio. A5P skips this path only when both the encoded format may carry transparency and the decoded bitmap actually has significant alpha.
 
-Added `AscentTransparentImageFilter` plus tests using structurally valid PNG IHDR/IEND and IHDR/tRNS chunk sequences, JPEG, WebP alpha flags, and the exact bitmap sample threshold. The helper is source-ported; wiring it into the production single-page OCR decode path remains a separate integration step.
+Added `AscentTransparentImageFilter` plus tests using structurally valid PNG IHDR/IEND and IHDR/tRNS chunk sequences, JPEG, WebP alpha flags, and the exact bitmap sample threshold. Wired the filter into `AscentPaddleRunnerAdapter` before pixel extraction and recognizer invocation; the adapter still recycles the decoded bitmap through its `finally` path.
 

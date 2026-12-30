@@ -28,6 +28,10 @@ internal class AscentPaddleRunnerAdapter(
         val recognizer = recognizerForLanguage(language) ?: return null
         val bitmap = imageCodec.decode(image) ?: return null
         try {
+            // Source h1n format + alpha sampling runs before OCR detection.
+            // The encoded format check avoids treating every ARGB bitmap as a transparent page.
+            if (AscentTransparentImageFilter.shouldSkip(image, bitmap)) return emptyList()
+
             val width = bitmap.width
             val height = bitmap.height
             if (width <= 0 || height <= 0) return null

@@ -96,6 +96,46 @@ class AscentPaddleRunnerAdapterTest {
     }
 
     @Test
+    fun testTransparentPngIsSkippedBeforeRunningThePageRecognizer() = runTest {
+        var recognizerCalls = 0
+        val bitmap = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.TRANSPARENT)
+        }
+        val image = ByteArray(26).apply {
+            this[0] = 0x89.toByte()
+            this[1] = 0x50
+            this[2] = 0x4e
+            this[3] = 0x47
+            this[12] = 0x49
+            this[13] = 0x48
+            this[14] = 0x44
+            this[15] = 0x52
+            this[25] = 6
+        }
+        var bitmapRecycled = false
+        val adapter = AscentPaddleRunnerAdapter(
+            imageCodec = object : AscentTranslationImageCodec {
+                override fun decode(image: ByteArray): Bitmap = bitmap
+                override fun encode(bitmap: Bitmap): ByteArray = byteArrayOf()
+            },
+            recognizerForLanguage = {
+                AscentPaddlePageRecognizer { _, _, _, _ ->
+                    recognizerCalls++
+                    error("Transparent pages must be skipped before detector invocation")
+                }
+            },
+            renderRegionFactory = AscentOcrRenderRegionFactory { error("No text region expected") },
+        )
+
+        val result = adapter.recognize(image, AscentOcrModelRegistry.Language.LATIN)
+        result shouldBe emptyList()
+        recognizerCalls shouldBe 0
+        bitmap.isRecycled shouldBe true
+        bitmapRecycled = bitmap.isRecycled
+        bitmapRecycled shouldBe true
+    }
+
+    @Test
     fun testAdapterReturnsNullWhenLanguageRecognizerIsUnavailable() = runTest {
         val adapter = AscentPaddleRunnerAdapter(
             imageCodec = object : AscentTranslationImageCodec {
