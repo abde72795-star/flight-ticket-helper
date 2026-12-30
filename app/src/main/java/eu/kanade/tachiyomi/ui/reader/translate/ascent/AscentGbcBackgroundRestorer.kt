@@ -145,20 +145,12 @@ internal object AscentGbcBackgroundRestorer {
         }
 
         val exterior = floodExterior(strokes, letteringZone, width, height)
-        var enclosedLetteringPixels = 0
-        for (index in 0 until area) {
-            if (letteringZone[index] && exterior[index] && !strokes[index]) {
-                enclosedLetteringPixels++
-            }
-        }
-        if (
-            enclosedLetteringPixels > 0 &&
-            enclosedLetteringPixels <= letteringSamples * ENCLOSED_LETTERING_LIMIT
-        ) {
-            for (index in 0 until area) {
-                if (!letteringZone[index] && !exterior[index]) strokes[index] = true
-            }
-        }
+        applySourceEnclosedInteriorFill(
+            strokes = strokes,
+            letteringZone = letteringZone,
+            exterior = exterior,
+            maximumEnclosedShare = ENCLOSED_LETTERING_LIMIT,
+        )
 
         val scale = request.lineScale
         val firstRadius = (scale * FIRST_DILATION_FACTOR).toInt().coerceIn(FIRST_DILATION_MIN, FIRST_DILATION_MAX)
@@ -172,9 +164,11 @@ internal object AscentGbcBackgroundRestorer {
 
         for (index in 0 until area) {
             if (
-                !firstDilated[index] &&
-                !strokes[index] &&
-                nearestDistance(pixels[index], backgrounds) > ANTIALIAS_BACKGROUND_DISTANCE
+                shouldAddSourceAntialiasStroke(
+                    inFirstDilation = firstDilated[index],
+                    alreadyStroke = strokes[index],
+                    backgroundDistance = nearestDistance(pixels[index], backgrounds),
+                )
             ) {
                 strokes[index] = true
             }
@@ -239,6 +233,54 @@ internal object AscentGbcBackgroundRestorer {
         writePixels(bitmap, bounds, resultPixels, width, height)
         return written
     }
+
+    /**
+     * Counts the source's enclosed, unfilled pixels: inside the lettering zone, not exterior,
+     * and not already part of the stroke mask.
+     */
+    internal fun sourceEnclosedLetterPixelCount(
+        strokes: BooleanArray,
+        letteringZone: BooleanArray,
+        exterior: BooleanArray,
+    ): Int {
+        require(strokes.size == letteringZone.size && letteringZone.size == exterior.size)
+        var count = 0
+        for (index in strokes.indices) {
+            if (letteringZone[index] && !exterior[index] && !strokes[index]) count++
+        }
+        return count
+    }
+
+    /**
+     * Source enclosed-area repair: when the enclosed unfilled share is at most 50%,
+     * mark every non-exterior pixel inside the lettering zone as a stroke.
+     */
+    internal fun applySourceEnclosedInteriorFill(
+        strokes: BooleanArray,
+        letteringZone: BooleanArray,
+        exterior: BooleanArray,
+        maximumEnclosedShare: Float,
+    ): Int {
+        val enclosed = sourceEnclosedLetterPixelCount(strokes, letteringZone, exterior)
+        val samples = letteringZone.count { it }
+        if (enclosed > 0 && enclosed <= samples * maximumEnclosedShare) {
+            for (index in strokes.indices) {
+                if (letteringZone[index] && !exterior[index]) strokes[index] = true
+            }
+        }
+        return enclosed
+    }
+
+    /**
+     * The source only expands the original stroke mask inside the first dilation result,
+     * and only when its background colour remains farther than 36 RGB-Manhattan units.
+     */
+    internal fun shouldAddSourceAntialiasStroke(
+        inFirstDilation: Boolean,
+        alreadyStroke: Boolean,
+        backgroundDistance: Int,
+    ): Boolean = inFirstDilation && !alreadyStroke &&
+        backgroundDistance > ANTIALIAS_BACKGROUND_DISTANCE
 
     /**
      * Candidate selection from gbc.f: only pixels accepted by the ebc lettering-zone predicate
