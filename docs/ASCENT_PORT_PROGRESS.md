@@ -731,3 +731,10 @@ Added `AscentSyoColorSelector` with direct regression coverage and made it the d
 
 This closes the missing colour-selection dependency; it does not prove the full ReaderViewModel bridge or device-level background parity.
 
+## Source-faithful CSB parent/child restoration and two-phase cleanup
+
+A full trace of `csb.z(Bitmap, List<Pair<...>>)` and `csb.l(Bitmap,zrb,pageOffset)` confirmed that each parent `zrb` is followed by every `zrb.p` child during the GBC phase. All returned `trb` cleanup closures are then invoked only after every region's GBC work has completed, before Canvas text drawing.
+
+Updated `AscentZrb.p` from an opaque `List<Any>` to the source-proven `List<AscentZrb>`, and carried those children through `AscentCsbBackgroundState.nestedRegions`. Added a batch restoration hook to `AscentBackgroundRestorer`; the normal renderer uses it once per page, while `AscentGbcCsbBackgroundRestorer` processes all parent/child GBC regions first and defers all successful scanline cleanups until the end of that batch. The default non-batch behavior remains compatible with simple/injected restorers.
+
+Added tests for nested zrb state preservation and the renderer's one-call batch hook. This closes a real ordering/region-loss gap in the CSB port; it does not yet connect the Ascent renderer to the live Reader's final bitmap callback.

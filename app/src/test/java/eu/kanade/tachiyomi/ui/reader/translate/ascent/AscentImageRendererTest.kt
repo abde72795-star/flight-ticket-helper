@@ -77,6 +77,39 @@ class AscentImageRendererTest {
         bitmap.recycle()
     }
 
+
+    @Test
+    fun testRendererUsesOneBatchRestoreHookForTheWholePage() {
+        val bitmap = Bitmap.createBitmap(180, 80, Bitmap.Config.ARGB_8888)
+        var batchCalls = 0
+        var singleCalls = 0
+        val restorer = object : AscentBackgroundRestorer {
+            override fun restore(bitmap: Bitmap, region: AscentRenderRegion): Boolean {
+                singleCalls++
+                return true
+            }
+
+            override fun restoreAll(bitmap: Bitmap, regions: List<AscentRenderRegion>): Int {
+                batchCalls++
+                return regions.size
+            }
+        }
+        val renderer = AscentImageRenderer(restorer)
+
+        val result = renderer.render(
+            bitmap,
+            listOf(
+                region("A", RectF(0f, 0f, 80f, 70f)),
+                region("B", RectF(90f, 0f, 170f, 70f)),
+            ),
+        )
+
+        batchCalls shouldBe 1
+        singleCalls shouldBe 0
+        result.restoredRegions shouldBe 2
+        bitmap.recycle()
+    }
+
     @Test
     fun testRendererUsesSourceLayoutConstants() {
         AscentImageRenderer.LINE_SPACING_MULTIPLIER shouldBe 1.05f

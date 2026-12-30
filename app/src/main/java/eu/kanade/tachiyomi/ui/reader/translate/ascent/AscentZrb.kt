@@ -28,9 +28,10 @@ internal data class AscentZrb(
     val m: Float,
     val n: Float,
     val o: Rect?,
-    val p: List<Any>,
+    /** csb.z casts every zrb.p entry back to zrb; this is not an arbitrary metadata list. */
+    val p: List<AscentZrb>,
 ) {
-    /** Maps only the fields proven to be consumed by csb.m17416l(Bitmap,zrb,pageOffset). */
+    /** Maps the background fields read by csb.m17416l, including every child in zrb.p. */
     fun toBackgroundState(pageOffset: Int): AscentCsbBackgroundState =
         AscentCsbBackgroundState(
             mainArea = Rect(e),
@@ -43,5 +44,6 @@ internal data class AscentZrb(
             buildRunRectangles = g,
             optionalClip = o?.let(::Rect),
             backgroundOverride = h,
+            nestedRegions = p.map { it.toBackgroundState(pageOffset) },
         )
 }

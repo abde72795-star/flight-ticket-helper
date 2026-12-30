@@ -23,6 +23,8 @@ internal data class AscentCsbBackgroundState(
     val buildRunRectangles: Boolean,
     val optionalClip: Rect?,
     val backgroundOverride: Int,
+    /** zrb.p: child zrb regions processed after this region by csb.z. */
+    val nestedRegions: List<AscentCsbBackgroundState> = emptyList(),
 )
 
 /**
@@ -37,15 +39,51 @@ internal class AscentGbcCsbBackgroundRestorer(
     private val speckCleanup: AscentCsbSpeckCleanup? = AscentCsbSpeckCleanup(),
 ) : AscentBackgroundRestorer {
 
-    override fun restore(bitmap: Bitmap, region: AscentRenderRegion): Boolean {
-        val state = region.backgroundRepair ?: return false
-        val base = buildBaseBounds(state) ?: return false
+    private data class RestoreAttempt(
+        val restored: Boolean,
+        val deferredCleanup: AscentCsbSpeckCleanup.Request? = null,
+    )
 
-        if (state.scanlineRuns.isEmpty()) {
-            return restoreFlatOrArt(bitmap, state, base)
+    override fun restore(bitmap: Bitmap, region: AscentRenderRegion): Boolean =
+        restoreAll(bitmap, listOf(region)) > 0
+
+    /**
+     * csb.z first invokes csb.l for every parent zrb and its child zrb.p entries, collecting
+     * returned trb closures. Only after every GBC operation has run does it invoke those closures.
+     */
+    override fun restoreAll(bitmap: Bitmap, regions: List<AscentRenderRegion>): Int {
+        val deferredCleanups = ArrayList<AscentCsbSpeckCleanup.Request>()
+        var restoredRegionCount = 0
+
+        for (region in regions) {
+            val parent = region.backgroundRepair ?: continue
+            var regionRestored = false
+            for (state in listOf(parent) + parent.nestedRegions) {
+                val attempt = restoreState(bitmap, state)
+                if (attempt.restored) regionRestored = true
+                attempt.deferredCleanup?.let(deferredCleanups::add)
+            }
+            if (regionRestored) restoredRegionCount++
         }
 
-        val plan = buildScanlinePlan(state) ?: return false
+        // Preserve csb.z's second phase: cleanups run only after all region GBC passes finish.
+        deferredCleanups.forEach { request -> speckCleanup?.clean(request) }
+        return restoredRegionCount
+    }
+
+    private fun restoreState(
+        bitmap: Bitmap,
+        state: AscentCsbBackgroundState,
+    ): RestoreAttempt {
+        val base = buildBaseBounds(state) ?: return RestoreAttempt(restored = false)
+
+        if (state.scanlineRuns.isEmpty()) {
+            return RestoreAttempt(
+                restored = restoreFlatOrArt(bitmap, state, base),
+            )
+        }
+
+        val plan = buildScanlinePlan(state) ?: return RestoreAttempt(restored = false)
         val restored = gbc.restore(
             AscentGbcBackgroundRestorer.Request(
                 bitmap = bitmap,
@@ -58,41 +96,34 @@ internal class AscentGbcCsbBackgroundRestorer(
                 maximumStrokeShare = 1f,
             ),
         )
+        if (restored <= 0) return RestoreAttempt(restored = false)
 
-        if (restored > 0) {
-            // csb.l constructs trb with the source Rects expanded/inset by three pixels,
-            // plus the scanline rectangle candidates expanded by lineScale.
-            val outerRects = plan.shiftedSourceRects.map { rect ->
-                Rect(rect.left - 3, rect.top - 3, rect.right + 3, rect.bottom + 3)
-            }
-            val innerRects = plan.shiftedSourceRects.map { rect ->
-                Rect(rect.left + 3, rect.top + 3, rect.right - 3, rect.bottom - 3)
-            }
-            val scanlineRects = plan.shiftedSourceRects.map { rect ->
-                Rect(
-                    rect.left - state.lineScale,
-                    rect.top - state.lineScale,
-                    rect.right + state.lineScale,
-                    rect.bottom + state.lineScale,
-                )
-            }
-            speckCleanup?.clean(
-                AscentCsbSpeckCleanup.Request(
-                    bitmap = bitmap,
-                    area = Rect(plan.repairBounds),
-                    lineScale = state.lineScale,
-                    backgroundColor = state.backgroundOverride,
-                    outerRects = outerRects,
-                    innerRects = innerRects,
-                    scanlineRects = scanlineRects,
-                    scanlineGeometry = plan.geometry,
-                ),
+        // csb.l returns the trb closure only after a successful scanline GBC pass.
+        val outerRects = plan.shiftedSourceRects.map { rect ->
+            Rect(rect.left - 3, rect.top - 3, rect.right + 3, rect.bottom + 3)
+        }
+        val innerRects = plan.shiftedSourceRects.map { rect ->
+            Rect(rect.left + 3, rect.top + 3, rect.right - 3, rect.bottom - 3)
+        }
+        val scanlineRects = plan.shiftedSourceRects.map { rect ->
+            Rect(
+                rect.left - state.lineScale,
+                rect.top - state.lineScale,
+                rect.right + state.lineScale,
+                rect.bottom + state.lineScale,
             )
         }
-
-        // A zero GBC result affects diagnostics/background quality, not whether CSB continues
-        // to draw the translated text region. The renderer keeps drawing valid source regions.
-        return restored > 0
+        val cleanup = AscentCsbSpeckCleanup.Request(
+            bitmap = bitmap,
+            area = Rect(plan.repairBounds),
+            lineScale = state.lineScale,
+            backgroundColor = state.backgroundOverride,
+            outerRects = outerRects,
+            innerRects = innerRects,
+            scanlineRects = scanlineRects,
+            scanlineGeometry = plan.geometry,
+        )
+        return RestoreAttempt(restored = true, deferredCleanup = cleanup)
     }
 
     private fun restoreFlatOrArt(

@@ -35,6 +35,14 @@ internal data class AscentRenderRegion(
 /** Required adapter to the original gbc background restoration stage. */
 internal fun interface AscentBackgroundRestorer {
     fun restore(bitmap: Bitmap, region: AscentRenderRegion): Boolean
+
+    /**
+     * Source csb.z batches every region's GBC pass before invoking any deferred trb cleanup.
+     * Simple restorers may keep the default per-region behavior; the GBC/CSB adapter overrides
+     * this to preserve the source's two-phase ordering across the complete page.
+     */
+    fun restoreAll(bitmap: Bitmap, regions: List<AscentRenderRegion>): Int =
+        regions.count { restore(bitmap, it) }
 }
 
 /**
@@ -68,7 +76,7 @@ internal class AscentImageRenderer(
         val validRegions = regions.filter { isValidRegion(page, it) }
         // csb.z completes all background-removal attempts before creating/drawing on Canvas.
         // gbc returning zero is reported by csb.w but does not suppress the translated overlay.
-        val restoredRegions = validRegions.count { backgroundRestorer.restore(page, it) }
+        val restoredRegions = backgroundRestorer.restoreAll(page, validRegions)
         val canvas = Canvas(page)
         var drawn = 0
 
