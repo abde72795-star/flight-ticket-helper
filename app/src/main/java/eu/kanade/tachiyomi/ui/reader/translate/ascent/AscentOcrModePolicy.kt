@@ -12,12 +12,9 @@ internal enum class AscentOcrMode {
 /**
  * Source-backed predicates used by woh.m38414h1(), m38417i1(), m38384T0(), and m38436q().
  *
- * The two independent reader gates remain explicit inputs:
- * - m38369M(): a lazy source/runtime gate.
- * - f95003K0: a second reader-level gate.
- *
- * Their constructor/delegate bindings are not yet proven, so this port does not replace them
- * with guessed preferences or constants.
+ * The two independent reader gates are explicit:
+ * - m38369M(): low-tier device predicate (not 64-bit, low-RAM, or total RAM below 3 GiB).
+ * - f95003K0: true while the current reader batch is being processed.
  */
 internal object AscentOcrModePolicy {
 
