@@ -3,10 +3,11 @@ package eu.kanade.tachiyomi.ui.reader.translate.ascent
 import android.graphics.Rect
 
 /**
- * Exact predicate contract used by gbc.f(Bitmap, Rect, int, qrb, ebc, srb, Integer, int).
+ * Predicate adapters supplied to gbc.f(Bitmap, Rect, int, qrb, ebc, srb, Integer, int).
  *
- * The source callbacks are built by csb.m17416l from the page's OCR geometry. Keeping them as
- * explicit ports prevents the inpainter from substituting a broad rectangle approximation.
+ * qrb, rrb and srb are ported from their available Smali method bodies. urb/vrb are provisional
+ * call-site reconstructions only: their class bodies are absent from the diagnostic DEX tree.
+ * These adapters do not yet construct the original zrb/CSB state and are not production-wired.
  */
 internal fun interface AscentGbcRegionFilter {
     fun allows(x: Int, y: Int): Boolean
@@ -109,7 +110,10 @@ internal class AscentSrbFilter(
         scanlines.inRowSegments(x, y) && excludedRects.none { it.contains(x, y) }
 }
 
-/** urb.a(II)Z: accept a point inside any padded text Rect or the optional region Rect. */
+/**
+ * Provisional urb predicate inferred from its CSB constructor fields and gbc call site.
+ * The urb.smali body is absent from the diagnostic DEX tree; this is not accepted as a literal port.
+ */
 internal class AscentUrbFilter(
     private val paddedRects: List<Rect>,
     private val optionalRect: Rect?,
@@ -118,7 +122,10 @@ internal class AscentUrbFilter(
         paddedRects.any { it.contains(x, y) } || optionalRect?.contains(x, y) == true
 }
 
-/** vrb.a(II)Z: half-open Android Rect containment. */
+/**
+ * Provisional vrb predicate inferred from its stored Rect and CSB call site.
+ * The vrb.smali body is absent from the diagnostic DEX tree; verify before production wiring.
+ */
 internal class AscentVrbFilter(
     private val rect: Rect,
 ) : AscentGbcRegionFilter {
