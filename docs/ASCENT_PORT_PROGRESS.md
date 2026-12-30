@@ -816,3 +816,5 @@ Added regression tests for all constructor fields consumed by `a1`, optional q1 
 ## GBC source smoothing correction
 
 The original `gbc.f` smoothing loop updates only pixels inside the inner-dilation mask and accumulates neighbour RGB channels with no colour bias. The prior Kotlin port inverted that mask and added an artificial +1 to left-neighbour channels. Corrected the helper and added an exact 3-pixel row regression test. No build or test execution is claimed for this unpushed batch.
+
+The `woh.a1` producer audit was extended to nested children: each recursive call can add its own `q1` rectangle entry, not just the root. `AscentZrbFactory.Result` now returns the complete identity-based list of layout-rect overrides for every parent/child region and resolves `V2(zrb)` by object identity before falling back to `zrb.e`. This avoids losing child overrides and avoids collapsing structurally equal regions into one map key.

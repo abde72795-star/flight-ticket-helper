@@ -41,12 +41,25 @@ internal data class AscentYjh(
  */
 internal object AscentZrbFactory {
 
+    data class LayoutRectOverride(
+        val region: AscentZrb,
+        val rect: Rect,
+    )
+
     data class Result(
         val region: AscentZrb,
-        val layoutRectOverride: Rect?,
+        /** One entry for every recursive zrb whose source yjh.s was non-null. */
+        val layoutRectOverrides: List<LayoutRectOverride>,
     ) {
+        /** Root convenience property matching the first woh.a1 result. */
+        val layoutRectOverride: Rect?
+            get() = layoutRectOverrides.firstOrNull { it.region === region }?.let { Rect(it.rect) }
+
         /** woh.V2(zrb): q1 override when present, otherwise zrb.e. */
-        fun layoutRect(): Rect = Rect(layoutRectOverride ?: region.e)
+        fun layoutRect(target: AscentZrb): Rect =
+            Rect(layoutRectOverrides.firstOrNull { it.region === target }?.rect ?: target.e)
+
+        fun layoutRect(): Rect = layoutRect(region)
     }
 
     fun create(
@@ -54,12 +67,23 @@ internal object AscentZrbFactory {
         name: String,
         scale: Float,
     ): Result {
+        val overrides = ArrayList<LayoutRectOverride>()
+        val root = createRegion(source, name, scale, overrides)
+        return Result(root, overrides)
+    }
+
+    private fun createRegion(
+        source: AscentYjh,
+        name: String,
+        scale: Float,
+        overrides: MutableList<LayoutRectOverride>,
+    ): AscentZrb {
         val children = source.r.map { child ->
-            create(child, name = "", scale = 1.0f).region
+            createRegion(child, name = "", scale = 1.0f, overrides = overrides)
         }
         val zrb = AscentZrb(
             a = name,
-            b = source.c.map(IntArray::copyOf),
+            b = source.c.map { it.copyOf() },
             c = Rect(source.d),
             d = Rect(source.e),
             e = Rect(source.s ?: source.b),
@@ -69,13 +93,13 @@ internal object AscentZrbFactory {
             i = source.g,
             j = source.j,
             k = source.k,
-            l = source.l.map(::Rect),
+            l = source.l.map { Rect(it) },
             m = source.m,
             n = scale,
             o = null,
             p = children,
         )
-        val layoutRectOverride = source.s?.let { Rect(source.b) }
-        return Result(zrb, layoutRectOverride)
+        source.s?.let { overrides += LayoutRectOverride(zrb, Rect(source.b)) }
+        return zrb
     }
 }

@@ -53,7 +53,7 @@ class AscentZrbFactoryTest {
         // The source holds independent Rect/scanline data in zrb and q1.
         sourceRect.set(0, 0, 1, 1)
         run[0] = -1
-        assertEquals(Rect(11, 12, 91, 92), zrb.e.let { source.s?.let { _ -> Rect(21, 22, 81, 82) } ?: it })
+        assertEquals(Rect(21, 22, 81, 82), zrb.e)
         assertArrayEquals(intArrayOf(42, 13, 72), zrb.b.single())
         assertEquals(Rect(11, 12, 91, 92), result.layoutRect())
     }
@@ -89,6 +89,11 @@ class AscentZrbFactoryTest {
         assertEquals(1f, children[1].n)
         assertEquals(Rect(1, 2, 10, 12), children[0].e)
         assertEquals(Rect(21, 31, 39, 49), children[1].e)
+
+        // Recursive woh.a1 calls also populate the same q1 layout map.
+        assertEquals(2, result.layoutRectOverrides.size)
+        assertEquals(Rect(1, 2, 10, 12), result.layoutRect(children[0]))
+        assertEquals(Rect(20, 30, 40, 50), result.layoutRect(children[1]))
     }
 
     private fun region(
