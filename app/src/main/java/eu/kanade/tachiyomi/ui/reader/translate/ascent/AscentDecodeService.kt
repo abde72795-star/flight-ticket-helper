@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
 import android.app.Service
+import android.graphics.Rect
 import android.content.Intent
 import android.os.Binder
 import android.os.Build
