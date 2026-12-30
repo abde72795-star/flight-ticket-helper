@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
@@ -58,7 +57,7 @@ class ChromiumLensProtocolTest {
         assertTrue(blocks.single().verticalSource)
         assertTrue(blocks.single().angle > 0f)
         assertEquals(8, blocks.single().corners.size)
-        assertFalse(blocks.single().box.isEmpty)
+        assertTrue(blocks.single().box.width() > 0 && blocks.single().box.height() > 0)
         assertEquals(0, blocks.single().readingOrder)
     }
 

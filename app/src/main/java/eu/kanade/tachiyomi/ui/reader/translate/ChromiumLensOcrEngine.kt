@@ -458,7 +458,9 @@ internal object ChromiumLensProtocol {
         firstBytes(number)?.toString(Charsets.UTF_8)
 
     private fun List<ProtoField>.firstFixed32(number: Int): Float? =
-        firstOrNull { it.number == number && it.wireType == WIRE_FIXED32 }?.fixed32?.let(Float::intBitsToFloat)
+        firstOrNull { it.number == number && it.wireType == WIRE_FIXED32 }
+            ?.fixed32
+            ?.let { java.lang.Float.intBitsToFloat(it) }
 
     private const val WIRE_VARINT = 0
     private const val WIRE_FIXED64 = 1
