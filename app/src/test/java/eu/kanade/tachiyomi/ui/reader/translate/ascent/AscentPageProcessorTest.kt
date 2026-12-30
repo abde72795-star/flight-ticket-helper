@@ -133,15 +133,15 @@ class AscentPageProcessorTest {
     fun testWebpLosslessVp8lPackedDimensionsMatchOriginalNnjParser() {
         val bytes = webpHeader("VP8L").apply {
             this[20] = 0x2f
-            this[21] = 0x01
-            this[22] = 0xc0.toByte()
-            this[23] = 0x77
-            this[24] = 0x00
+            this[21] = 0x34
+            this[22] = 0xa5.toByte()
+            this[23] = 0x12
+            this[24] = 0x03
         }
 
         val dimensions = AscentImageDimensions.read(bytes)
-        dimensions?.width shouldBe 257
-        dimensions?.height shouldBe 480
+        dimensions?.width shouldBe 9_525
+        dimensions?.height shouldBe 3_147
     }
 
     @Test

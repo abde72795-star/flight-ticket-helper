@@ -779,3 +779,6 @@ Recovered `h1n.b([B)` and `h1n.a(Bitmap)` from the complete DEX. The byte probe 
 
 Added `AscentTransparentImageFilter` plus tests using structurally valid PNG IHDR/IEND and IHDR/tRNS chunk sequences, JPEG, WebP alpha flags, and the exact bitmap sample threshold. Wired the filter into `AscentPaddleRunnerAdapter` before pixel extraction and recognizer invocation; the adapter still recycles the decoded bitmap through its `finally` path.
 
+## nnj WebP VP8L packed-width correction
+
+Compared `AscentImageDimensions.readWebp` directly with the complete `nnj.e([B)` Smali body. The VP8L width field is byte 21 as the low eight bits plus byte 22's low six bits shifted left eight; the prior Kotlin formula reversed those positions. Corrected the bit assembly and changed the regression fixture to asymmetric packed values (expected 9525 × 3147), so an accidental byte-order reversal is visible.
