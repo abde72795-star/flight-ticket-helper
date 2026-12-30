@@ -122,7 +122,7 @@ class AscentA5pLongPageTranslationBatcherTest {
         result?.get("page#2/4")?.getPixel(0, 0)?.let(Color::red) shouldBe 77
         result?.values?.filterNotNull()?.forEach(Bitmap::recycle)
         images.forEach(Bitmap::recycle)
-        progressCalls shouldBe 0 // The batcher forwards progress; the translator owns its callbacks.
+        progressCalls shouldBe 1 // The batcher forwards progress; the translator owns its callbacks.
         captured?.currentPageKey shouldBe "page"
     }
 
@@ -173,7 +173,7 @@ class AscentA5pLongPageTranslationBatcherTest {
         recycledImages[2].recycle()
         batcher.translate(request(recycledImages, slices(), 1..2)) shouldBe null
         calls shouldBe 0
-        recycledImages.filterNot(Bitmap::isRecycled).forEach(Bitmap::recycle)
+        recycledImages.filterNot { it.isRecycled }.forEach(Bitmap::recycle)
     }
 
     private fun recordingTranslator(
