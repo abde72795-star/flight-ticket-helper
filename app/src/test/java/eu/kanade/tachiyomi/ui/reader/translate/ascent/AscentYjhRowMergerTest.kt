@@ -25,7 +25,7 @@ class AscentYjhRowMergerTest {
             rowHeight = 30,
         )
         val loose = row(
-            text = "world",
+            text = "world ",
             bounds = Rect(20, 45, 80, 75),
             region = Rect(18, 43, 82, 77),
             rowHeight = 30,
@@ -43,7 +43,7 @@ class AscentYjhRowMergerTest {
 
         assertEquals(2, result.size)
         val joined = result.first()
-        assertEquals("Hello world", joined.a)
+        assertEquals("Hello world ", joined.a)
         assertEquals(Rect(10, 10, 90, 75), joined.b)
         assertEquals(Rect(0, 0, 100, 100), joined.e)
         assertSame(balloon.c, joined.c)

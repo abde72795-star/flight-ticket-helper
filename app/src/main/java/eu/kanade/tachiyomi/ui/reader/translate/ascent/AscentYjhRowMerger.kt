@@ -44,9 +44,9 @@ internal object AscentYjhRowMerger {
                 if (!passesGeometry(base, candidate)) continue
 
                 val joinedText = if (candidateIsBelow) {
-                    "${base.a.trimEnd()} ${candidate.a}"
+                    "${base.a} ${candidate.a}"
                 } else {
-                    "${candidate.a.trimEnd()} ${base.a}"
+                    "${candidate.a} ${base.a}"
                 }
                 val joinedBounds = Rect(base.b).apply { union(candidate.b) }
                 val joinedRegionBounds = Rect(base.e).apply { union(candidate.b) }
