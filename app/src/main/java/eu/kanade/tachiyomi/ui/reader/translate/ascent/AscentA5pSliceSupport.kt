@@ -305,26 +305,8 @@ internal object AscentA5pSliceSupport {
         destination: Bitmap,
         slice: AscentSliceGeometry.Slice,
     ): Boolean {
-        val sample = try {
-            val decoder = BitmapRegionDecoder.newInstance(
-                processorEncodedBytes(processor),
-                0,
-                processorEncodedBytes(processor).size,
-                false,
-            )
-            decoder?.let {
-                try {
-                    it.decodeRegion(
-                        Rect(0, slice.top, slice.width, slice.bottom),
-                        BitmapFactory.Options().apply { inSampleSize = OVERLAY_SAMPLE_SIZE },
-                    )
-                } finally {
-                    it.recycle()
-                }
-            }
-        } catch (_: Throwable) {
-            null
-        }
+        val sample = processor.decodePreviewSlice(slice, OVERLAY_SAMPLE_SIZE)
+
 
         val overlayBitmap = sample ?: run {
             val fullResolution = processor.decodeSlice(slice) ?: return false
