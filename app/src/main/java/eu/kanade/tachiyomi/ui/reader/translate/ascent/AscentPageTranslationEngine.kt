@@ -305,8 +305,6 @@ internal class AscentPageTranslationEngine<P : Any>(
         // ahead window, including the optional stitch continuation page.
         stopFetching(fetchWindow.mapTo(HashSet(), reader::pageId))
 
-        var readNow = 0
-        var waitingForPage: P? = null
         for ((index, page) in upcoming.withIndex()) {
             if (showing.get() != showingAtStart) return
 
@@ -319,7 +317,6 @@ internal class AscentPageTranslationEngine<P : Any>(
             if (bytes == null) {
                 fetchAhead(fetchWindow, index)
                 watchArrival(page)
-                waitingForPage = page
                 continue
             }
 
@@ -331,7 +328,6 @@ internal class AscentPageTranslationEngine<P : Any>(
                 if (below === belowPage) {
                     fetchAhead(fetchWindow, fetchWindow.lastIndex)
                     watchArrival(below)
-                    waitingForPage = below
                     continue
                 }
                 if (id in aheadLeftOpen) continue
@@ -345,7 +341,6 @@ internal class AscentPageTranslationEngine<P : Any>(
             )
 
             if (translated != null) {
-                readNow++
                 aheadLeftOpen.remove(id)
                 continue
             }
@@ -371,10 +366,6 @@ internal class AscentPageTranslationEngine<P : Any>(
             }
         }
 
-        // Keep the selected waiting page available for diagnostics and to make the
-        // source's wait decision observable without changing its scheduling behavior.
-        lastAheadWaitingPage = waitingForPage
-        lastAheadReadCount = readNow
     }
 
     private fun belowOf(page: P): P? {
@@ -384,26 +375,9 @@ internal class AscentPageTranslationEngine<P : Any>(
         return candidate.takeIf { reader.pageIndex(it) == nextIndex }
     }
 
-    private fun findVisibleChapterPages(showingPage: Pair<Long, Int>): List<P>? {
-        val page = lastShownPage ?: return null
-        if (reader.chapterId(page) != showingPage.first) return null
-        val pages = reader.pagesOf(page) ?: return null
-        if (showingPage.second !in pages.indices) return null
-        return pages
-    }
-
     @Volatile
     private var lastShownPage: P? = null
 
-    @Volatile
-    private var lastAheadWaitingPage: P? = null
-
-    @Volatile
-    private var lastAheadReadCount: Int = 0
-
-    private fun firstMissing(pages: List<P>): Int =
-        pages.indexOfFirst { !reader.isReady(it) || !reader.hasStream(it) }
-            .takeIf { it >= 0 } ?: pages.size
 
     private fun fetchAhead(pages: List<P>, firstMissing: Int) {
         val ids = pages.map(reader::pageId)
