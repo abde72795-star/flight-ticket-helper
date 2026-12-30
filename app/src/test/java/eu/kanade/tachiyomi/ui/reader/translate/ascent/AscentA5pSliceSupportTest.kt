@@ -35,7 +35,7 @@ class AscentA5pSliceSupportTest {
         val dimensions = AscentImageDimensions.Dimensions(80, 600)
         val geometry = AscentSliceGeometry.slice(80, 600, "p", 1, 3)
 
-        AscentA5pSliceSupport.estimatedWorkingBytes(dimensions, null) shouldBe 48_000L
+        AscentA5pSliceSupport.estimatedWorkingPixels(dimensions, null) shouldBe 48_000L
         AscentA5pSliceSupport.estimatedWorkingBytes(dimensions, geometry) shouldBe
             80L * geometry.height.toLong()
     }
