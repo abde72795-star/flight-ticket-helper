@@ -763,7 +763,7 @@ The source `k2k.a(String)` validator is now implemented and wired into the produ
 
 Added a focused runtime-options test for the absent-option caller-default behavior. No translation provider, cloud API, or existing provider configuration was changed.
 
-The JPEG cursor port also follows the source's unusual repeated-SOI handling: after the initial image signature, only EOI and SOS terminate the marker walk; a later D8 marker is parsed as a length-bearing segment. Added a targeted regression test so this non-standard but source-observable edge case is not silently normalized away.
+A second line-by-line review of the source marker branch corrected the repeated-SOI edge case: after the initial FF D8 signature, a later D8 marker is also a terminating marker (along with EOI and SOS). The earlier note describing repeated SOI as length-bearing was incorrect and has been replaced; the regression test now expects the source-compatible null result.
 
 ## PageTranslation pipeline lock and direct-result semantics
 
