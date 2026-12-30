@@ -286,7 +286,11 @@ class AscentZnhOcrRouterTest {
         )
         val paddle = FakePaddle()
         var deferredCalls = 0
-        val router = router(mlKit, paddle)
+        val router = router(
+            mlKit,
+            paddle,
+            classify = { AscentMlKitFailureClassifier.Kind.ML_KIT_GONE },
+        )
 
         router.recognize(
             request(

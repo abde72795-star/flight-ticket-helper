@@ -71,9 +71,9 @@ jobs:
           cache-disabled: false
           cache-read-only: false
 
-      - name: Prepare NCNN/OpenCV runtimes (OCR weights stay out of APK)
+      - name: Prepare OCR language dictionary asset
         shell: bash
-        run: bash .github/scripts/prepare_ocr_native.sh
+        run: bash .github/scripts/prepare_ocr_assets.sh
 
       # Fills any unpinned revision/SHA-256 from the real files and fails on a mismatch.
       - name: Pin and verify OCR model checksums
