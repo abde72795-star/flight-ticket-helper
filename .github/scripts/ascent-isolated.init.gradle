@@ -2,8 +2,8 @@
 gradle.afterProject { project, state ->
     if (project.path == ":app") {
         def sourceSpecs = [
-            "compilePreviewKotlin": "/app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ascent/",
-            "compilePreviewUnitTestKotlin": "/app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/ascent/",
+            "compilePreviewKotlin": "src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ascent",
+            "compilePreviewUnitTestKotlin": "src/test/java/eu/kanade/tachiyomi/ui/reader/translate/ascent",
         ]
         def javaTasks = [
             "compilePreviewJavaWithJavac",
@@ -12,18 +12,18 @@ gradle.afterProject { project, state ->
 
         project.tasks.configureEach { task ->
             if (sourceSpecs.containsKey(task.name)) {
-                def expectedPath = sourceSpecs[task.name]
-                def selected = task.source.files.findAll { file ->
-                    file.canonicalPath.replace('\\', '/').contains(expectedPath)
-                }.sort { left, right -> left.absolutePath <=> right.absolutePath }
+                def sourceDirectory = sourceSpecs[task.name]
+                def selected = project.fileTree(sourceDirectory) {
+                    include "**/*.kt"
+                }.files.sort { left, right -> left.absolutePath <=> right.absolutePath }
 
                 if (selected.isEmpty()) {
-                    throw new GradleException("No Ascent-only source files were selected for ${task.path}; expected ${expectedPath}")
+                    throw new GradleException("No Ascent-only source files were selected for ${task.path}; expected ${sourceDirectory}")
                 }
 
                 task.setSource(selected)
                 task.doFirst {
-                    logger.lifecycle("Ascent isolated validation: compiling ${selected.size()} files from ${expectedPath}")
+                    logger.lifecycle("Ascent isolated validation: compiling ${selected.size()} files from ${sourceDirectory}")
                 }
             } else if (javaTasks.contains(task.name)) {
                 task.setSource([])
