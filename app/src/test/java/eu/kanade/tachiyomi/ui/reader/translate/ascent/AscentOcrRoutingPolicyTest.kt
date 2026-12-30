@@ -162,16 +162,57 @@ class AscentOcrRoutingPolicyTest {
     }
 
     @Test
-    fun testOpaqueSourceAvailabilityOrdinalIsNotConvertedToAGuessedEnum() {
-        AscentOcrRoutingPolicy.requiresPaddleAttempt(Language.LATIN, 0) shouldBe true
-        AscentOcrRoutingPolicy.requiresPaddleAttempt(Language.LATIN, 1) shouldBe false
-        AscentOcrRoutingPolicy.requiresPaddleAttempt(Language.AUTO, 0) shouldBe false
-        AscentOcrRoutingPolicy.requiresPaddleAttempt(Language.AUTO, 1) shouldBe true
-        AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(Language.AUTO, 1) shouldBe false
-        AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(Language.AUTO, 2) shouldBe true
-        AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(Language.AUTO, 4) shouldBe true
-        AscentOcrRoutingPolicy.returnsEmptyAfterPaddleMissForAutoLanguage(Language.AUTO, 1) shouldBe true
-        AscentOcrRoutingPolicy.returnsEmptyAfterPaddleMissForAutoLanguage(Language.AUTO, 4) shouldBe false
-        AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(Language.LATIN, 2) shouldBe false
+    fun testN9iAvailabilityUsesTheFourOriginalM9iStates() {
+        AscentPaddleAvailability.fromSourceOrdinal(0) shouldBe AscentPaddleAvailability.READY
+        AscentPaddleAvailability.fromSourceOrdinal(1) shouldBe AscentPaddleAvailability.FETCHING
+        AscentPaddleAvailability.fromSourceOrdinal(2) shouldBe AscentPaddleAvailability.FAILED
+        AscentPaddleAvailability.fromSourceOrdinal(3) shouldBe AscentPaddleAvailability.NONE
+        AscentPaddleAvailability.fromSourceOrdinal(4) shouldBe AscentPaddleAvailability.UNKNOWN
+
+        AscentOcrRoutingPolicy.requiresPaddleAttempt(
+            Language.LATIN,
+            AscentPaddleAvailability.READY,
+        ) shouldBe true
+        AscentOcrRoutingPolicy.requiresPaddleAttempt(
+            Language.LATIN,
+            AscentPaddleAvailability.FETCHING,
+        ) shouldBe false
+        AscentOcrRoutingPolicy.requiresPaddleAttempt(
+            Language.AUTO,
+            AscentPaddleAvailability.READY,
+        ) shouldBe false
+        AscentOcrRoutingPolicy.requiresPaddleAttempt(
+            Language.AUTO,
+            AscentPaddleAvailability.FETCHING,
+        ) shouldBe true
+
+        AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(
+            Language.AUTO,
+            AscentPaddleAvailability.FETCHING,
+        ) shouldBe false
+        AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(
+            Language.AUTO,
+            AscentPaddleAvailability.FAILED,
+        ) shouldBe true
+        AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(
+            Language.AUTO,
+            AscentPaddleAvailability.NONE,
+        ) shouldBe true
+        AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(
+            Language.AUTO,
+            AscentPaddleAvailability.UNKNOWN,
+        ) shouldBe true
+        AscentOcrRoutingPolicy.returnsEmptyAfterPaddleMissForAutoLanguage(
+            Language.AUTO,
+            AscentPaddleAvailability.FETCHING,
+        ) shouldBe true
+        AscentOcrRoutingPolicy.returnsEmptyAfterPaddleMissForAutoLanguage(
+            Language.AUTO,
+            AscentPaddleAvailability.NONE,
+        ) shouldBe false
+        AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(
+            Language.LATIN,
+            AscentPaddleAvailability.FAILED,
+        ) shouldBe false
     }
 }
