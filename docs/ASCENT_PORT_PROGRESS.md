@@ -593,13 +593,13 @@ Focused source-behavior tests were added. They are not the Android runtime accep
 
 ### CSB predicates passed into gbc
 
-Added `AscentGbcFilters.kt` from the source callbacks `qrb`, `rrb`, `srb`, `urb` and `vrb`, including the exact scanline helpers `csb.m17417m` and `csb.m17418n`:
-- Preserves the source's half-open Android `Rect` checks and inclusive x-span checks.
-- Preserves the `y + pageOffset` row-map lookup used by `m17417m`.
-- Preserves the column edge arrays and strict row min/max comparisons used by `m17418n`.
-- Keeps the two qrb rectangle lists, rrb fallback branch, srb exclusions, and the distinct urb/vrb region predicates as separate callbacks.
+Added `AscentGbcFilters.kt` with source-backed predicates:
+- `qrb.a(II)Z`, `rrb.a(II)Z`, and `srb.a(II)Z` are ported from their available Smali method bodies.
+- `csb.m17417m` row-segment lookup preserves the `y + pageOffset` map key and inclusive x bounds stored at indexes 1 and 2.
+- `csb.m17418n` preserves the per-column top/bottom range and strict row min/max x comparisons.
+- The `AscentUrbFilter` and `AscentVrbFilter` classes are provisional call-site reconstructions only. Their `urb.smali` and `vrb.smali` bodies are absent from the available diagnostic DEX tree, so they are not accepted as faithful ports.
 
-Boundary: these callback implementations do not yet construct the source `zrb`/CSB region state, invoke the complete `gbc.m21274f` body, or replace the renderer's injected `AscentBackgroundRestorer`. Full background restoration is still pending.
+Boundary: the original `zrb`/CSB region-state construction is not yet connected to these predicates; the renderer still receives an injected `AscentBackgroundRestorer`, and no production GBC adapter is instantiated.
 
 ## Thirty-third faithful Kotlin component: PageTranslation RetryAllowance
 
@@ -611,7 +611,7 @@ Added `AscentRetryAllowance.kt` from the original `RetryAllowance.smali`, kept s
 - `answered`, `next`, `afresh`, `settled`, `isUnsettled`, `restart`, `clear`, and `worthWaiting` preserve their distinct source semantics, including the 20-second wait horizon.
 - Added focused tests for linear/capped delays, timer movement, answered allowance reset, wait eligibility, settlement, and clear behavior.
 
-Integration boundary: this component is now source-backed and tested at the unit level, but the existing `AscentPageTranslationEngine` still uses `AscentPageRetries` in its page-index convenience methods. Replacing that usage and wiring retry callbacks to the PageTranslation lifecycle is a separate integration change; the two retry state machines must not be merged.
+Integration boundary: `AscentPageTranslationEngine` now uses this allowance for its PageTranslation retry lifecycle, with synchronized scheduling/reset and a retry-generation guard against stale timer rescheduling. The separate `AscentPageRetries` remains for the reader loader's independent 2s/6s/15s retry policy; the two state machines are not merged. The controller still needs its concrete ReaderPage adapter and production lifecycle wiring.
 
 ## Thirty-fourth faithful PageTranslation port: ahead window and stitch continuation
 
@@ -639,3 +639,39 @@ Rechecked `PageTranslation$Turns.enter()` directly in Smali and corrected `Ascen
 Connected the source-backed `AscentRetryAllowance` to the PageTranslation controller and serialised allowance mutation, timer scheduling, and chapter/settings reset under one monitor. A retry generation token prevents a cancelled timer from re-registering itself after `dropRetry()`. Due pages are delivered as one page-id set through `onPagesStale`, matching the source callback shape. Chapter `warm()` is gated by the translation-enabled setting; the default translator warm implementation remains a no-op.
 
 Verification boundary: these commits trigger the named Android Preview Kotlin build workflow. Do not count the controller as Reader-integrated until the concrete page adapter and image display path are connected, and do not count background restoration as ported until the complete `gbc.f()` body replaces the current custom eraser path.
+
+## GBC source-body audit and correction (2026-12-30)
+
+Source inspected:
+- `gbc.smali`, method descriptor `f(Bitmap, Rect, int, qrb, ebc, srb, Integer, int): int`, source lines 568–3,527.
+- `csb.smali`, the three call sites that invoke `gbc.f`.
+- `qrb.smali`, `rrb.smali`, and `srb.smali` predicate bodies.
+- The complete recursive DEX trees for the available `dex` branches were checked for `hac.smali`, `urb.smali`, and `vrb.smali`; none of those class bodies is present in the checked trees.
+
+Source-backed behavior now recorded in the Kotlin port:
+- The function clips its Rect to the Bitmap, rejects either side <2, and rejects area >3,000,000 pixels.
+- It forms the first mask from `qrb.a(x,y)` (or true when the optional qrb is omitted), then forms `zArr2` from that first mask AND `ebc.a(x,y)`. In the current request adapter these correspond to `regionFilter` and `sampleFilter`; `letteringZone` represents their intersection.
+- Candidate pixels are selected only inside `zArr2`, and only when RGB-Manhattan distance from the background palette is strictly >45 for an explicit background override or >84 otherwise.
+- A pixel is classified as a stroke only when its nearest letter-palette distance is <=120 and is strictly less than its nearest background-palette distance.
+- The enclosed-area check counts `zArr2 && !exterior && !stroke`; when that share is <=50%, the source fills `zArr2 && !exterior` into the stroke mask.
+- The antialias expansion after the first dilation requires the first-dilated mask to be true, the pixel not already to be a stroke, and background distance >36.
+- The final smoothing/write path keeps the inner dilation as the write mask; the larger outer dilation is used only as the reconstruction exclusion boundary.
+
+CSB call-site default masks:
+- Main qrb/rrb/srb call: default mask `0xC0`; source GBC therefore uses `maximumStrokeShare=1.0`.
+- Override-color urb call: default mask `0xA8`; source GBC uses `maximumStrokeShare=1.0` and the explicit region background override.
+- Per-Rect vrb fallback call: default mask `0x68`; bit `0x80` is not set, so GBC uses `maximumStrokeShare=0.55`. The Rect is expanded by 4px on all sides before the call.
+
+Remaining source gaps and integration status:
+- The `hac` helper called by GBC for the `srb == null` branch is missing from the available DEX trees. `AscentGbcBackgroundHistogram` is retained as an experimental reconstruction only and is no longer invoked by `AscentGbcBackgroundRestorer`; the GBC fallback clustering branch is used instead. The hac-success behavior remains unported and this is a known parity gap.
+- `urb` and `vrb` class bodies are missing; their Kotlin predicates are provisional call-site reconstructions, not source-verified.
+- `qrb/rrb/srb` and the scanline helpers are available, but the actual CSB `zrb` state, data arrays, and per-region callback construction still need a concrete Kotlin adapter.
+- `AscentGbcBackgroundRestorer` is not yet injected into a production `AscentImageRenderer` instance. Shinpo's current live OCR/render path still uses the old service/eraser route. Do not count this module as end-to-end connected.
+- The new GBC unit cases cover the qrb∩ebc mask direction, the strict 45/84 background thresholds, the <=120 letter-distance threshold, the strict comparison against the background, enclosed-fill mask direction, and the >36 antialias condition. The current workflow skips release unit-test execution; those tests are authored but not reported as executed.
+
+## Reader integration audit (current branch head)
+
+- `ReaderViewModel` still instantiates `TranslationLookahead` and calls `translationLookahead.onPageSelected`.
+- `AscentPageTranslationEngine` and `AscentShinpoTranslatorAdapter` exist but are not instantiated by `ReaderViewModel`.
+- The Android manifest declares `AscentDecodeService`, but the client/service binding owner and the actual Ascent page pipeline lifecycle must still be traced and connected.
+- Existing Shinpo translation provider implementations remain untouched.
