@@ -5,9 +5,9 @@ import android.graphics.Rect
 /**
  * Predicate adapters supplied to gbc.f(Bitmap, Rect, int, qrb, ebc, srb, Integer, int).
  *
- * qrb, rrb and srb are ported from their available Smali method bodies. urb/vrb are provisional
- * call-site reconstructions only: their class bodies are absent from the diagnostic DEX tree.
- * These adapters do not yet construct the original zrb/CSB state and are not production-wired.
+ * qrb, rrb, srb and xrb are ported from their Smali bodies. urb and vrb are ported from the
+ * matching full JADX extraction; their implementations are direct Rect predicates.
+ * The original zrb-to-CSB construction and post-restoration trb closure remain separate stages.
  */
 internal fun interface AscentGbcRegionFilter {
     fun allows(x: Int, y: Int): Boolean
@@ -110,10 +110,7 @@ internal class AscentSrbFilter(
         scanlines.inRowSegments(x, y) && excludedRects.none { it.contains(x, y) }
 }
 
-/**
- * Provisional urb predicate inferred from its CSB constructor fields and gbc call site.
- * The urb.smali body is absent from the diagnostic DEX tree; this is not accepted as a literal port.
- */
+/** urb.a(II)Z: any half-open Rect in the source list, or the optional Rect. Source SHA af1ccaa4. */
 internal class AscentUrbFilter(
     private val paddedRects: List<Rect>,
     private val optionalRect: Rect?,
@@ -122,12 +119,45 @@ internal class AscentUrbFilter(
         paddedRects.any { it.contains(x, y) } || optionalRect?.contains(x, y) == true
 }
 
-/**
- * Provisional vrb predicate inferred from its stored Rect and CSB call site.
- * The vrb.smali body is absent from the diagnostic DEX tree; verify before production wiring.
- */
+/** vrb.a(II)Z: half-open Rect containment. Source SHA c7ec047b. */
 internal class AscentVrbFilter(
     private val rect: Rect,
 ) : AscentGbcRegionFilter {
     override fun allows(x: Int, y: Int): Boolean = rect.contains(x, y)
+}
+
+
+/**
+ * wrb.invoke(x,y): at least one paired rectangle satisfies outer.contains(x,y)
+ * and not inner.contains(x,y). Exact source: wrb.java, blob fe86d0c8.
+ */
+internal class AscentWrbFilter(
+    private val outerRects: List<Rect>,
+    private val innerRects: List<Rect>,
+) : AscentGbcRegionFilter {
+    init {
+        require(outerRects.size == innerRects.size) {
+            "Ascent wrb outer/inner rectangle lists must stay index-aligned"
+        }
+    }
+
+    override fun allows(x: Int, y: Int): Boolean =
+        outerRects.indices.any { index ->
+            outerRects[index].contains(x, y) && !innerRects[index].contains(x, y)
+        }
+}
+
+/**
+ * xrb.invoke(x,y): source csb.n geometry predicate AND (the extra rect list is empty
+ * OR at least one extra Rect contains the point). The JADX output's final assignment is
+ * decompiler-broken; xrb.smali is authoritative and returns true on the first match.
+ */
+internal class AscentXrbFilter(
+    private val geometry: AscentCsbScanlineGeometry,
+    private val extraRects: List<Rect>,
+) : AscentGbcRegionFilter {
+    override fun allows(x: Int, y: Int): Boolean {
+        if (!geometry.inColumnAndRowEnvelope(x, y)) return false
+        return extraRects.isEmpty() || extraRects.any { it.contains(x, y) }
+    }
 }
