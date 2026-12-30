@@ -77,13 +77,20 @@ class ChromiumLensProtocolTest {
         assertTrue(blocks.single().verticalSource)
         assertTrue(blocks.single().angle > 0f)
         assertEquals(8, blocks.single().corners.size)
-        assertTrue(blocks.single().box.right > blocks.single().box.left && blocks.single().box.bottom > blocks.single().box.top)
+        val paragraphX = blocks.single().corners.filterIndexed { index, _ -> index % 2 == 0 }
+        val paragraphY = blocks.single().corners.filterIndexed { index, _ -> index % 2 == 1 }
+        assertTrue((paragraphX.maxOrNull() ?: 0f) > (paragraphX.minOrNull() ?: 0f))
+        assertTrue((paragraphY.maxOrNull() ?: 0f) > (paragraphY.minOrNull() ?: 0f))
         assertEquals(listOf("こんにちは", "世界"), blocks.single().wordBoxes.map { it.text })
         assertEquals(2, blocks.single().wordBoxes.size)
-        assertTrue(blocks.single().wordBoxes.all { it.box.right > it.box.left && it.box.bottom > it.box.top })
+        assertTrue(blocks.single().wordBoxes.all { it.corners.size == 8 })
+        val originalWordCorners = blocks.single().wordBoxes.first().corners
         val moved = blocks.single().offsetBy(12, 18)
-        assertEquals(blocks.single().wordBoxes.first().box.left + 12, moved.wordBoxes.first().box.left)
-        assertEquals(blocks.single().wordBoxes.first().box.top + 18, moved.wordBoxes.first().box.top)
+        val movedWordCorners = moved.wordBoxes.first().corners
+        assertEquals(originalWordCorners[0] + 12f, movedWordCorners[0], 0.001f)
+        assertEquals(originalWordCorners[1] + 18f, movedWordCorners[1], 0.001f)
+        assertEquals(blocks.single().corners[0] + 12f, moved.corners[0], 0.001f)
+        assertEquals(blocks.single().corners[1] + 18f, moved.corners[1], 0.001f)
         assertEquals(0, blocks.single().readingOrder)
     }
 
