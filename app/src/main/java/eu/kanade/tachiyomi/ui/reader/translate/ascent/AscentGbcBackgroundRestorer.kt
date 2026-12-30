@@ -23,7 +23,11 @@ internal object AscentGbcBackgroundRestorer {
         val sampleFilter: AscentGbcRegionFilter,
         val secondarySampleFilter: AscentGbcRegionFilter?,
         val overrideBackground: Int? = null,
-        val maximumStrokeShare: Float = DEFAULT_MAXIMUM_STROKE_SHARE,
+        /**
+         * The CSB call site must select this explicitly from its original gbc.f default mask:
+         * 1.0f when bit 0x80 is set, 0.55f for the per-rectangle fallback call.
+         */
+        val maximumStrokeShare: Float,
     )
 
     private data class PaletteEntry(
@@ -94,13 +98,12 @@ internal object AscentGbcBackgroundRestorer {
             BACKGROUND_DISTANCE
         }
 
-        val candidateIndexes = ArrayList<Int>()
-        for (index in 0 until area) {
-            if (letteringZone[index]) continue
-            if (nearestDistance(pixels[index], backgrounds) > candidateThreshold) {
-                candidateIndexes += index
-            }
-        }
+        val candidateIndexes = sourceCandidateIndexes(
+            pixels = pixels,
+            letteringZone = letteringZone,
+            backgroundColors = backgrounds.map(PaletteEntry::color).toIntArray(),
+            minimumBackgroundDistance = candidateThreshold,
+        )
         if (candidateIndexes.isEmpty()) return 0
 
         val candidateStep = max(1, candidateIndexes.size / MAX_COLOR_SAMPLES)
@@ -121,11 +124,12 @@ internal object AscentGbcBackgroundRestorer {
             .toList()
         if (letterPalette.isEmpty()) return 0
 
+        val letterColors = letterPalette.map(PaletteEntry::color).toIntArray()
+        val backgroundColors = backgrounds.map(PaletteEntry::color).toIntArray()
         val strokes = BooleanArray(area)
         var strokeCount = 0
         for (index in candidateIndexes) {
-            val letterDistance = nearestDistance(pixels[index], letterPalette)
-            if (letterDistance > LETTER_DISTANCE && letterDistance < nearestDistance(pixels[index], backgrounds)) {
+            if (isSourceLetterStrokeCandidate(pixels[index], letterColors, backgroundColors)) {
                 strokes[index] = true
                 strokeCount++
             }
@@ -234,6 +238,46 @@ internal object AscentGbcBackgroundRestorer {
 
         writePixels(bitmap, bounds, resultPixels, width, height)
         return written
+    }
+
+    /**
+     * Candidate selection from gbc.f: only pixels accepted by the ebc lettering-zone predicate
+     * are considered, and they must be farther than the source background threshold.
+     */
+    internal fun sourceCandidateIndexes(
+        pixels: IntArray,
+        letteringZone: BooleanArray,
+        backgroundColors: IntArray,
+        minimumBackgroundDistance: Int,
+    ): IntArray {
+        require(pixels.size == letteringZone.size)
+        return pixels.indices.filter { index ->
+            letteringZone[index] &&
+                nearestRgbDistance(pixels[index], backgroundColors) > minimumBackgroundDistance
+        }.toIntArray()
+    }
+
+    /**
+     * Source gbc.f stroke test: the closest letter palette must be within 120 RGB-Manhattan
+     * units and strictly closer than the closest background palette colour.
+     */
+    internal fun isSourceLetterStrokeCandidate(
+        pixel: Int,
+        letterColors: IntArray,
+        backgroundColors: IntArray,
+    ): Boolean {
+        val letterDistance = nearestRgbDistance(pixel, letterColors)
+        return letterDistance <= LETTER_DISTANCE &&
+            letterDistance < nearestRgbDistance(pixel, backgroundColors)
+    }
+
+    private fun nearestRgbDistance(pixel: Int, colors: IntArray): Int {
+        if (colors.isEmpty()) return Int.MAX_VALUE
+        var nearest = Int.MAX_VALUE
+        for (color in colors) {
+            nearest = min(nearest, AscentGbcMaskOps.rgbDistance(pixel, color))
+        }
+        return nearest
     }
 
     private fun findBackgroundPalette(
@@ -700,7 +744,8 @@ internal object AscentGbcBackgroundRestorer {
     private const val SECOND_DILATION_FACTOR = 0.06f
     private const val SECOND_DILATION_MIN = 2
     private const val SECOND_DILATION_MAX = 5
-    private const val DEFAULT_MAXIMUM_STROKE_SHARE = 0.55f
+    const val CSB_DEFAULT_MAXIMUM_STROKE_SHARE = 1f
+    const val CSB_RECT_FALLBACK_MAXIMUM_STROKE_SHARE = 0.55f
     private const val SMOOTHING_PASSES = 4
     private const val SMOOTH_BIAS = 1f
     private const val OPAQUE_ALPHA = -0x1000000
