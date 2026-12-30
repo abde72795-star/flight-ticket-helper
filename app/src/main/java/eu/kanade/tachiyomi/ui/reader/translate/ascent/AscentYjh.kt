@@ -22,7 +22,7 @@ internal data class AscentYjh(
     val k: Int,
     val l: List<Rect>,
     val m: Float,
-    val n: List<Any>,
+    val n: List<Any>?,
     val o: Float,
     val p: Boolean,
     val q: Int,
