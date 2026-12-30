@@ -48,7 +48,6 @@ internal class AscentOrtRecognizerSessionRunner : AscentRecognizerSessionRunner 
         )
     }
 }
-}
 
 /**
  * Runs Ascent's 48px recognizer preprocessing and ONNX CTC decoder.
