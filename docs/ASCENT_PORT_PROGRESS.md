@@ -439,3 +439,15 @@ Added \`AscentOcrTranslateController\` with explicit ML Kit and Paddle adapters:
 - language-specific unavailable state can be cleared when the optional module becomes available again.
 
 The exact ML Kit exception mapping and concrete ReadService adapter are supplied by the source ML Kit module integration; this controller does not reinterpret unrelated failures as a closed recognizer.
+
+
+## Paddle image adapter
+
+Added \`AscentPaddleRunnerAdapter\` to connect encoded Reader page images to the Ascent Paddle page engine:
+- decodes the encoded page through the injected image codec;
+- copies the ARGB pixel array into the Ascent page OCR engine;
+- routes through language-specific n9i resources;
+- converts each accepted quadrilateral/result into an Ascent render region through a csb style resolver;
+- releases the decoded bitmap in all return/error paths.
+
+This is a concrete bridge from znh Paddle route to the already-added detector/crop/recognizer composition. The h2k contour and b2k perspective crop implementations remain their own dependencies.
