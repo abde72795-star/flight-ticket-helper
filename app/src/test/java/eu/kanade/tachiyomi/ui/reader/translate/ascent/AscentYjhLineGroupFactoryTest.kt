@@ -44,7 +44,7 @@ class AscentYjhLineGroupFactoryTest {
         assertEquals(true, result.i)
         assertEquals(source.j, result.j)
         assertEquals(source.k, result.k)
-        assertEquals(2, result.l.size)
+        assertEquals(3, result.l.size)
         assertEquals(Rect(1, 1, 2, 2), result.l[0])
         assertEquals(Rect(10, 12, 40, 26), result.l[1])
         assertEquals(Rect(12, 30, 44, 48), result.l[2])
