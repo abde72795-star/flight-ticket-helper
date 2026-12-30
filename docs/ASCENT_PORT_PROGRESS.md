@@ -741,7 +741,7 @@ Added tests for nested zrb state preservation and the renderer's one-call batch 
 
 ## Source-faithful k2k quick-text gate
 
-Recovered `k2k.a(String)` from the complete DEX. It rejects blank input, every UTF-16 character in U+0250–U+1FFF and U+2070 onward, while allowing U+2000–U+206F, plus direct letter↔digit transitions; punctuation/whitespace-separated digits remain valid. This is the method called by the source quick-recognizer fallback, not the adjacent static token regex fields.
+Recovered `k2k.a(String)` from the complete DEX. It rejects blank input, every UTF-16 character in the inclusive U+0250–U+2070 interval, and direct letter↔digit transitions; punctuation/whitespace-separated digits remain valid. This is the method called by the source quick-recognizer fallback, not the adjacent static token regex fields.
 
 Added `AscentK2kTextValidator` and exact boundary/transition tests, then replaced the permissive `isNotBlank` injection in the production Ascent Paddle route with the source validator. The Ascent auto OCR route now permits the Latin-only Quick model when the runtime `quick` option allows it and both Quick assets are available; resource repository still falls back to the full recognizer when assets are absent, text fails validation, confidence is below threshold, or the crop is rotated. The model repository's runtime option can disable Quick explicitly. No cloud translation provider was touched.
 
@@ -771,7 +771,7 @@ The original `PageTranslation.translateInTurn()` uses one shared `withPipeline()
 
 The original also treats a zero-length translator result as its "no text" sentinel and caches/returns the original input image. The direct-page path previously cached the empty byte array itself; it now normalizes the sentinel to the original image. Added coroutine tests for serialized direct requests, dropping an in-flight result after a source-language change, and preserving the original image on the empty-result path. The code change is committed but not yet built or test-run.
 
-A source-range review of the original `k2k.a(String)` Smali corrected the Unicode gate: reject U+0250–U+1FFF and U+2070 onward, while allow U+2000–U+206F. Added exact boundary checks at U+024F/U+0250/U+1FFF/U+2000/U+206F/U+2070/U+2071. This replaces the earlier single-range approximation.
+A second instruction-level evaluation of the original `k2k.a(String)` Smali confirmed that `if-gt 0x2000,current` rejects values below U+2000 and `if-ge 0x2070,current` rejects values through U+2070. Together they reject the complete inclusive U+0250–U+2070 interval. The Kotlin predicate and tests now preserve that continuous interval; the intermediate-symbol allowance described in an earlier note was incorrect.
 
 ## A5P transparent-page alpha filter recovery
 

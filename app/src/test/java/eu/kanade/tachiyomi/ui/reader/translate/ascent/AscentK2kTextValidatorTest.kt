@@ -46,14 +46,14 @@ class AscentK2kTextValidatorTest {
     }
 
     @Test
-    fun sourceChecksTheTwoRejectedCodePointRangesAndAllowsTheInterveningSymbolBlock() {
+    fun sourceRejectsTheCompleteInclusiveUnicodeIntervalAndAllowsItsNeighbours() {
         assertTrue(AscentK2kTextValidator.isValid("\u024f"))
         assertFalse(AscentK2kTextValidator.isValid("\u0250"))
         assertFalse(AscentK2kTextValidator.isValid("\u1fff"))
-        assertTrue(AscentK2kTextValidator.isValid("\u2000"))
-        assertTrue(AscentK2kTextValidator.isValid("\u206f"))
+        assertFalse(AscentK2kTextValidator.isValid("\u2000"))
+        assertFalse(AscentK2kTextValidator.isValid("\u206f"))
         assertFalse(AscentK2kTextValidator.isValid("\u2070"))
-        assertFalse(AscentK2kTextValidator.isValid("\u2071"))
+        assertTrue(AscentK2kTextValidator.isValid("\u2071"))
         assertTrue(AscentK2kTextValidator.isValid("😀"))
     }
 }
