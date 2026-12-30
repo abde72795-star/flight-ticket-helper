@@ -231,7 +231,6 @@ class AscentZnhOcrRouterTest {
                 AscentMlKitFailureClassifier.Kind.OPTIONAL_MODULE
             },
             processState = state,
-            clockMillis = { now },
         )
 
         router.recognize(request()) shouldBe emptyList()
@@ -253,7 +252,6 @@ class AscentZnhOcrRouterTest {
                 AscentMlKitFailureClassifier.Kind.OPTIONAL_MODULE
             },
             processState = state,
-            clockMillis = { 50_000L },
         )
 
         state.markOptionalModuleFailure(AscentOcrModelRegistry.Language.LATIN)
