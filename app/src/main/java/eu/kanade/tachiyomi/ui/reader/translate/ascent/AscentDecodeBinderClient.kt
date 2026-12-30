@@ -56,20 +56,21 @@ internal class AscentDecodeBinderClient(
                 return StoreReply(AscentDecodeImageStore.Status.INVALID_OUTPUT_OR_MEMORY.wireCode)
             }
 
-            val reply = transact(AscentDecodeService.TX_STORE_IMAGE) { data ->
+            transact(AscentDecodeService.TX_STORE_IMAGE) { data ->
                 data.writeInt(encodedImage.size)
                 shared.writeToParcel(data, 0)
-            }
-            val status = reply.readInt()
-            if (status != AscentDecodeImageStore.Status.SUCCESS.wireCode) {
-                StoreReply(status)
-            } else {
-                StoreReply(
-                    status = status,
-                    id = reply.readLong(),
-                    width = reply.readInt(),
-                    height = reply.readInt(),
-                )
+            }.useRecycled { reply ->
+                val status = reply.readInt()
+                if (status != AscentDecodeImageStore.Status.SUCCESS.wireCode) {
+                    StoreReply(status)
+                } else {
+                    StoreReply(
+                        status = status,
+                        id = reply.readLong(),
+                        width = reply.readInt(),
+                        height = reply.readInt(),
+                    )
+                }
             }
         } catch (_: Throwable) {
             StoreReply(AscentDecodeImageStore.Status.INVALID_OUTPUT_OR_MEMORY.wireCode)
@@ -89,7 +90,7 @@ internal class AscentDecodeBinderClient(
     ): DecodeReply {
         requireSharedMemorySupport()
         return try {
-            val reply = transact(AscentDecodeService.TX_DECODE_IMAGE) { data ->
+            transact(AscentDecodeService.TX_DECODE_IMAGE) { data ->
                 data.writeLong(id)
                 data.writeInt(sampleSize)
                 data.writeInt(if (region == null) 0 else 1)
@@ -98,47 +99,51 @@ internal class AscentDecodeBinderClient(
                 data.writeInt(rect.top)
                 data.writeInt(rect.right)
                 data.writeInt(rect.bottom)
-            }
-
-            val status = reply.readInt()
-            if (status != AscentDecodeImageStore.Status.SUCCESS.wireCode) {
-                DecodeReply(status)
-            } else {
-                val width = reply.readInt()
-                val height = reply.readInt()
-                val shared = SharedMemory.CREATOR.createFromParcel(reply)
-                try {
-                    val expectedBytes = width.toLong() * height.toLong() * BYTES_PER_PIXEL
-                    if (
-                        width <= 0 ||
-                        height <= 0 ||
-                        expectedBytes <= 0 ||
-                        expectedBytes > Int.MAX_VALUE ||
-                        shared.size < expectedBytes.toInt()
-                    ) {
-                        return DecodeReply(
-                            AscentDecodeImageStore.Status.INVALID_OUTPUT_OR_MEMORY.wireCode,
-                        )
-                    }
-
-                    val pixels = ByteArray(expectedBytes.toInt())
-                    val mapped = shared.mapReadOnly()
+            }.useRecycled { reply ->
+                val status = reply.readInt()
+                if (status != AscentDecodeImageStore.Status.SUCCESS.wireCode) {
+                    DecodeReply(status)
+                } else {
+                    val width = reply.readInt()
+                    val height = reply.readInt()
+                    val shared = SharedMemory.CREATOR.createFromParcel(reply)
                     try {
-                        if (mapped.remaining() < pixels.size) {
-                            return DecodeReply(
+                        val expectedBytes = width.toLong() * height.toLong() * BYTES_PER_PIXEL
+                        if (
+                            width <= 0 ||
+                            height <= 0 ||
+                            expectedBytes <= 0 ||
+                            expectedBytes > Int.MAX_VALUE ||
+                            shared.size < expectedBytes.toInt()
+                        ) {
+                            DecodeReply(
                                 AscentDecodeImageStore.Status.INVALID_OUTPUT_OR_MEMORY.wireCode,
                             )
+                        } else {
+                            val pixels = ByteArray(expectedBytes.toInt())
+                            val mapped = shared.mapReadOnly()
+                            try {
+                                if (mapped.remaining() < pixels.size) {
+                                    DecodeReply(
+                                        AscentDecodeImageStore.Status.INVALID_OUTPUT_OR_MEMORY.wireCode,
+                                    )
+                                } else {
+                                    mapped.get(pixels)
+                                    val bitmap = Bitmap.createBitmap(
+                                        width,
+                                        height,
+                                        Bitmap.Config.ARGB_8888,
+                                    )
+                                    bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
+                                    DecodeReply(status, bitmap)
+                                }
+                            } finally {
+                                SharedMemory.unmap(mapped)
+                            }
                         }
-                        mapped.get(pixels)
                     } finally {
-                        SharedMemory.unmap(mapped)
+                        shared.close()
                     }
-
-                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                    bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
-                    DecodeReply(status, bitmap)
-                } finally {
-                    shared.close()
                 }
             }
         } catch (_: Throwable) {
@@ -150,7 +155,7 @@ internal class AscentDecodeBinderClient(
         return try {
             transact(AscentDecodeService.TX_RELEASE_IMAGE) { data ->
                 data.writeLong(id)
-            }.readInt()
+            }.useRecycled { reply -> reply.readInt() }
         } catch (_: Throwable) {
             AscentDecodeImageStore.Status.INVALID_OUTPUT_OR_MEMORY.wireCode
         }
@@ -175,6 +180,14 @@ internal class AscentDecodeBinderClient(
             throw error
         } finally {
             data.recycle()
+        }
+    }
+
+    private inline fun <T> Parcel.useRecycled(block: (Parcel) -> T): T {
+        return try {
+            block(this)
+        } finally {
+            recycle()
         }
     }
 

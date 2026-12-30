@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.translate.ascent
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.Robolectric

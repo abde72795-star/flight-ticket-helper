@@ -186,3 +186,8 @@ Added:
 - Robolectric tests covering full-image and region transactions, output pixels, release and missing-id status.
 
 The service uses the already ported DecodeService image store; p4p remains a separate decoder. The client is a synchronous Binder transport and must be called from an IO dispatcher. Reader lifecycle binding and replacement of the original Ascent-side \`opc/adi\` call sites are not yet wired.
+
+
+## Binder client resource correction
+
+The transaction client now recycles every reply Parcel after parsing, including non-success status responses and SharedMemory decode responses. Test assertions import Kotest's matcher explicitly. This avoids retaining Binder reply buffers across repeated page-region requests.
