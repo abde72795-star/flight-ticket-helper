@@ -244,3 +244,14 @@ Added \`AscentOnnxSessionFactory.kt\` and unit tests from b2k.g() and its constr
 - Dictionary helper prepends \`blank\` and appends a trailing single-space sentinel.
 
 This ports session configuration and ownership only. b2k's tensor preprocessing, quadrilateral crop, CTC decoding, confidence fallback and parallel region executor remain separate work.
+
+
+## Thirteenth faithful Kotlin port: b2k geometry, bilinear maps and tensor format
+
+Added \`AscentOcrTensorMath.kt\`:
+- \`AscentOcrRegion\`: c2k packed pixels, dimensions, eight-corner quadrilateral and rotation flag.
+- \`AscentBilinearAxis\`: d2k half-pixel center mapping, lower/upper indices and interpolation weights.
+- \`AscentOcrTensorFormat\`: e2k means \`[0.485, 0.456, 0.406]\`, deviations \`[0.229, 0.224, 0.225]\`, source channel bit offsets \`[0,8,16]\`, and planar FloatBuffer writer.
+- \`AscentOcrTensorPreprocessor\`: equal-size lookup-table path and resized bilinear path yielding channel-major \`1x3xHxW\` normalized floats.
+
+Tests cover data shape, up/downscale mappings, constants, packed channel order, four-neighbor interpolation and planar buffer offsets. The detector's connected-component grouping, polygon filtering and recognizer CTC decoding remain separate.
