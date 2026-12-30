@@ -675,3 +675,32 @@ Remaining source gaps and integration status:
 - `AscentPageTranslationEngine` and `AscentShinpoTranslatorAdapter` exist but are not instantiated by `ReaderViewModel`.
 - The Android manifest declares `AscentDecodeService`, but the client/service binding owner and the actual Ascent page pipeline lifecycle must still be traced and connected.
 - Existing Shinpo translation provider implementations remain untouched.
+
+## CSB scanline branch port and exact callback field map
+
+Added `AscentCsbBackgroundRestoration.kt` and `AscentCsbBackgroundState`, then attached the optional state to `AscentRenderRegion.backgroundRepair`. The implementation is based on `csb.l(Bitmap, zrb, pageOffset)` at `csb.smali` lines 6863–8721.
+
+The scanline branch is ported with the source constants and sequence:
+- Shift source Rects by `pageOffset`; if the source Rect list is empty, use the main area.
+- Pad Rects by `max(2, int(lineScale * 0.12))` for Art or `max(2, int(lineScale * 0.30))` otherwise.
+- Expand the main repair area by `max(3, int(lineScale * 0.25))` for Art; otherwise use factor 1.6 when scanline runs exist or 0.45 when they do not.
+- Union padded Rects and the optional clip only on the non-Art path, then intersect with the scanline bounds inset by `max(2, int(min(width,height) * 0.03))`.
+- Build the source row map keyed by absolute scanline y and the x-column top/bottom arrays; keep row min/max x under local y (`absoluteY - pageOffset`).
+- When the source run-rectangle flag is set, iterate the shifted source Rects (not padded Rects), derive each Rect's vertical extent from the per-column arrays, and apply `lineScale * 4` expansion. A source-review correction changed the Kotlin loop from padded Rects to shifted source Rects; a focused regression test locks this difference.
+- Evaluate the eight perimeter samples of each 3×3 grid through `csb.m17418n`; select the corresponding padded Rect when at least three samples fail.
+- Construct qrb/rrb/srb with the same source-backed state and call GBC with mask `0xC0`, null background override, and maximum stroke share 1.0. A zero return follows the source diagnostic path; it does not invoke a second restoration algorithm.
+
+Callback fields are now mapped from the source constructors:
+- `qrb`: shifted source Rects, scanline bounds, top/bottom column arrays, row-bound refs/maps, and selected padded Rects.
+- `rrb`: the pre-runRect repair-bounds snapshot, shifted source Rects, selected padded Rects, cached row/segment state, page offset, derived run Rects, optional clip, scanline bounds, and column arrays.
+- `srb`: row cursor/list state, the row-segment map, page offset, and padded Rect exclusions.
+- `csb.m17417m` keeps its absolute-y map lookup (`localY + pageOffset`) and inclusive segment x test. `csb.m17418n` keeps the source column envelope and strict x comparison against the row minimum/maximum.
+
+Important boundary:
+- The Kotlin `AscentCsbBackgroundState` is a typed carrier for the fields observed by `csb.l`; the producer that constructs the original `zrb` state from Ascent region/reader data has not yet been ported or connected. The new renderer field is therefore not evidence that production OCR regions currently carry this metadata.
+- This adapter handles only the non-empty scanline branch. The no-scanline `urb` path (mask `0xA8`, explicit color override) and per-Rect `vrb` path (mask `0x68`, ±4px Rect) remain excluded because their class bodies are missing from the diagnostic DEX tree.
+- The complete `gbc.f` path is not yet accepted as parity-complete: its `hac` helper branch remains unverified, and the GBC restorer is not injected into a production `AscentImageRenderer` / Reader pipeline.
+
+Tests authored:
+- `AscentCsbBackgroundRestorationTest` checks the scanline absolute-y/page-offset mapping, strict column envelope, separate padded Rects, and the source requirement that run Rects originate from shifted source Rects.
+- Workflow status is reported separately; these tests are source-focused unit tests and have not been reported as executed by the current Preview Kotlin workflow.
