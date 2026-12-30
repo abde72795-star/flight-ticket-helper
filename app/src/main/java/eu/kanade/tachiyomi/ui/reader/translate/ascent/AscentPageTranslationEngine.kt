@@ -277,7 +277,7 @@ internal class AscentPageTranslationEngine<P : Any>(
                     reader.awaitReady(page)
                     lookAhead()
                 } finally {
-                    fetching.remove(key, coroutineContext[Job])
+                    coroutineContext[Job]?.let { currentJob -> fetching.remove(key, currentJob) }
                 }
             }
             fetching.put(key, job)?.cancel()
@@ -294,7 +294,7 @@ internal class AscentPageTranslationEngine<P : Any>(
                 reader.awaitReady(page)
                 lookAhead()
             } finally {
-                fetching.remove(key, coroutineContext[Job])
+                coroutineContext[Job]?.let { currentJob -> fetching.remove(key, currentJob) }
             }
         }
         fetching.put(key, job)?.cancel()
