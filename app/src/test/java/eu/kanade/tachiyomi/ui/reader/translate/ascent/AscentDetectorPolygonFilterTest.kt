@@ -74,9 +74,10 @@ class AscentDetectorPolygonFilterTest {
     @Test
     fun testReaderBoundsCallbackCanRejectOtherwiseValidCandidate() {
         filter(acceptBounds = { false }) shouldBe null
-        filter(acceptBounds = { it.left == 10 && it.right == 40 }) shouldBe requireNotNull(
-            filter(),
+        val accepted = requireNotNull(
+            filter(acceptBounds = { it.left == 10 && it.right == 40 }),
         )
+        accepted.quadrilateral.toList() shouldBe requireNotNull(filter()).quadrilateral.toList()
     }
 
     @Test

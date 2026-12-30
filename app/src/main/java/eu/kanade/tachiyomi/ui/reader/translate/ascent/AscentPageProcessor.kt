@@ -158,9 +158,10 @@ internal class AscentPageProcessor(
         val slices: List<AscentSliceGeometry.Slice>,
     )
 
-    private val decoder by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    private val decoderDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AscentRegionDecoder(encodedImage)
     }
+    private val decoder by decoderDelegate
 
     private val imageDimensions: AscentImageDimensions.Dimensions? by lazy {
         dimensionReader(encodedImage)
@@ -208,6 +209,6 @@ internal class AscentPageProcessor(
     }
 
     override fun close() {
-        if (decoder.isInitialized()) decoder.value.close()
+        if (decoderDelegate.isInitialized()) decoder.close()
     }
 }

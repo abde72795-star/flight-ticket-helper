@@ -49,7 +49,7 @@ internal object AscentDetectorPolygonFilter {
         normalizeCorners: (DoubleArray) -> DoubleArray,
         acceptBounds: (Bounds) -> Boolean = { true },
     ): Candidate? {
-        if (contourArea < MIN_POLYGON_AREA) return null
+        if (!contourArea.isFinite() || contourArea < MIN_POLYGON_AREA) return null
         if (
             mapWidth <= 0 ||
             mapHeight <= 0 ||

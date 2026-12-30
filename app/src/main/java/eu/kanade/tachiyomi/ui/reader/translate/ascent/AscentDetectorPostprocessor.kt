@@ -167,7 +167,9 @@ internal object AscentDetectorPostprocessor {
             val rowOffset = row * width
             var x = 0
             while (x < width) {
-                if (probabilities[rowOffset + x] <= threshold) {
+                if (probabilities[rowOffset + x] <= threshold ||
+                    probabilities[rowOffset + x].isNaN()
+                ) {
                     x++
                     continue
                 }

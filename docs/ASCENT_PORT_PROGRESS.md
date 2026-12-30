@@ -338,3 +338,8 @@ Added \`AscentImageDimensions\` and \`AscentPageProcessor\`:
 - Slice dimensions and bounds are validated, then decoded slices are drawn at their original vertical offsets into the page Bitmap.
 
 The larger a5p group/window coordinator, full-image reuse, DecodeService selection and long-page multi-source assembly remain separate methods to port; this facade does not claim all a5p methods are complete.
+
+
+## Page/detector edge-case correction
+
+Fixed lazy decoder cleanup to check the actual \`Lazy\` delegate before closing it. Detector run extraction now requires \`score > threshold\`, so NaN scores cannot become one-pixel foreground runs. Polygon filtering rejects non-finite reported areas, and its bounds-callback test compares quadrilateral contents rather than relying on JVM IntArray reference equality.
