@@ -112,8 +112,13 @@ internal object AscentOcrRoutingPolicy {
      */
     fun requiresPaddleAttempt(sourceSwitchOrdinal: Int): Boolean = sourceSwitchOrdinal == 0
 
-    fun returnsEmptyForAutoLanguage(
+    fun returnsEmptyBeforePaddleForAutoLanguage(
         language: Language,
         sourceSwitchOrdinal: Int,
-    ): Boolean = language == Language.AUTO && sourceSwitchOrdinal in 1..4
+    ): Boolean = language == Language.AUTO && sourceSwitchOrdinal in 2..4
+
+    fun returnsEmptyAfterPaddleMissForAutoLanguage(
+        language: Language,
+        sourceSwitchOrdinal: Int,
+    ): Boolean = language == Language.AUTO && sourceSwitchOrdinal == 1
 }

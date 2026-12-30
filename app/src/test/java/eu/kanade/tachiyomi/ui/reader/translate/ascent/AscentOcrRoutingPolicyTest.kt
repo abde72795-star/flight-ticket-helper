@@ -165,8 +165,11 @@ class AscentOcrRoutingPolicyTest {
     fun \`opaque source availability ordinal is not converted to a guessed enum\`() {
         AscentOcrRoutingPolicy.requiresPaddleAttempt(0) shouldBe true
         AscentOcrRoutingPolicy.requiresPaddleAttempt(1) shouldBe false
-        AscentOcrRoutingPolicy.returnsEmptyForAutoLanguage(Language.AUTO, 1) shouldBe true
-        AscentOcrRoutingPolicy.returnsEmptyForAutoLanguage(Language.AUTO, 4) shouldBe true
-        AscentOcrRoutingPolicy.returnsEmptyForAutoLanguage(Language.LATIN, 2) shouldBe false
+        AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(Language.AUTO, 1) shouldBe false
+        AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(Language.AUTO, 2) shouldBe true
+        AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(Language.AUTO, 4) shouldBe true
+        AscentOcrRoutingPolicy.returnsEmptyAfterPaddleMissForAutoLanguage(Language.AUTO, 1) shouldBe true
+        AscentOcrRoutingPolicy.returnsEmptyAfterPaddleMissForAutoLanguage(Language.AUTO, 4) shouldBe false
+        AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(Language.LATIN, 2) shouldBe false
     }
 }

@@ -202,3 +202,8 @@ Added \`AscentOcrRoutingPolicy.kt\` and tests from the znh Smali state machine:
 - The obfuscated n9i readiness enum is not present as a standalone class in the diagnostic tree. Its ordinal switch remains opaque in this policy; no guessed human-readable enum names are assigned.
 
 The route policy is not yet wired into the main woh coroutine. Mode predicates are supplied by the adapter because the actual z3l enum class file was omitted from this source snapshot.
+
+
+## znh AUTO-route correction
+
+Separated the two different AUTO empty-result cases present in znh: fetching/unavailable status branches can return empty before a Paddle attempt (source switch cases 2–4), while the ready branch returns empty only after the Paddle inference attempt returns null (case 1). They are no longer collapsed into a single broad ordinal predicate.
