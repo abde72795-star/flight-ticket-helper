@@ -1,0 +1,47 @@
+# Ascent faithful port — progress
+
+## Fixed baseline
+- Shinpo repository: \`abde72795-star/flight-ticket-helper\`
+- Base workflow: [52433512628](https://github.com/abde72795-star/flight-ticket-helper/actions/runs/52433512628)
+- Base commit: \`bf09378db3f483b2ee93d3db18383e9c98759b25\`
+- Isolated work branch: \`codex/ascent-faithful-port-2026-12-30\`
+- Ascent repository: \`abde72795-star/dex\`
+- Ascent source branch: \`ascent-diagnostic-experiment\`
+
+Claude branches are not modified, merged, or used as a base.
+
+## Source files verified
+All hashes identify the files fetched from \`dex/ascent-diagnostic-experiment\`.
+
+| Component | Source path | Blob SHA |
+|---|---|---|
+| PageTranslation | \`diagnostic-output/reader-source/smali_classes4/com/rlmobile/ascent/reader/app/ui/reader/PageTranslation.smali\` | \`041c18b2faa412270ae2f305d3d1330c55db9595\` |
+| AheadFetches | \`diagnostic-output/reader-source/smali_classes4/com/rlmobile/ascent/reader/app/ui/reader/AheadFetches.smali\` | \`a9d70d59a7782a54407d7a21b26b671d94a3735e\` |
+| PageRetries | \`diagnostic-output/reader-source/smali_classes4/com/rlmobile/ascent/reader/app/ui/reader/loader/PageRetries.smali\` | \`f05790f0ca1d33df426838b6cdd002c801db79dc\` |
+| DecodeService | \`diagnostic-output/reader-source/smali_classes4/com/rm/browser/ocr/decode/DecodeService.smali\` | \`51b2c8be3baa102ce8d7e7885c7e2b222eb44882\` |
+| a5p | \`diagnostic-output/reader-source/smali_classes4/a5p.smali\` | \`c8a6280d75345112cbe3828422dabe1baf90acf5\` |
+| p4p | \`diagnostic-output/reader-source/smali_classes4/p4p.smali\` | \`c8dc2593a581fac23f22d5f58599949b1e454548\` |
+| woh | \`diagnostic-output/reader-source/smali_classes4/woh.smali\` | \`808937de3b317b891445fe731c62e70e42c21782\` |
+| znh | \`diagnostic-output/reader-source/smali_classes4/znh.smali\` | \`93d12c82bce9b754e5e0e903fb16b1252ad17a0f\` |
+| n9i | \`diagnostic-output/reader-source/smali_classes4/n9i.smali\` | \`71c7ce47cda9622447470f1d98f5d849a19bc474\` |
+| a9i | \`diagnostic-output/reader-source/smali_classes4/a9i.smali\` | \`2e2e3def57aa29ad98feb0a0f8c67ad528e6e256\` |
+| gbc | \`diagnostic-output/reader-source/smali_classes4/gbc.smali\` | \`1023383c5ce89b9642e385f354208d7ad117b46f\` |
+| csb | \`diagnostic-output/reader-source/smali_classes4/csb.smali\` | \`4cf94bab05f4036549cfbc47e1db7320a724e22f\` |
+
+## First Kotlin ports
+Added under \`app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ascent/\`:
+- \`AscentAheadFetches\`: \`below\`, \`pageOf\`, \`readyRun\`, \`toAsk\`, \`toLetGo\`.
+- \`AscentPageRetries\`: synchronized retry-state map, monotonic time source, retry reservation, permanent failure and reset semantics.
+
+The PageRetries Smali delay array is \`0x7d0\`, \`0x1770\`, \`0x3a98\`: **2,000 / 6,000 / 15,000 ms**. A prose note saying 3,000 ms for the first delay is contradicted by these actual source literals; the code port follows Smali.
+
+Unit tests cover bounds, strip-key identity, contiguous ready prefix, pending request calculation, cancellation candidates, retry schedule, exhausted attempts and reset.
+
+## Integration safeguards
+- Existing Shinpo translation providers are untouched.
+- No existing OCR/rendering files are deleted or replaced in this first stage.
+- PageTranslation lifecycle and reader callbacks will be ported only after the exact ReaderHost contract and Shinpo ReaderPage mapping are documented.
+- Compilation, behavioral parity and on-device validation remain separate acceptance gates.
+
+## Remaining engine work
+The engine is not complete. Pending components include the full PageTranslation state machine and interface adapter; a5p page/strip processing; p4p and DecodeService IPC, cache and memory limits; the full woh controller and all coroutine/helpers; znh routing; n9i/ONNX session lifecycle; a9i registry plus model download/checksum flow; gbc background repair; csb text layout and rendering; then end-to-end parity and Android runtime tests.
