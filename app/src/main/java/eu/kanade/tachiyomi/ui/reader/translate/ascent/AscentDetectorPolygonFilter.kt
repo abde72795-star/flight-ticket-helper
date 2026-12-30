@@ -10,15 +10,14 @@ import kotlin.math.min
 /**
  * Source-derived candidate filtering from b2k.j().
  *
- * The contour generator (h2k.c/g2k) and corner-order normalizer (h2k.b) are injected because
- * their class bodies are missing from the committed diagnostic source tree. Everything after
- * receiving their four-corner polygon is implemented here: area gate, clipped polygon bounds,
+ * Contours and corner order are supplied by the direct h2k port. Everything after receiving
+ * its four-corner polygon is implemented here: minimum-side gate, clipped polygon bounds,
  * signed-distance point inclusion, mean detector score gate, minimum adjusted side gate and
  * mapping back to source-image coordinates.
  */
 internal object AscentDetectorPolygonFilter {
 
-    const val MIN_POLYGON_AREA = 3.0
+    const val MINIMUM_CONTOUR_SIDE = 3.0
     const val MINIMUM_MEAN_SCORE = 0.4
     const val MINIMUM_ADJUSTED_SIDE = 5.0
     const val EDGE_TOLERANCE_PIXELS = 0.5
@@ -34,13 +33,13 @@ internal object AscentDetectorPolygonFilter {
         val quadrilateral: IntArray,
         val bounds: Bounds,
         val meanScore: Double,
-        val reportedArea: Double,
+        val contourMinimumSide: Double,
         val adjustedMinimumSide: Double,
     )
 
     fun filter(
         contourQuadrilateral: DoubleArray,
-        contourArea: Double,
+        contourMinimumSide: Double,
         probabilityMap: FloatArray,
         mapWidth: Int,
         mapHeight: Int,
@@ -49,7 +48,7 @@ internal object AscentDetectorPolygonFilter {
         normalizeCorners: (DoubleArray) -> DoubleArray,
         acceptBounds: (Bounds) -> Boolean = { true },
     ): Candidate? {
-        if (!contourArea.isFinite() || contourArea < MIN_POLYGON_AREA) return null
+        if (!contourMinimumSide.isFinite() || contourMinimumSide < MINIMUM_CONTOUR_SIDE) return null
         if (
             mapWidth <= 0 ||
             mapHeight <= 0 ||
@@ -126,7 +125,7 @@ internal object AscentDetectorPolygonFilter {
             quadrilateral = outputCorners,
             bounds = outputBounds,
             meanScore = meanScore,
-            reportedArea = contourArea,
+            contourMinimumSide = contourMinimumSide,
             adjustedMinimumSide = adjustedMinimumSide,
         )
     }

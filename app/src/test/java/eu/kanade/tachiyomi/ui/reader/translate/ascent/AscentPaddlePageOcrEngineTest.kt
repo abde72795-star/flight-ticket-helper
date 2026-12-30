@@ -71,7 +71,7 @@ class AscentPaddlePageOcrEngineTest {
                 listOf(
                     AscentDetectorContour(
                         corners = doubleArrayOf(1.0, 1.0, 4.0, 1.0, 4.0, 4.0, 1.0, 4.0),
-                        area = 9.0,
+                        minimumSide = 3.0,
                     ),
                 )
             },
@@ -157,7 +157,7 @@ class AscentPaddlePageOcrEngineTest {
                 listOf(
                     AscentDetectorContour(
                         corners = doubleArrayOf(1.0, 1.0, 2.0, 1.0, 2.0, 2.0, 1.0, 2.0),
-                        area = 2.0,
+                        minimumSide = 2.0,
                     ),
                 )
             },

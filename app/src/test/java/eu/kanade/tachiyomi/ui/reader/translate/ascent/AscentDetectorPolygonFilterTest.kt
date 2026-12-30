@@ -15,12 +15,12 @@ class AscentDetectorPolygonFilterTest {
     private fun scoreMap(value: Float = 0.6f) = FloatArray(6 * 6) { value }
 
     private fun filter(
-        area: Double = 9.0,
+        minimumSide: Double = 3.0,
         scores: FloatArray = scoreMap(),
         acceptBounds: (AscentDetectorPolygonFilter.Bounds) -> Boolean = { true },
     ) = AscentDetectorPolygonFilter.filter(
         contourQuadrilateral = square,
-        contourArea = area,
+        contourMinimumSide = minimumSide,
         probabilityMap = scores,
         mapWidth = 6,
         mapHeight = 6,
@@ -31,8 +31,8 @@ class AscentDetectorPolygonFilterTest {
     )
 
     @Test
-    fun testPolygonAreaBelowThreeIsRejected() {
-        filter(area = 2.99) shouldBe null
+    fun testH2kMinimumContourSideBelowThreeIsRejected() {
+        filter(minimumSide = 2.99) shouldBe null
     }
 
     @Test
@@ -46,7 +46,7 @@ class AscentDetectorPolygonFilterTest {
         candidate.quadrilateral.toList() shouldBe listOf(10, 10, 40, 10, 40, 40, 10, 40)
         candidate.bounds shouldBe AscentDetectorPolygonFilter.Bounds(10, 10, 40, 40)
         candidate.meanScore shouldBe 0.6
-        candidate.reportedArea shouldBe 9.0
+        candidate.contourMinimumSide shouldBe 3.0
         candidate.adjustedMinimumSide shouldBe 5.1
     }
 
@@ -60,7 +60,7 @@ class AscentDetectorPolygonFilterTest {
         )
         val candidate = AscentDetectorPolygonFilter.filter(
             contourQuadrilateral = smallQuad,
-            contourArea = 3.0,
+            contourMinimumSide = 3.0,
             probabilityMap = scoreMap(),
             mapWidth = 6,
             mapHeight = 6,
@@ -84,7 +84,7 @@ class AscentDetectorPolygonFilterTest {
     fun testInvalidProbabilityShapeAndDegeneratePolygonAreRejected() {
         AscentDetectorPolygonFilter.filter(
             contourQuadrilateral = square,
-            contourArea = 9.0,
+            contourMinimumSide = 3.0,
             probabilityMap = FloatArray(4),
             mapWidth = 6,
             mapHeight = 6,
@@ -96,7 +96,7 @@ class AscentDetectorPolygonFilterTest {
         val degenerate = doubleArrayOf(1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0)
         AscentDetectorPolygonFilter.filter(
             contourQuadrilateral = degenerate,
-            contourArea = 9.0,
+            contourMinimumSide = 3.0,
             probabilityMap = scoreMap(),
             mapWidth = 6,
             mapHeight = 6,

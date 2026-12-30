@@ -451,3 +451,20 @@ Added \`AscentPaddleRunnerAdapter\` to connect encoded Reader page images to the
 - releases the decoded bitmap in all return/error paths.
 
 This is a concrete bridge from znh Paddle route to the already-added detector/crop/recognizer composition. The h2k contour and b2k perspective crop implementations remain their own dependencies.
+
+
+## Twenty-sixth faithful Kotlin port: h2k convex hull and minimum-area rectangles
+
+Added `AscentMinimumAreaRectangle` and `AscentH2kContourExtractor` from the verified JADX bodies of h2k.m21911a/m21912b/m21913c:
+- Sorts and deduplicates run-endpoint coordinates, builds the source monotonic convex hull, and evaluates each hull edge as a rectangle axis.
+- Preserves the source minimum-area comparison and the exact four-corner construction.
+- Ports h2k.m21912b stable X sorting and corner ordering.
+- Correctly models g2k.f31286b as the shorter rectangle side (not polygon area); b2k rejects a contour only when that value is below 3 pixels.
+- The Paddle page OCR engine now defaults to this source-backed contour extractor and corner ordering instead of requiring callers to supply guessed geometry.
+
+Optimized detector connected-component grouping:
+- Replaced repeated `runs.indexOf` and nested row-pair scans with row-index buckets and the source's adjacent-row two-pointer scan.
+- Retains deterministic union-find roots and component source order.
+- Added geometry, duplicate/collinear, minimum-side and grouping regression tests.
+
+The b2k perspective sampling/rotation stage and the remaining h2k-to-render path are still separate work; this port does not claim full page OCR is complete.

@@ -106,6 +106,21 @@ class AscentDetectorPostprocessorTest {
     }
 
     @Test
+    fun testTwoPointerGroupingHandlesSeveralSeparatedIntervalsOnAdjacentRows() {
+        val runs = listOf(
+            AscentDetectorPostprocessor.Run(0, 0, 2),
+            AscentDetectorPostprocessor.Run(0, 6, 8),
+            AscentDetectorPostprocessor.Run(1, 1, 3),
+            AscentDetectorPostprocessor.Run(1, 7, 9),
+        )
+
+        val components = AscentDetectorPostprocessor.connectedComponents(runs)
+        components.size shouldBe 2
+        components[0].runs.size shouldBe 2
+        components[1].runs.size shouldBe 2
+    }
+
+    @Test
     fun testSeparateRunsOnSameRowDoNotMerge() {
         val runs = listOf(
             AscentDetectorPostprocessor.Run(0, 0, 1),

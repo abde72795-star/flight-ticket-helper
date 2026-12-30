@@ -7,14 +7,12 @@ import kotlin.math.sqrt
 /**
  * Source-derived input sizing and detector probability-map run grouping from b2k.j().
  *
- * Polygon contour tracing/geometry is delegated to the original h2k helpers in Ascent; those
- * helper class bodies are missing from the diagnostic source tree and are not approximated here.
+ * h2k contour extraction and minimum-area rectangle construction are ported separately in
+ * AscentMinimumAreaRectangle and AscentH2kContourExtractor.
  */
 internal object AscentDetectorPostprocessor {
 
     const val PROBABILITY_THRESHOLD = 0.2f
-    const val MINIMUM_POLYGON_AREA = 3.0
-    const val MINIMUM_POLYGON_FILL_SCORE = 0.4f
     const val MAX_COMPONENTS_TO_TRACE = 3_000
     const val MIN_INPUT_SIDE = 64
     const val MAX_INPUT_SIDE = 4_000
@@ -194,7 +192,15 @@ internal object AscentDetectorPostprocessor {
         if (runs.isEmpty()) return emptyList()
 
         val parent = IntArray(runs.size) { it }
-        val byRow = runs.groupBy(Run::row)
+        val byRow = java.util.TreeMap<Int, MutableList<Int>>()
+        runs.forEachIndexed { index, run ->
+            byRow.getOrPut(run.row) { ArrayList() }.add(index)
+        }
+        // extractRuns already returns this order; sorting also makes the helper safe for callers
+        // that construct a run list directly in tests or diagnostics.
+        byRow.values.forEach { indices ->
+            indices.sortWith(compareBy<Int> { runs[it].startX }.thenBy { runs[it].endX })
+        }
 
         fun root(index: Int): Int {
             var current = index
@@ -214,20 +220,34 @@ internal object AscentDetectorPostprocessor {
             parent[high] = low
         }
 
-        for (row in 1 until (byRow.keys.maxOrNull() ?: 0) + 1) {
-            val above = byRow[row - 1].orEmpty()
-            val current = byRow[row].orEmpty()
-            if (above.isEmpty() || current.isEmpty()) continue
+        // Match b2k's linear two-pointer scan across each pair of adjacent rows. A pointer
+        // advances past the interval with the smaller right edge; no repeated List.indexOf().
+        val rowEntries = byRow.entries.toList()
+        for (rowIndex in 1 until rowEntries.size) {
+            val aboveEntry = rowEntries[rowIndex - 1]
+            val currentEntry = rowEntries[rowIndex]
+            if (currentEntry.key != aboveEntry.key + 1) continue
 
-            for (aboveRun in above) {
-                val aboveIndex = runs.indexOf(aboveRun)
-                for (currentRun in current) {
-                    if (
-                        aboveRun.endX + 1 >= currentRun.startX &&
-                        currentRun.endX + 1 >= aboveRun.startX
-                    ) {
-                        unite(aboveIndex, runs.indexOf(currentRun))
-                    }
+            val above = aboveEntry.value
+            val current = currentEntry.value
+            var aboveIndex = 0
+            var currentIndex = 0
+            while (aboveIndex < above.size && currentIndex < current.size) {
+                val aboveRunIndex = above[aboveIndex]
+                val currentRunIndex = current[currentIndex]
+                val aboveRun = runs[aboveRunIndex]
+                val currentRun = runs[currentRunIndex]
+                if (
+                    aboveRun.endX + 1 >= currentRun.startX &&
+                    currentRun.endX + 1 >= aboveRun.startX
+                ) {
+                    unite(aboveRunIndex, currentRunIndex)
+                }
+
+                if (aboveRun.endX < currentRun.endX) {
+                    aboveIndex++
+                } else {
+                    currentIndex++
                 }
             }
         }

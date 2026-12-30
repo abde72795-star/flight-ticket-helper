@@ -6,7 +6,7 @@ package eu.kanade.tachiyomi.ui.reader.translate.ascent
  */
 internal data class AscentDetectorContour(
     val corners: DoubleArray,
-    val area: Double,
+    val minimumSide: Double,
 )
 
 /** Adapter for the original h2k contour extraction routines. */
@@ -37,8 +37,8 @@ internal data class AscentPaddleLanguageResources(
  * Compose the source-backed detector, polygon filter, perspective-region crop adapter,
  * n9i session resources and b2k recognizer.
  *
- * The contour extractor and perspective cropper remain injected until the exact helper
- * classes h2k and b2k.f are available; this engine does not approximate their geometry.
+ * The h2k contour and corner ordering use direct source ports. The b2k.f perspective cropper
+ * remains injected until its full sampling/rotation implementation is connected.
  */
 internal class AscentPaddlePageOcrEngine(
     private val detect: (
@@ -47,8 +47,8 @@ internal class AscentPaddlePageOcrEngine(
         height: Int,
         maxPixels: Int,
     ) -> AscentDetectorOcrPipeline.Detection,
-    private val contourExtractor: AscentDetectorContourExtractor,
-    private val normalizeCorners: (DoubleArray) -> DoubleArray,
+    private val contourExtractor: AscentDetectorContourExtractor = AscentH2kContourExtractor,
+    private val normalizeCorners: (DoubleArray) -> DoubleArray = AscentMinimumAreaRectangle::orderCorners,
     private val cropper: AscentOcrRegionCropper,
     private val resourcesForLanguage: (AscentOcrModelRegistry.Language) -> AscentPaddleLanguageResources?,
     private val recognizer: AscentPaddleTextRecognizer,
@@ -90,7 +90,7 @@ internal class AscentPaddlePageOcrEngine(
         for (contour in contours) {
             val candidate = AscentDetectorPolygonFilter.filter(
                 contourQuadrilateral = contour.corners,
-                contourArea = contour.area,
+                contourMinimumSide = contour.minimumSide,
                 probabilityMap = detection.probabilities,
                 mapWidth = detection.outputWidth,
                 mapHeight = detection.outputHeight,
