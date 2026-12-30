@@ -1,31 +1,48 @@
-// This init script deliberately narrows the app's Kotlin/Java compile inputs to Ascent only.
+// Limit both AGP and Kotlin source sets to Ascent for the isolated component compile.
 gradle.afterProject { project, state ->
     if (project.path == ":app") {
-        def sourceSpecs = [
-            "compilePreviewKotlin": "src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ascent",
-            "compilePreviewUnitTestKotlin": "src/test/java/eu/kanade/tachiyomi/ui/reader/translate/ascent",
-        ]
-        def javaTasks = [
-            "compilePreviewJavaWithJavac",
-            "compilePreviewUnitTestJavaWithJavac",
-        ] as Set
+        def mainAscent = project.file("src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ascent")
+        def testAscent = project.file("src/test/java/eu/kanade/tachiyomi/ui/reader/translate/ascent")
+
+        if (!mainAscent.isDirectory() || !testAscent.isDirectory()) {
+            throw new GradleException("Ascent main/test source directories are required for isolated validation.")
+        }
+
+        def androidExtension = project.extensions.findByName("android")
+        if (androidExtension == null) {
+            throw new GradleException("Android extension is required for isolated Ascent validation.")
+        }
+        androidExtension.sourceSets.each { sourceSet ->
+            def selectedDirectory = null
+            if (sourceSet.name == "main") selectedDirectory = mainAscent
+            if (sourceSet.name == "test") selectedDirectory = testAscent
+            sourceSet.java.setSrcDirs(selectedDirectory == null ? [] : [selectedDirectory])
+        }
+
+        def kotlinExtension = project.extensions.findByName("kotlin")
+        if (kotlinExtension == null) {
+            throw new GradleException("Kotlin Android extension is required for isolated Ascent validation.")
+        }
+        kotlinExtension.sourceSets.each { sourceSet ->
+            def selectedDirectory = null
+            if (sourceSet.name == "main") selectedDirectory = mainAscent
+            if (sourceSet.name == "test") selectedDirectory = testAscent
+            sourceSet.kotlin.setSrcDirs(selectedDirectory == null ? [] : [selectedDirectory])
+        }
 
         project.tasks.configureEach { task ->
-            if (sourceSpecs.containsKey(task.name)) {
-                def sourceDirectory = sourceSpecs[task.name]
-                def selected = project.fileTree(sourceDirectory) {
-                    include "**/*.kt"
-                }.files.sort { left, right -> left.absolutePath <=> right.absolutePath }
-
-                if (selected.isEmpty()) {
-                    throw new GradleException("No Ascent-only source files were selected for ${task.path}; expected ${sourceDirectory}")
-                }
-
-                task.setSource(selected)
+            if (task.name == "compilePreviewKotlin") {
                 task.doFirst {
-                    logger.lifecycle("Ascent isolated validation: compiling ${selected.size()} files from ${sourceDirectory}")
+                    logger.lifecycle("Ascent isolated validation: main Kotlin source roots restricted to ${mainAscent}.")
                 }
-            } else if (javaTasks.contains(task.name)) {
+            } else if (task.name == "compilePreviewUnitTestKotlin") {
+                task.doFirst {
+                    logger.lifecycle("Ascent isolated validation: test Kotlin source roots restricted to ${testAscent}.")
+                }
+            } else if (
+                task.name == "compilePreviewJavaWithJavac" ||
+                task.name == "compilePreviewUnitTestJavaWithJavac"
+            ) {
                 task.setSource([])
             } else if (task.name == "downloadBundledTranslationFonts") {
                 task.enabled = false
@@ -34,10 +51,10 @@ gradle.afterProject { project, state ->
                     includeTestsMatching("eu.kanade.tachiyomi.ui.reader.translate.ascent.*")
                 }
                 task.doFirst {
-                    logger.lifecycle("Ascent isolated validation: running only eu.kanade.tachiyomi.ui.reader.translate.ascent tests")
+                    logger.lifecycle("Ascent isolated validation: running only Ascent package tests.")
                 }
             }
         }
-        project.logger.lifecycle("Ascent isolated source filters attached to ${project.path}.")
+        project.logger.lifecycle("Ascent isolated Android/Kotlin source sets configured.")
     }
 }

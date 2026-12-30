@@ -614,7 +614,6 @@ private fun TranslationFloatingButton() {
         OcrEngineMode.PADDLE.id to "PP-OCRv6 · محلي",
         OcrEngineMode.PADDLE_MANGA_V6.id to "PP-OCRv6 Manga · محلي",
         OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
-        OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
         OcrEngineMode.MLKIT.id to "Google ML Kit · محلي",
     )
     // KMK -->
