@@ -154,16 +154,21 @@ class AscentA5pLongPageProcessorTest {
             ) shouldBe null
 
             val tooLargeDimensions = AscentImageDimensions.Dimensions(5_000, 5_000)
+            val largeBytes = ByteArray(32)
             val largeProcessor = AscentPageProcessor(
-                encodedImage = ByteArray(1),
+                encodedImage = largeBytes,
                 pageKey = "large",
                 dimensionReader = { tooLargeDimensions },
             )
+            val largeEngine = AscentA5pLongPageProcessor(
+                batcher = batcher,
+                dimensionsAt = { tooLargeDimensions },
+            )
             try {
-                engine.process(
+                largeEngine.process(
                     currentPageIndex = 0,
                     pageKeys = listOf("large"),
-                    encodedPages = listOf(ByteArray(1)),
+                    encodedPages = listOf(largeBytes),
                     currentProcessor = largeProcessor,
                     sourceLanguage = "ja",
                     targetLanguage = "ar",
@@ -171,6 +176,7 @@ class AscentA5pLongPageProcessorTest {
                     showUntranslatedPictures = true,
                 ) shouldBe null
             } finally {
+                largeEngine.close()
                 largeProcessor.close()
             }
             batcher.requests.size shouldBe 0
