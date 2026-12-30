@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
-import eu.kanade.tachiyomi.ui.reader.translate.TextBlock
 
 /**
  * Maps application BCP-47 language tags and observed script evidence onto Ascent's actual a9i
@@ -16,7 +15,7 @@ internal object AscentOcrLanguageResolver {
 
     fun resolve(
         language: String,
-        evidence: List<TextBlock> = emptyList(),
+        evidence: List<String> = emptyList(),
     ): AscentOcrModelRegistry.Language? {
         val normalized = language.trim().replace('_', '-')
         val parts = normalized.split('-').filter(String::isNotBlank)
@@ -59,9 +58,9 @@ internal object AscentOcrLanguageResolver {
         return resolveEvidence(evidence)
     }
 
-    private fun resolveEvidence(blocks: List<TextBlock>): AscentOcrModelRegistry.Language? {
+    private fun resolveEvidence(lines: List<String>): AscentOcrModelRegistry.Language? {
         val counts = HashMap<Character.UnicodeScript, Int>()
-        blocks.asSequence().flatMap { it.text.asSequence() }.forEach { character ->
+        lines.asSequence().flatMap { it.asSequence() }.forEach { character ->
             if (character.isLetter()) {
                 val script = Character.UnicodeScript.of(character.code)
                 counts[script] = (counts[script] ?: 0) + 1

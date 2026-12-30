@@ -64,7 +64,7 @@ internal class AscentPaddleOcrEngine(
         sourceLanguage: String,
         alreadyRead: List<TextBlock>,
     ): List<TextBlock>? {
-        val language = AscentOcrLanguageResolver.resolve(sourceLanguage, alreadyRead)
+        val language = AscentOcrLanguageResolver.resolve(sourceLanguage, alreadyRead.map { it.text })
             ?: return fallback.recogniseUncovered(bitmap, sourceLanguage, alreadyRead)
 
         return try {

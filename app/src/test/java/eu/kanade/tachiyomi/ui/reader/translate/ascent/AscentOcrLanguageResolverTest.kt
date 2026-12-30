@@ -1,7 +1,5 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
-import android.graphics.Rect
-import eu.kanade.tachiyomi.ui.reader.translate.TextBlock
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 
@@ -30,13 +28,13 @@ class AscentOcrLanguageResolverTest {
     @Test
     fun testAutoUsesUnicodeScriptEvidenceAndDoesNotGuessWhenNoTextExists() {
         AscentOcrLanguageResolver.resolve("auto") shouldBe null
-        AscentOcrLanguageResolver.resolve("und", listOf(block("こんにちは"))) shouldBe
+        AscentOcrLanguageResolver.resolve("und", listOf("こんにちは")) shouldBe
             AscentOcrModelRegistry.Language.JAPANESE
-        AscentOcrLanguageResolver.resolve("auto", listOf(block("안녕하세요"))) shouldBe
+        AscentOcrLanguageResolver.resolve("auto", listOf("안녕하세요")) shouldBe
             AscentOcrModelRegistry.Language.KOREAN
-        AscentOcrLanguageResolver.resolve("auto", listOf(block("مرحبا"))) shouldBe
+        AscentOcrLanguageResolver.resolve("auto", listOf("مرحبا")) shouldBe
             AscentOcrModelRegistry.Language.ARABIC
-        AscentOcrLanguageResolver.resolve("auto", listOf(block("Hello"))) shouldBe
+        AscentOcrLanguageResolver.resolve("auto", listOf("Hello")) shouldBe
             AscentOcrModelRegistry.Language.LATIN
     }
 
@@ -44,11 +42,7 @@ class AscentOcrLanguageResolverTest {
     fun testUnsupportedScriptsRemainUnmapped() {
         AscentOcrLanguageResolver.resolve("he") shouldBe null
         AscentOcrLanguageResolver.resolve("bn") shouldBe null
-        AscentOcrLanguageResolver.resolve("auto", listOf(block("שלום"))) shouldBe null
+        AscentOcrLanguageResolver.resolve("auto", listOf("שלום")) shouldBe null
     }
 
-    private fun block(text: String) = TextBlock(
-        box = Rect(0, 0, 10, 10),
-        text = text,
-    )
 }
