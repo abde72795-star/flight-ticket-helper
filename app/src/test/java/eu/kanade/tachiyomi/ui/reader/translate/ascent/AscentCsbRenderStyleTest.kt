@@ -18,23 +18,23 @@ class AscentCsbRenderStyleTest {
     @Test
     fun testContrastOutlineUsesLinearSrgbLuminanceThreshold() {
         AscentCsbRenderStyle.contrastingOutlineColor(0xffffffff.toInt()) shouldBe 0xff000000.toInt()
-        AscentCsbRenderStyle.contrastingOutlineColor(Color.BLACK) shouldBe Color.WHITE
-        AscentCsbRenderStyle.contrastingOutlineColor(0xff808080.toInt()) shouldBe Color.BLACK
-        AscentCsbRenderStyle.contrastingOutlineColor(0xff505050.toInt()) shouldBe Color.WHITE
+        AscentCsbRenderStyle.contrastingOutlineColor(0xff000000.toInt()) shouldBe 0xffffffff.toInt()
+        AscentCsbRenderStyle.contrastingOutlineColor(0xff808080.toInt()) shouldBe 0xff000000.toInt()
+        AscentCsbRenderStyle.contrastingOutlineColor(0xff505050.toInt()) shouldBe 0xffffffff.toInt()
     }
 
     @Test
     fun testPreferenceOverrideUsesContrastEvenForArtOrSmallRegions() {
         AscentCsbRenderStyle.colors(
-            sourceFillColor = Color.WHITE,
+            sourceFillColor = 0xffffffff.toInt(),
             preferenceHex = "#000000",
             sourceArtOutline = 0xffff0000.toInt(),
             sourceSmallOutline = 0xff00ff00.toInt(),
             isArt = true,
             isSmall = true,
         ) shouldBe AscentCsbRenderStyle.Colors(
-            fill = Color.BLACK,
-            outline = Color.WHITE,
+            fill = 0xff000000.toInt(),
+            outline = 0xffffffff.toInt(),
             hasPreferenceOverride = true,
         )
     }
@@ -42,22 +42,22 @@ class AscentCsbRenderStyleTest {
     @Test
     fun testFallbackOutlinePreservesArtAndSmallSourceColors() {
         AscentCsbRenderStyle.colors(
-            sourceFillColor = Color.WHITE,
+            sourceFillColor = 0xffffffff.toInt(),
             preferenceHex = null,
-            sourceArtOutline = Color.RED,
-            sourceSmallOutline = Color.GREEN,
+            sourceArtOutline = 0xffff0000.toInt(),
+            sourceSmallOutline = 0xff00ff00.toInt(),
             isArt = true,
             isSmall = false,
-        ).outline shouldBe Color.RED
+        ).outline shouldBe 0xffff0000.toInt()
 
         AscentCsbRenderStyle.colors(
-            sourceFillColor = Color.WHITE,
+            sourceFillColor = 0xffffffff.toInt(),
             preferenceHex = null,
-            sourceArtOutline = Color.RED,
-            sourceSmallOutline = Color.GREEN,
+            sourceArtOutline = 0xffff0000.toInt(),
+            sourceSmallOutline = 0xff00ff00.toInt(),
             isArt = false,
             isSmall = true,
-        ).outline shouldBe Color.GREEN
+        ).outline shouldBe 0xff00ff00.toInt()
     }
 
     @Test
