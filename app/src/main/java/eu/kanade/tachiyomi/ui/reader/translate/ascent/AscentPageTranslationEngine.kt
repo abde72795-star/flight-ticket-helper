@@ -130,6 +130,7 @@ internal class AscentPageTranslationEngine<P : Any>(
     }
 
     fun onPageShown(page: P) {
+        lastShownPage = page
         showing.set(reader.chapterId(page) to reader.pageIndex(page))
         lookAhead()
     }
@@ -141,6 +142,7 @@ internal class AscentPageTranslationEngine<P : Any>(
 
     fun onReaderClosed() {
         stopFetching()
+        lastShownPage = null
         showing.set(null)
         aheadAsked.set(false)
         synchronized(imageLock) { imageCache.evictAll() }
@@ -377,18 +379,15 @@ internal class AscentPageTranslationEngine<P : Any>(
         targetLanguage: String,
     ): AscentStripPlanner.Plan<P>? {
         val pages = reader.pagesOf(page) ?: return null
-        val pageKeys = HashMap<P, String>()
-        val pageImages = HashMap<P, ByteArray>()
         return AscentStripPlanner.plan(
             pages = pages,
             currentPage = page,
             currentImage = image,
             keyOf = { itemPage, itemImage ->
                 reader.pageKey(itemPage, itemImage, sourceLanguage, targetLanguage)
-                    .also { pageKeys[itemPage] = it; pageImages[itemPage] = itemImage }
             },
             readPage = { itemPage ->
-                reader.readPage(itemPage)?.also { pageImages[itemPage] = it }
+                reader.readPage(itemPage)
             },
             isManyScreensTall = reader::isManyScreensTall,
         )

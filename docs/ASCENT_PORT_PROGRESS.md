@@ -380,3 +380,8 @@ Added \`AscentShinpoTranslatorAdapter\` implementing the original PageTranslator
 The adapter sends OCR to an injected Ascent recognizer, sends only each recognized text string to an injected Shinpo text-translation callback, then gives the translated Ascent regions to the Ascent renderer. Image decoding/encoding are injected so page format and output quality remain host-controlled.
 
 The adapter does not import, edit, or duplicate any provider implementation. The actual \`TextTranslator\` function reference is supplied at construction. The OCR callback still needs the concrete \`woh/znh/b2k\` engine; it is not replaced with Shinpo's old OCR.
+
+
+## PageTranslation lifecycle state correction
+
+Recorded the current Reader page in \`onPageShown\` so ahead translation can resolve the active chapter's page list, and clear that reference on reader close. Removed temporary maps that were no longer required by the strip planner callback.
