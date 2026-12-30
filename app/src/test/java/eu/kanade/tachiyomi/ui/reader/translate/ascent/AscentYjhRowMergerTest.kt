@@ -19,7 +19,7 @@ class AscentYjhRowMergerTest {
     fun joinsAnUnpunctuatedLooseRowBelowItsBalloonAndRetainsSourceMetadata() {
         val balloon = row(
             text = "Hello",
-            bounds = Rect(10, 45, 90, 75),
+            bounds = Rect(10, 10, 90, 40),
             region = Rect(0, 0, 100, 100),
             childRects = listOf(Rect(15, 15, 85, 35)),
             rowHeight = 30,
@@ -93,7 +93,7 @@ class AscentYjhRowMergerTest {
     fun doesNotJoinRowsWhenUpperRowEndsWithSourceSentencePunctuation() {
         val balloon = row(
             text = "Hello",
-            bounds = Rect(10, 10, 90, 40),
+            bounds = Rect(10, 45, 90, 75),
             confidence = 0.7f,
             region = Rect(0, 0, 100, 100),
             rowHeight = 30,
