@@ -7,6 +7,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -257,40 +258,47 @@ internal class AscentPageTranslationEngine<P : Any>(
             fetching.remove(key)?.cancel()
         }
         if (firstMissing !in pages.indices) return
+
         val toAsk = AscentAheadFetches.toAsk(
             keys = ids,
             firstUnreadyIndex = firstMissing,
-            isComplete = { index -> reader.isReady(pages[index]) && reader.hasStream(pages[index]) },
+            isComplete = { index ->
+                reader.isReady(pages[index]) && reader.hasStream(pages[index])
+            },
             isFetching = { key -> fetching[key]?.isActive == true },
         )
+
         for (index in toAsk) {
             val page = pages[index]
             val key = ids[index]
-            val job = workerScope.launch {
+            val job = workerScope.launch(start = CoroutineStart.LAZY) {
                 try {
                     reader.loadAhead(page)
                     reader.awaitReady(page)
                     lookAhead()
                 } finally {
-                    fetching.remove(key)
+                    fetching.remove(key, coroutineContext[Job])
                 }
             }
-            fetching[key] = job
+            fetching.put(key, job)?.cancel()
+            job.start()
         }
     }
 
     private fun watchArrival(page: P) {
         val key = reader.pageId(page)
         if (fetching[key]?.isActive == true) return
-        val job = workerScope.launch {
+
+        val job = workerScope.launch(start = CoroutineStart.LAZY) {
             try {
                 reader.awaitReady(page)
                 lookAhead()
             } finally {
-                fetching.remove(key)
+                fetching.remove(key, coroutineContext[Job])
             }
         }
-        fetching[key] = job
+        fetching.put(key, job)?.cancel()
+        job.start()
     }
 
     private suspend fun translateInTurn(

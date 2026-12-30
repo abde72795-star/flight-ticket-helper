@@ -413,3 +413,11 @@ Added \`AscentPaddlePageOcrEngine\`, composing the existing Ascent detector, sou
 - runs quick/full ONNX recognition and returns text, confidence, crop region and page-space quadrilateral.
 
 The h2k contour and b2k perspective crop bodies are still explicit injectable dependencies because those source helper bodies are not present in the available diagnostic tree. The composition layer does not replace them with approximate contour/crop code.
+
+
+## Ahead-fetch registration race correction
+
+Changed ahead-fetch and readiness-watch jobs to \`CoroutineStart.LAZY\`, register them in the keyed job map first, then start them. Completion now uses conditional \`ConcurrentHashMap.remove(key, currentJob)\`, so:
+- a job cannot complete before its registry entry exists;
+- an old job cannot remove a newer job registered under the same page ID;
+- cancelling stale-window entries remains idempotent.
