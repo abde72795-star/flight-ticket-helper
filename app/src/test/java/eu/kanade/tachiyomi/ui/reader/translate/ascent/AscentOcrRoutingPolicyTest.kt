@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test
 class AscentOcrRoutingPolicyTest {
 
     @Test
-    fun `force paddle auto language and unavailable mlkit select paddle first`() {
+    fun testForcePaddleAutoLanguageAndUnavailableMlkitSelectPaddleFirst() {
         AscentOcrRoutingPolicy.initialEngine(
             language = Language.LATIN,
             forcePaddle = true,
@@ -46,7 +46,7 @@ class AscentOcrRoutingPolicyTest {
     }
 
     @Test
-    fun `mode gates and mlkit first preference follow the source branch order`() {
+    fun testModeGatesAndMlkitFirstPreferenceFollowTheSourceBranchOrder() {
         AscentOcrRoutingPolicy.initialEngine(
             language = Language.LATIN,
             forcePaddle = false,
@@ -82,7 +82,7 @@ class AscentOcrRoutingPolicyTest {
     }
 
     @Test
-    fun `special read may select paddle before allowed mlkit`() {
+    fun testSpecialReadMaySelectPaddleBeforeAllowedMlkit() {
         AscentOcrRoutingPolicy.initialEngine(
             language = Language.LATIN,
             forcePaddle = false,
@@ -96,7 +96,7 @@ class AscentOcrRoutingPolicyTest {
     }
 
     @Test
-    fun `first mlkit attempt propagates only a closed recognizer`() {
+    fun testFirstMlkitAttemptPropagatesOnlyAClosedRecognizer() {
         AscentOcrRoutingPolicy.initialFailureAction(recogniserClosed = true) shouldBe
             InitialFailureAction.PROPAGATE_CLOSED
         AscentOcrRoutingPolicy.initialFailureAction(recogniserClosed = false) shouldBe
@@ -104,7 +104,7 @@ class AscentOcrRoutingPolicyTest {
     }
 
     @Test
-    fun `fallback mlkit failure propagates ordinary and closed errors`() {
+    fun testFallbackMlkitFailurePropagatesOrdinaryAndClosedErrors() {
         AscentOcrRoutingPolicy.fallbackFailureAction(
             recogniserClosed = true,
             mlKitGone = false,
@@ -123,7 +123,7 @@ class AscentOcrRoutingPolicyTest {
     }
 
     @Test
-    fun `mlkit gone continues to paddle status routing`() {
+    fun testMlkitGoneContinuesToPaddleStatusRouting() {
         AscentOcrRoutingPolicy.fallbackFailureAction(
             recogniserClosed = false,
             mlKitGone = true,
@@ -134,7 +134,7 @@ class AscentOcrRoutingPolicyTest {
     }
 
     @Test
-    fun `optional module needs a timestamp older than strictly two minutes`() {
+    fun testOptionalModuleNeedsATimestampOlderThanStrictlyTwoMinutes() {
         val last = 100_000L
         AscentOcrRoutingPolicy.fallbackFailureAction(
             recogniserClosed = false,
@@ -162,7 +162,7 @@ class AscentOcrRoutingPolicyTest {
     }
 
     @Test
-    fun `opaque source availability ordinal is not converted to a guessed enum`() {
+    fun testOpaqueSourceAvailabilityOrdinalIsNotConvertedToAGuessedEnum() {
         AscentOcrRoutingPolicy.requiresPaddleAttempt(0) shouldBe true
         AscentOcrRoutingPolicy.requiresPaddleAttempt(1) shouldBe false
         AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(Language.AUTO, 1) shouldBe false

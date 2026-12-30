@@ -15,7 +15,7 @@ import java.io.ByteArrayOutputStream
 class AscentDecodeImageStoreTest {
 
     @Test
-    fun `store generates nonzero identifiers and reports image metadata`() {
+    fun testStoreGeneratesNonzeroIdentifiersAndReportsImageMetadata() {
         val store = storeWithIds(17L)
         val inserted = store.insert(encodedPage())
 
@@ -29,7 +29,7 @@ class AscentDecodeImageStoreTest {
     }
 
     @Test
-    fun `LRU registry evicts the least recently accessed image at eight entries`() {
+    fun testLRURegistryEvictsTheLeastRecentlyAccessedImageAtEightEntries() {
         var nextId = 100L
         val store = AscentDecodeImageStore(
             imageInspector = { AscentDecodeImageStore.ImageDimensions(20, 30) },
@@ -40,7 +40,7 @@ class AscentDecodeImageStoreTest {
         }
 
         store.contains(ids[0]) shouldBe true
-        store.decode(ids[0], sampleSize = 1) is AscentDecodeImageStore.DecodeResult.Failure shouldBe true
+        (store.decode(ids[0], sampleSize = 1) is AscentDecodeImageStore.DecodeResult.Failure) shouldBe true
         val ninth = (store.insert(byteArrayOf(9)) as AscentDecodeImageStore.InsertResult.Stored).image.id
 
         store.entryCount() shouldBe 8
@@ -51,7 +51,7 @@ class AscentDecodeImageStoreTest {
     }
 
     @Test
-    fun `release removes the encoded bytes and is idempotent`() {
+    fun testReleaseRemovesTheEncodedBytesAndIsIdempotent() {
         val store = storeWithIds(7L)
         val inserted = (store.insert(encodedPage()) as AscentDecodeImageStore.InsertResult.Stored).image
 
@@ -64,7 +64,7 @@ class AscentDecodeImageStoreTest {
     }
 
     @Test
-    fun `complete image decode returns ARGB pixels and respects sample size clamp`() {
+    fun testCompleteImageDecodeReturnsARGBPixelsAndRespectsSampleSizeClamp() {
         val store = storeWithIds(8L)
         val image = (store.insert(encodedPage()) as AscentDecodeImageStore.InsertResult.Stored).image
 
@@ -79,7 +79,7 @@ class AscentDecodeImageStoreTest {
     }
 
     @Test
-    fun `region decode clips the requested rectangle to image bounds`() {
+    fun testRegionDecodeClipsTheRequestedRectangleToImageBounds() {
         val store = storeWithIds(9L)
         val image = (store.insert(encodedPage()) as AscentDecodeImageStore.InsertResult.Stored).image
 
@@ -93,7 +93,7 @@ class AscentDecodeImageStoreTest {
     }
 
     @Test
-    fun `empty and missing regions return their source status codes`() {
+    fun testEmptyAndMissingRegionsReturnTheirSourceStatusCodes() {
         val store = storeWithIds(10L)
         val image = (store.insert(encodedPage()) as AscentDecodeImageStore.InsertResult.Stored).image
 
@@ -106,7 +106,7 @@ class AscentDecodeImageStoreTest {
     }
 
     @Test
-    fun `source limits remain separate from slice and image processing limits`() {
+    fun testSourceLimitsRemainSeparateFromSliceAndImageProcessingLimits() {
         AscentDecodeImageStore.MAX_INPUT_BYTES shouldBe 32 * 1024 * 1024
         AscentDecodeImageStore.MAX_ENTRIES shouldBe 8
         AscentDecodeImageStore.MAX_TOTAL_BYTES shouldBe 96L * 1024L * 1024L

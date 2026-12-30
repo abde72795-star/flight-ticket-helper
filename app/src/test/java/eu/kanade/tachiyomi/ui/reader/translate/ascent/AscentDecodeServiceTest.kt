@@ -16,7 +16,7 @@ import java.io.ByteArrayOutputStream
 class AscentDecodeServiceTest {
 
     @Test
-    fun `binder tx1 tx2 and tx3 preserve shared memory protocol`() {
+    fun testBinderTx1Tx2AndTx3PreserveSharedMemoryProtocol() {
         val controller = Robolectric.buildService(AscentDecodeService::class.java).create()
         val service = controller.get()
         val binder = service.onBind(Intent())
@@ -45,7 +45,7 @@ class AscentDecodeServiceTest {
     }
 
     @Test
-    fun `binder can decode a clipped region and reject invalid regions`() {
+    fun testBinderCanDecodeAClippedRegionAndRejectInvalidRegions() {
         val controller = Robolectric.buildService(AscentDecodeService::class.java).create()
         val client = AscentDecodeBinderClient(controller.get().onBind(Intent()))
         val stored = client.storeImage(encodedPage())

@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 class AscentOcrModelRegistryTest {
 
     @Test
-    fun `model registry contains detector quick and each source recognizer artifact`() {
+    fun testModelRegistryContainsDetectorQuickAndEachSourceRecognizerArtifact() {
         AscentOcrModelRegistry.allFiles.size shouldBe 23
         AscentOcrModelRegistry.detector.fileName shouldBe "det.onnx"
         AscentOcrModelRegistry.quick.model.fileName shouldBe "quick.onnx"
@@ -14,7 +14,7 @@ class AscentOcrModelRegistryTest {
     }
 
     @Test
-    fun `Chinese and Japanese use the same Han descriptor from source map`() {
+    fun testChineseAndJapaneseUseTheSameHanDescriptorFromSourceMap() {
         AscentOcrModelRegistry.recognizer(AscentOcrModelRegistry.Language.CHINESE) shouldBe
             AscentOcrModelRegistry.han
         AscentOcrModelRegistry.recognizer(AscentOcrModelRegistry.Language.JAPANESE) shouldBe
@@ -23,13 +23,13 @@ class AscentOcrModelRegistryTest {
     }
 
     @Test
-    fun `Arabic source descriptor preserves reverse output flag`() {
+    fun testArabicSourceDescriptorPreservesReverseOutputFlag() {
         AscentOcrModelRegistry.arabic.reverseOutput shouldBe true
         AscentOcrModelRegistry.latin.reverseOutput shouldBe false
     }
 
     @Test
-    fun `all model files have exact length hashes and immutable revision urls`() {
+    fun testAllModelFilesHaveExactLengthHashesAndImmutableRevisionUrls() {
         AscentOcrModelRegistry.allFiles.forEach { file ->
             file.expectedBytes > 0L shouldBe true
             file.sha256.length shouldBe 64
@@ -42,7 +42,7 @@ class AscentOcrModelRegistryTest {
     }
 
     @Test
-    fun `source pinned detector and language model identities remain fixed`() {
+    fun testSourcePinnedDetectorAndLanguageModelIdentitiesRemainFixed() {
         AscentOcrModelRegistry.detector.expectedBytes shouldBe 0x1B2B6EL
         AscentOcrModelRegistry.detector.sha256 shouldBe
             "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8"
