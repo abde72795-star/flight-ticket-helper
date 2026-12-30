@@ -237,8 +237,8 @@ internal object AscentGbcBackgroundRestorer {
     }
 
     /**
-     * Counts the source's enclosed, unfilled pixels: inside the lettering zone, not exterior,
-     * and not already part of the stroke mask.
+     * Counts the source's still-unfilled exterior-reachable pixels: inside zArr2, marked
+     * exterior by the flood fill, and not already part of the stroke mask.
      */
     internal fun sourceEnclosedLetterPixelCount(
         strokes: BooleanArray,
@@ -248,7 +248,7 @@ internal object AscentGbcBackgroundRestorer {
         require(strokes.size == letteringZone.size && letteringZone.size == exterior.size)
         var count = 0
         for (index in strokes.indices) {
-            if (letteringZone[index] && !exterior[index] && !strokes[index]) count++
+            if (letteringZone[index] && exterior[index] && !strokes[index]) count++
         }
         return count
     }
