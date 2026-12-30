@@ -29,9 +29,13 @@ internal fun interface AscentA5pLongPageBatcher {
         val moreAbove: Boolean,
         val moreBelow: Boolean,
         val progress: AscentPageTranslator.Progress?,
+        /** Encoded pages beyond the last page represented in [slices], for m262o continuation. */
+        val nextKeys: List<String> = emptyList(),
+        val nextImages: List<ByteArray> = emptyList(),
     ) {
         init {
             require(slices.size == images.size)
+            require(nextKeys.size == nextImages.size)
         }
     }
 }
@@ -204,6 +208,11 @@ internal class AscentA5pLongPageProcessor(
                             it.pageIndex < encodedPages.lastIndex
                     } ?: false,
                     progress = progress,
+                    // m262o receives the continuation after its current strip window separately.
+                    // Keep the exact page order and encoded bytes; m262o applies its own window
+                    // and pixel-budget decisions before recursively extending the request.
+                    nextKeys = pageKeys.drop((decodedSlices.lastOrNull()?.pageIndex ?: currentPageIndex) + 1),
+                    nextImages = encodedPages.drop((decodedSlices.lastOrNull()?.pageIndex ?: currentPageIndex) + 1),
                 )
 
                 val translated = batcher.translate(request) ?: continue
@@ -216,7 +225,19 @@ internal class AscentA5pLongPageProcessor(
                         val descriptorIndex = decodedSlices.indexOfFirst {
                             it.geometry.key == sliceKey
                         }
-                        if (descriptorIndex < 0) return@forEach
+                        if (descriptorIndex < 0) {
+                            // m262o may return a completed continuation page that was supplied
+                            // through nextKeys/nextImages rather than the current slice window.
+                            if (sliceKey in request.nextKeys) {
+                                val nextIndex = pageKeys.indexOf(sliceKey)
+                                if (nextIndex > currentPageIndex) {
+                                    val neighborBytes = AscentA5pBitmapCodec.encodeJpeg92(translatedBitmap)
+                                    neighborPages[sliceKey] = neighborBytes
+                                    onNeighborTranslated(sliceKey, neighborBytes)
+                                }
+                            }
+                            return@forEach
+                        }
                         val descriptor = decodedSlices[descriptorIndex]
                         val slice = descriptor.geometry
 
