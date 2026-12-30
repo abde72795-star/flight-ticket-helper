@@ -86,7 +86,6 @@ class AscentPaddleRunnerAdapterTest {
         val regions = adapter.recognize(
             image = byteArrayOf(1),
             language = AscentOcrModelRegistry.Language.LATIN,
-            sourceSwitchOrdinal = 0,
         )
         regions?.size shouldBe 1
         regions?.single()?.sourceText shouldBe "A"
@@ -110,7 +109,6 @@ class AscentPaddleRunnerAdapterTest {
         adapter.recognize(
             image = byteArrayOf(1),
             language = AscentOcrModelRegistry.Language.LATIN,
-            sourceSwitchOrdinal = 0,
         ) shouldBe null
     }
 }
