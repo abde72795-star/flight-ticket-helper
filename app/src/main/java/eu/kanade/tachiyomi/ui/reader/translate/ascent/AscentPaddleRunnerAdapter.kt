@@ -25,13 +25,13 @@ internal class AscentPaddleRunnerAdapter(
         image: ByteArray,
         language: AscentOcrModelRegistry.Language,
     ): List<AscentPageOcr.Region>? {
-        val recognizer = recognizerForLanguage(language) ?: return null
         val bitmap = imageCodec.decode(image) ?: return null
         try {
-            // Source h1n format + alpha sampling runs before OCR detection.
+            // Source h1n format + alpha sampling runs before selecting an OCR model or detector.
             // The encoded format check avoids treating every ARGB bitmap as a transparent page.
             if (AscentTransparentImageFilter.shouldSkip(image, bitmap)) return emptyList()
 
+            val recognizer = recognizerForLanguage(language) ?: return null
             val width = bitmap.width
             val height = bitmap.height
             if (width <= 0 || height <= 0) return null
