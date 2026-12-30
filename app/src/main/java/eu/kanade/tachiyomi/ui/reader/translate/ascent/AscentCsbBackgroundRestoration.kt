@@ -173,7 +173,9 @@ internal class AscentGbcCsbBackgroundRestorer(
         val originalRepairBounds = Rect(repairBounds)
         val runExpansion = state.lineScale * RUN_RECT_EXPANSION
         val runRects = if (state.buildRunRectangles) {
-            paddedRects.map { rect ->
+            // csb.l iterates the page-offset-adjusted source Rect list (v11), not
+            // the separately padded Rect list (v6). Padding is used by qrb/srb later.
+            shiftedRects.map { rect ->
                 var top = rect.top
                 var bottom = rect.bottom
                 val left = max(rect.left, scanBounds.left)
