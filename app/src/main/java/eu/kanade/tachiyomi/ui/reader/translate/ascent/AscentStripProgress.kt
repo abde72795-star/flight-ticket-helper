@@ -16,16 +16,16 @@ internal class AscentStripProgress(
     private val pageId: () -> String,
     private val storePartial: (key: String, image: ByteArray) -> Unit,
     private val onPageStale: (pageId: String) -> Unit,
-) {
+) : AscentPageTranslator.Progress {
 
     private var gaveWay = false
 
-    fun readingAt(): Float {
+    override fun readingAt(): Float {
         if (ahead) return AHEAD_READING_POSITION
         return runCatching { onScreen?.invoke()?.getOrNull(0) }.getOrNull() ?: 0f
     }
 
-    fun wanted(part: Float): Boolean {
+    override fun wanted(part: Float): Boolean {
         if (!isActive()) return false
         next.set(part)
         if (turns.nearerWaits(howFar())) {
@@ -35,7 +35,7 @@ internal class AscentStripProgress(
         return true
     }
 
-    fun soFar(key: String, image: ByteArray) {
+    override fun soFar(key: String, image: ByteArray) {
         storePartial(key, image)
         if (!ahead) onPageStale(pageId())
     }
