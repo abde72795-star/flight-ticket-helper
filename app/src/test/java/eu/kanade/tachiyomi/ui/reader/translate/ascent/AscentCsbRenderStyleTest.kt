@@ -72,8 +72,8 @@ class AscentCsbRenderStyleTest {
         AscentCsbRenderStyle.isTooNarrow(widthPx = 44.9f, textSizePx = 10f) shouldBe true
         AscentCsbRenderStyle.isTooNarrow(widthPx = 45f, textSizePx = 10f) shouldBe false
 
-        abs(AscentCsbRenderStyle.outlineWidthPx(20f, isArt = true, isSmall = false) - 4.4f) < 0.0001f shouldBe true
-        abs(AscentCsbRenderStyle.outlineWidthPx(20f, isArt = false, isSmall = true) - 3.2f) < 0.0001f shouldBe true
+        (abs(AscentCsbRenderStyle.outlineWidthPx(20f, isArt = true, isSmall = false) - 4.4f) < 0.0001f) shouldBe true
+        (abs(AscentCsbRenderStyle.outlineWidthPx(20f, isArt = false, isSmall = true) - 3.2f) < 0.0001f) shouldBe true
         AscentCsbRenderStyle.outlineWidthPx(20f, isArt = false, isSmall = false) shouldBe 2f
     }
 
