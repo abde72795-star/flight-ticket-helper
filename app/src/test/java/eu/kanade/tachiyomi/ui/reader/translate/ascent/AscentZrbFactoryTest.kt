@@ -51,7 +51,8 @@ class AscentZrbFactoryTest {
         assertEquals(sourceRect, result.layoutRect())
 
         // The source holds independent Rect/scanline data in zrb and q1.
-        sourceRect.set(0, 0, 1, 1)
+        source.b.set(0, 0, 1, 1)
+        source.s?.set(0, 0, 2, 2)
         run[0] = -1
         assertEquals(Rect(21, 22, 81, 82), zrb.e)
         assertArrayEquals(intArrayOf(42, 13, 72), zrb.b.single())
