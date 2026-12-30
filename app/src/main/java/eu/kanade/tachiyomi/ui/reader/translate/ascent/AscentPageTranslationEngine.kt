@@ -583,7 +583,7 @@ internal class AscentPageTranslationEngine<P : Any>(
         storePartial = { key, image ->
             synchronized(partialLock) { partialCache.put(key, image) }
         },
-        onPageStale = reader::onPageStale,
+        onPageStale = { pageId -> reader.onPagesStale(setOf(pageId)) },
     )
 
     private fun fitCachesToPhone() {
