@@ -43,9 +43,9 @@ permissions:
   actions: read
 
 concurrency:
-  # Give every pushed revision its own group: GitHub otherwise replaces older pending runs.
-  group: shinpo-final-ocr-inpaint-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep compile/test gates for every commit; later pushes must not cancel earlier runs.
+  group: shinpo-final-ocr-inpaint-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   validate-and-build:

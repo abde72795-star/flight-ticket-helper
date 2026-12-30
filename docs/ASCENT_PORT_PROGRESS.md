@@ -92,11 +92,11 @@ The dimension parser a5p.n() is not claimed complete here: its PNG/JPEG paths an
 
 ## Build workflow correction
 
-The requested baseline run \`52433512628\` was produced by \`translation-branch-build.yml\`, not generic \`build_push.yml\`. The isolated branch is now included in that exact workflow's branch filters and removed from the generic CI filter to avoid duplicate competing builds. This workflow formats inherited source with \`spotlessApply\`, checks it, compiles, tests and packages the preview APK.
+The requested baseline run `52433512628` was produced by `translation-branch-build.yml`, not generic `build_push.yml`. The isolated branch is now included in that exact workflow's branch filters and removed from the generic CI filter to avoid duplicate competing builds. This workflow formats inherited source with `spotlessApply`, checks it, compiles, tests and packages the preview APK.
 
 ## p4p close semantics correction
 
-A second review of the actual \`p4p.close()\` Smali showed that the region decoder is recycled but not nulled/guarded; a subsequent decode attempts region decoding, catches the recycled-decoder failure, and can still use the full-image fallback. The Kotlin port therefore no longer rejects every post-close request. The regression test verifies the source-compatible full-image fallback after close.
+A second review of the actual `p4p.close()` Smali showed that the region decoder is recycled but not nulled/guarded; a subsequent decode attempts region decoding, catches the recycled-decoder failure, and can still use the full-image fallback. The Kotlin port therefore no longer rejects every post-close request. The regression test verifies the source-compatible full-image fallback after close.
 
 ## Test-source syntax correction
 
@@ -105,25 +105,25 @@ The first generated test draft escaped Kotlin backtick identifiers instead of em
 
 ## Fifth faithful Kotlin port: reading priority and strip progress
 
-Added \`AscentTurns\`, \`AscentScreenDistance\`, and \`AscentStripProgress\`, with tests.
+Added `AscentTurns`, `AscentScreenDistance`, and `AscentStripProgress`, with tests.
 
-- \`AscentTurns\` ports the source ReentrantLock/Condition priority gate: minimum reading distance wins; waiters re-evaluate every 250 ms; inactive waiters remove themselves and signal the queue.
-- \`AscentScreenDistance\` ports the asymmetric page/screen distance formulas and 10,000-half-step cap.
-- \`AscentStripProgress\` ports \`readingAt\`, \`wanted\`, and \`soFar\`: the \`-2.0f\` lookahead sentinel, updating the requested next position, yielding to nearer readers, storing partial bytes through an injected cache callback, and invalidating the owner page only for non-lookahead work.
+- `AscentTurns` ports the source ReentrantLock/Condition priority gate: minimum reading distance wins; waiters re-evaluate every 250 ms; inactive waiters remove themselves and signal the queue.
+- `AscentScreenDistance` ports the asymmetric page/screen distance formulas and 10,000-half-step cap.
+- `AscentStripProgress` ports `readingAt`, `wanted`, and `soFar`: the `-2.0f` lookahead sentinel, updating the requested next position, yielding to nearer readers, storing partial bytes through an injected cache callback, and invalidating the owner page only for non-lookahead work.
 
 These primitives are not yet wired to ReaderViewModel. They become the exact building blocks for the remaining PageTranslation lifecycle and PageTranslator adapter.
 
 
 ## Sixth faithful Kotlin port: PageTranslation.strip group planner
 
-Added \`AscentStripPlanner\` and boundary/continuity tests, mapped directly from the \`PageTranslation.strip()\` body.
+Added `AscentStripPlanner` and boundary/continuity tests, mapped directly from the `PageTranslation.strip()` body.
 
 The planner preserves:
 - Chapter groups of four pages, with one context page on each side.
 - Identity lookup of the current ReaderPage.
 - Contiguous-ready expansion left and right from the requested page; a missing page stops expansion in that direction.
 - The source's minimum-two-image gate, with the tall-page exception.
-- Exact \`want\`, \`coreFrom\`, \`coreTo\`, \`moreAbove\`, and \`moreBelow\` calculations passed to \`translateStrip\`.
+- Exact `want`, `coreFrom`, `coreTo`, `moreAbove`, and `moreBelow` calculations passed to `translateStrip`.
 - Up to eight additional follow-up pages, only when the initial right-side context is fully contiguous.
 
 Key creation is injected as a callback until the exact Shinpo page identity/delimiter adapter is connected; the planner does not invent a cache-key format.
@@ -131,9 +131,9 @@ Key creation is injected as a callback until the exact Shinpo page identity/deli
 
 ## Seventh faithful Kotlin port: a9i original model registry
 
-Added \`AscentOcrModelRegistry.kt\` with a source-complete registry based on the exact \`a9i.<clinit>()\` body. It includes the detector, all ten recognizer families and their dictionaries, plus the Quick model and dictionary:
+Added `AscentOcrModelRegistry.kt` with a source-complete registry based on the exact `a9i.<clinit>()` body. It includes the detector, all ten recognizer families and their dictionaries, plus the Quick model and dictionary:
 - 23 original model files, each with exact filename, expected byte size, immutable revision URL and SHA-256.
-- Arabic recognizer retains the source \`reverseOutput=true\` flag.
+- Arabic recognizer retains the source `reverseOutput=true` flag.
 - The source language map maps both Chinese and Japanese to the same Han recognizer descriptor; AUTO is not a recognizer entry and must be resolved by the OCR route before lookup.
 - Sizes remain hex literals from Smali, avoiding lossy transcription.
 
@@ -142,16 +142,16 @@ Unit tests assert the file count, pinned URLs, SHA-256 shape, unique filenames, 
 
 ## Eighth faithful Kotlin port: n9i session lifecycle and device profile
 
-Added \`AscentPaddleEngineManager.kt\` and unit tests from the actual n9i Smali methods \`b()\`, \`j()\`, \`h()\`, and \`onTrimMemory()\`:
+Added `AscentPaddleEngineManager.kt` and unit tests from the actual n9i Smali methods `b()`, `j()`, `h()`, and `onTrimMemory()`:
 - Reuses a matching session and promotes it to most-recently-used.
 - Closes the old session for the same script when its model/profile key changes.
 - Keeps at most two sessions and closes the oldest first.
 - Normal initialization failures use per-key exponential backoff: 30 seconds initially, doubling to 600 seconds.
-- ONNX Runtime \`LinkageError\` marks the runtime unavailable for the process and prevents repeat initialization attempts.
-- Device profile: weak tier is 32-bit or total memory below 5 GiB; default pixel budget 700,000 vs 2,000,000; \`block\` defaults off on weak devices and on otherwise; \`spin\` defaults on. Source property overrides and device-derived lines/threads are passed explicitly.
+- ONNX Runtime `LinkageError` marks the runtime unavailable for the process and prevents repeat initialization attempts.
+- Device profile: weak tier is 32-bit or total memory below 5 GiB; default pixel budget 700,000 vs 2,000,000; `block` defaults off on weak devices and on otherwise; `spin` defaults on. Source property overrides and device-derived lines/threads are passed explicitly.
 - Memory release thresholds mirror the source: trim >=40, level 15, or level 10 after more than 30 seconds idle; low-memory callback releases too.
 
-The factory remains injected because Ascent's concrete \`b2k\`/ONNX session creation and \`u9i\` model-file verification are separate source components. This port does not claim the real ONNX session factory or model downloader has been migrated.
+The factory remains injected because Ascent's concrete `b2k`/ONNX session creation and `u9i` model-file verification are separate source components. This port does not claim the real ONNX session factory or model downloader has been migrated.
 
 
 ## Registry/session test-source correction
@@ -161,7 +161,7 @@ Moved the SHA-256 pattern initialization before the model descriptors so descrip
 
 ## Ninth faithful Kotlin port: DecodeService encoded-image store
 
-Added \`AscentDecodeImageStore.kt\` and Robolectric tests from DecodeService TX1/TX2/TX3 and its \`xq6\` entry behavior:
+Added `AscentDecodeImageStore.kt` and Robolectric tests from DecodeService TX1/TX2/TX3 and its `xq6` entry behavior:
 - Validates encoded payload size up to 32 MiB and checks decoded bounds before registration.
 - Generates non-zero random 64-bit image IDs.
 - Access-ordered LRU: at most 8 entries and 96 MiB combined encoded bytes; eviction closes the per-image decoder and adjusts accounting.
@@ -180,12 +180,12 @@ Separated invalid/out-of-bounds regions and unavailable region decoders (wire st
 ## Tenth faithful Kotlin port: DecodeService Binder and SharedMemory IPC
 
 Added:
-- \`AscentDecodeService\`: non-exported Android Service implementing the source Binder transaction IDs (1=store, 2=decode, 3=release).
-- \`AscentDecodeBinderClient\`: SharedMemory input/output mapping, protected read-only descriptors, exact TX1/TX2/TX3 parcel field order, and ARGB_8888 reconstruction.
+- `AscentDecodeService`: non-exported Android Service implementing the source Binder transaction IDs (1=store, 2=decode, 3=release).
+- `AscentDecodeBinderClient`: SharedMemory input/output mapping, protected read-only descriptors, exact TX1/TX2/TX3 parcel field order, and ARGB_8888 reconstruction.
 - Manifest registration as an internal service.
 - Robolectric tests covering full-image and region transactions, output pixels, release and missing-id status.
 
-The service uses the already ported DecodeService image store; p4p remains a separate decoder. The client is a synchronous Binder transport and must be called from an IO dispatcher. Reader lifecycle binding and replacement of the original Ascent-side \`opc/adi\` call sites are not yet wired.
+The service uses the already ported DecodeService image store; p4p remains a separate decoder. The client is a synchronous Binder transport and must be called from an IO dispatcher. Reader lifecycle binding and replacement of the original Ascent-side `opc/adi` call sites are not yet wired.
 
 
 ## Binder client resource correction
@@ -195,10 +195,10 @@ The transaction client now recycles every reply Parcel after parsing, including 
 
 ## Eleventh faithful Kotlin port: znh OCR route policy
 
-Added \`AscentOcrRoutingPolicy.kt\` and tests from the znh Smali state machine:
-- Initial ML Kit/Paddle selection preserves the force-Paddle/AUTO/global-unavailable gates, the mode permission/force predicates, the special-read Paddle preference, and the \`mlkit=first\` property.
-- First ML Kit failure propagates \`RecogniserClosed\`; other failures continue toward Paddle, while the caller separately decides whether the optional module should set the global unavailable flag.
-- The fallback ML Kit attempt propagates closed sessions and ordinary errors; \`MlKitGone\` routes to Paddle status; optional-module errors route onward only if the per-language failure timestamp is strictly older than 120,000 ms.
+Added `AscentOcrRoutingPolicy.kt` and tests from the znh Smali state machine:
+- Initial ML Kit/Paddle selection preserves the force-Paddle/AUTO/global-unavailable gates, the mode permission/force predicates, the special-read Paddle preference, and the `mlkit=first` property.
+- First ML Kit failure propagates `RecogniserClosed`; other failures continue toward Paddle, while the caller separately decides whether the optional module should set the global unavailable flag.
+- The fallback ML Kit attempt propagates closed sessions and ordinary errors; `MlKitGone` routes to Paddle status; optional-module errors route onward only if the per-language failure timestamp is strictly older than 120,000 ms.
 - The obfuscated n9i readiness enum is not present as a standalone class in the diagnostic tree. Its ordinal switch remains opaque in this policy; no guessed human-readable enum names are assigned.
 
 The route policy is not yet wired into the main woh coroutine. Mode predicates are supplied by the adapter because the actual z3l enum class file was omitted from this source snapshot.
