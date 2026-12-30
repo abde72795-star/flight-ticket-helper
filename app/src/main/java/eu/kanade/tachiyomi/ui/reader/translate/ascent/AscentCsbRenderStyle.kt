@@ -106,6 +106,6 @@ internal object AscentCsbRenderStyle {
     private fun green(color: Int): Int = (color ushr 8) and 0xff
     private fun blue(color: Int): Int = color and 0xff
 
-    private const val BLACK = 0xff000000.toInt()
-    private const val WHITE = 0xffffffff.toInt()
+    private const val BLACK = -0x1000000
+    private const val WHITE = -1
 }
