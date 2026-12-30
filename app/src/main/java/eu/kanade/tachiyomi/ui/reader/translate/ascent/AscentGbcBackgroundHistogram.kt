@@ -3,10 +3,11 @@ package eu.kanade.tachiyomi.ui.reader.translate.ascent
 import android.graphics.Color
 
 /**
- * Kotlin port of hac.m22092a..m22097f, called from the original gbc.m21274f path.
+ * Experimental reconstruction of the missing hac helper referenced by gbc.f.
  *
- * This keeps Ascent's RGB-distance and Otsu split separate from the nearby-colour clustering
- * in AscentGbcMaskOps: the source uses both algorithms for different decisions.
+ * The hac.smali body is not present in the available diagnostic DEX tree. This implementation
+ * is retained for research comparison only and is intentionally NOT called by
+ * AscentGbcBackgroundRestorer until its method bodies are recovered and verified.
  */
 internal object AscentGbcBackgroundHistogram {
 
