@@ -42,9 +42,9 @@ class AscentA5pSliceSupportTest {
 
     @Test
     fun neighbourSliceRequiresMatchingPageWidthAndChoosesItsLastOrFirstSlice() {
-        val dimensions = AscentImageDimensions.Dimensions(80, 400)
+        val dimensions = AscentImageDimensions.Dimensions(80, 600)
         val map = mapOf(
-            0 to AscentImageDimensions.Dimensions(80, 400),
+            0 to AscentImageDimensions.Dimensions(80, 600),
             1 to AscentImageDimensions.Dimensions(100, 400),
         )
 
@@ -163,7 +163,7 @@ class AscentA5pSliceSupportTest {
 
     @Test
     fun buildWindowSlicesAddsNeighbouringSlicesAtRangeBoundaries() {
-        val current = AscentImageDimensions.Dimensions(80, 400)
+        val current = AscentImageDimensions.Dimensions(80, 600)
         val pageDims = mapOf(
             0 to current,
             1 to current,

@@ -123,7 +123,8 @@ internal object AscentA5pWindowPolicy {
      * t3l.c(baseBudget, expandedBudget, currentBytes, neighbourBytes).
      *
      * Expand the working budget only when the current allocation is positive and within the
-     * base budget, and adding the neighbour exceeds base but stays within the expanded ceiling.
+     * base budget, and adding the neighbour exceeds base but stays strictly below the expanded
+     * ceiling. The expanded limit itself is reserved as the fallback ceiling, not an allocation.
      */
     fun chooseWorkingBudget(
         baseBudgetBytes: Long,
@@ -146,7 +147,7 @@ internal object AscentA5pWindowPolicy {
 
         return if (
             combined > baseBudgetBytes &&
-            combined <= expandedBudgetBytes
+            combined < expandedBudgetBytes
         ) {
             combined
         } else {

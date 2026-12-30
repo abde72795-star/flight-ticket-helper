@@ -297,7 +297,8 @@ class AscentZnhOcrRouterTest {
             ),
         ) shouldBe emptyList()
 
-        mlKit.calls shouldBe 2
+        // forcePaddle skips the first ML Kit route and reaches one fallback ML Kit call.
+        mlKit.calls shouldBe 1
         paddle.calls shouldBe 0
         deferredCalls shouldBe 1
     }

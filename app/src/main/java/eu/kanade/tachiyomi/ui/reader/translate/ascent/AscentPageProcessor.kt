@@ -124,7 +124,9 @@ internal object AscentImageDimensions {
                 val b22 = unsigned(bytes[22])
                 val b23 = unsigned(bytes[23])
                 val b24 = unsigned(bytes[24])
-                width = (unsigned(bytes[20]) or ((b21 and 0x3f) shl 8)) + 1
+                // VP8L packs the width into the next byte and the low six bits of the following byte.
+                // That byte's high two bits begin the height field.
+                width = ((b21 shl 8) or (b22 and 0x3f)) + 1
                 height = (((b24 and 0x0f) shl 10) or (b23 shl 2) or ((b22 and 0xc0) shr 6)) + 1
             }
 

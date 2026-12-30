@@ -1,10 +1,16 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
+import android.app.Application
 import android.graphics.Rect
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.robolectric.annotation.Config
+import org.robolectric.junit.jupiter.RobolectricExtension
 
+@ExtendWith(RobolectricExtension::class)
+@Config(sdk = [34], application = Application::class)
 class AscentGbcFiltersTest {
 
     private fun geometry(): AscentCsbScanlineGeometry = AscentCsbScanlineGeometry(

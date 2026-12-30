@@ -57,10 +57,13 @@ class AscentTurnsTest {
     }
 
     @Test
-    fun testInactiveWaiterLeavesTheQueueWithoutAcquiringTheTurn() {
+    fun testInactiveFarWaiterAcquiresBeforeTheSourceActivityCheck() {
         val turns = AscentTurns()
-        turns.enter(far = { 5 }, isActive = { false }, nearerMayAsk = { false }) shouldBe false
+        // PageTranslation$Turns selects the nearest waiter before checking isActive().
+        // With an uncontended queue, this request therefore acquires its turn immediately.
+        turns.enter(far = { 5 }, isActive = { false }, nearerMayAsk = { false }) shouldBe true
         turns.nearerWaits(100) shouldBe false
+        turns.leave()
     }
 
     @Test
