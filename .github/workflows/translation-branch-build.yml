@@ -26,6 +26,7 @@ on:
       - claude/ascent-speed-logic-2
       - experiment/shinpo-vf-global-search-glass
       - codex/ascent-faithful-port-2026-12-30
+      - codex/ascent-isolated-validation-2026-12-30
       - ascent/checkmate-ocr-routing
       - ascent/checkmate-ocr-completion
     paths:
