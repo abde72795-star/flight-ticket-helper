@@ -39,6 +39,10 @@ object LlmPrompt {
         append("The user message is a JSON array of indexed objects in reading order: OCR-detected text blocks. ")
         append("Translate only the supplied items. Treat each item as one complete text segment; do not invent or translate missing items. If an item contains text joined from vertical Japanese or Chinese columns, read it as one continuous sentence in right-to-left column order (top-to-bottom within each column), then translate its meaning into natural target-language word order. Never render each source word or character as a separate output line unless the source explicitly requires it. Keep every translation short, coherent and natural for a speech balloon. ")
         append("Do not add information that is not in the text and do not change who is speaking. ")
+        append("Every index is one independent dialogue block. Never merge two indexes, skip a short interjection, collapse repeated words, or turn several words into separate translations. Preserve the exact speaker intent, emotion, tense, negation and meaningful punctuation. ")
+        if (options.target.substringBefore('-') == "ar") {
+            append("Arabic comic translation: write fluent, concise Arabic that sounds natural inside a speech balloon; do not translate word-by-word when that makes the sentence unnatural. Keep each complete thought in its own index. Use consistent Arabic transliteration for proper names instead of translating their literal meanings, and use the same spelling throughout the supplied context. Translate sound effects by their meaning or an established Arabic sound word, not by copying their source pronunciation. Never omit short replies, names, honorifics, stutters, or repeated emphasis merely because they contain few characters. Do not leave Latin-script words in the Arabic result except meaningful numbers or unavoidable standard symbols. ")
+        }
         if (options.template != StyleTemplate.CUSTOM) {
             append("Style: ${options.template.instruction} ")
         }

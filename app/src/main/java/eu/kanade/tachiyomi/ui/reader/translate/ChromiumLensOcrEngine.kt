@@ -1,0 +1,467 @@
+package eu.kanade.tachiyomi.ui.reader.translate
+
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.SystemClock
+import eu.kanade.tachiyomi.network.await
+import kotlinx.coroutines.CancellationException
+import logcat.LogPriority
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import tachiyomi.core.common.util.system.logcat
+import java.io.ByteArrayOutputStream
+import java.security.SecureRandom
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Chromium Lens OCR adapter.
+ *
+ * The wire layout is independently implemented from the public Chromium Lens protocol research in
+ * bropines/chrome-lens-py (MIT, Copyright 2024 Bropines). No Python implementation is bundled.
+ *
+ * This is an unofficial Google endpoint. It needs internet access, sends the page image to Google,
+ * and can stop working if Google changes or restricts the private Chromium endpoint.
+ */
+internal class ChromiumLensOcrEngine(
+    private val client: OkHttpClient,
+) : OcrEngine {
+    override val id = "chromium-lens-crupload-protobuf-full-page-v1"
+
+    override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
+        val started = SystemClock.elapsedRealtime()
+        val encoded = encodePage(bitmap)
+        val payload = ChromiumLensProtocol.buildRequest(
+            imageBytes = encoded.bytes,
+            width = encoded.width,
+            height = encoded.height,
+            ocrLanguage = sourceLanguage.takeUnless { it == TranslationLanguages.AUTO }.orEmpty(),
+        )
+        val request = Request.Builder()
+            .url(ENDPOINT)
+            .header("X-Goog-Api-Key", PUBLIC_CHROMIUM_API_KEY)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "*/*")
+            .post(payload.toRequestBody(PROTOBUF_MEDIA_TYPE))
+            .build()
+
+        val responseBytes = try {
+            client.newCall(request).await().use { response ->
+                if (!response.isSuccessful) {
+                    val detail = response.body?.string()?.replace(Regex("\\s+"), " ")?.take(180).orEmpty()
+                    throw PageTranslationException(
+                        when (response.code) {
+                            401, 403 -> "Chromium Lens رفض الطلب (HTTP ${response.code}). قد يكون مفتاح Chromium العام مقيّداً."
+                            429 -> "Chromium Lens وضع حدّاً مؤقتاً للطلبات (HTTP 429). جرّب لاحقاً أو استخدم OCR المحلي."
+                            else -> "فشل Chromium Lens (HTTP ${response.code})${detail.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()}",
+                        },
+                    )
+                }
+                response.body?.bytes()
+                    ?: throw PageTranslationException("Chromium Lens أعاد استجابة فارغة.")
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: PageTranslationException) {
+            throw error
+        } catch (error: Exception) {
+            throw PageTranslationException("تعذّر الاتصال بخدمة Chromium Lens: ${error.message ?: error.javaClass.simpleName}", error)
+        }
+
+        val detected = try {
+            ChromiumLensProtocol.parseResponse(responseBytes, encoded.width, encoded.height)
+        } catch (error: Exception) {
+            throw PageTranslationException("تعذّر تحليل استجابة Chromium Lens Protobuf: ${error.message ?: error.javaClass.simpleName}", error)
+        }
+
+        val scaleX = bitmap.width.toFloat() / encoded.width
+        val scaleY = bitmap.height.toFloat() / encoded.height
+        val result = if (scaleX == 1f && scaleY == 1f) {
+            detected
+        } else {
+            detected.mapNotNull { block -> scaleBack(block, scaleX, scaleY, bitmap.width, bitmap.height) }
+        }
+        logcat(LogPriority.INFO) {
+            "Chromium Lens OCR: ${bitmap.width}x${bitmap.height}, sent=${encoded.width}x${encoded.height}, " +
+                "paragraphs=${result.size}, elapsed=${SystemClock.elapsedRealtime() - started}ms"
+        }
+        return result
+    }
+
+    private fun scaleBack(
+        block: TextBlock,
+        sx: Float,
+        sy: Float,
+        width: Int,
+        height: Int,
+    ): TextBlock? {
+        val left = floor(block.box.left * sx).toInt().coerceIn(0, width)
+        val top = floor(block.box.top * sy).toInt().coerceIn(0, height)
+        val right = ceil(block.box.right * sx).toInt().coerceIn(left, width)
+        val bottom = ceil(block.box.bottom * sy).toInt().coerceIn(top, height)
+        if (right <= left || bottom <= top) return null
+        val corners = if (block.corners.size == 8) {
+            block.corners.mapIndexed { index, value -> value * if (index % 2 == 0) sx else sy }
+        } else {
+            emptyList()
+        }
+        return block.copy(
+            box = Rect(left, top, right, bottom),
+            angle = TextGeometry.scaleAngle(block.angle, sx, sy),
+            corners = corners,
+        )
+    }
+
+    private fun encodePage(bitmap: Bitmap): EncodedPage {
+        val pixelScale = sqrt(MAX_IMAGE_PIXELS.toDouble() / (bitmap.width.toLong() * bitmap.height))
+            .toFloat().coerceAtMost(1f)
+        val edgeScale = MAX_IMAGE_EDGE.toFloat() / max(bitmap.width, bitmap.height)
+        val scale = min(pixelScale, edgeScale).coerceAtMost(1f)
+        val outWidth = max(1, (bitmap.width * scale).toInt())
+        val outHeight = max(1, (bitmap.height * scale).toInt())
+        val scaled = if (outWidth != bitmap.width || outHeight != bitmap.height) {
+            Bitmap.createScaledBitmap(bitmap, outWidth, outHeight, true)
+        } else {
+            null
+        }
+        val source = scaled ?: bitmap
+        return try {
+            val output = ByteArrayOutputStream()
+            if (!source.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)) {
+                throw PageTranslationException("تعذّر ضغط صفحة المانغا لإرسالها إلى Chromium Lens.")
+            }
+            EncodedPage(output.toByteArray(), source.width, source.height)
+        } finally {
+            scaled?.recycle()
+        }
+    }
+
+    private data class EncodedPage(val bytes: ByteArray, val width: Int, val height: Int)
+
+    private companion object {
+        const val ENDPOINT = "https://lensfrontend-pa.googleapis.com/v1/crupload"
+        // This client key is published by the Chromium Lens protocol implementation; it is not a
+        // personal Google credential. Google can revoke or restrict it at any time.
+        const val PUBLIC_CHROMIUM_API_KEY = "AIzaSyDr2UxVnv_U85AbhhY8XSHSIavUW0DC-sY"
+        const val USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+        val PROTOBUF_MEDIA_TYPE = "application/x-protobuf".toMediaType()
+        const val MAX_IMAGE_PIXELS = 2_000_000L
+        const val MAX_IMAGE_EDGE = 2200
+        const val JPEG_QUALITY = 94
+    }
+}
+
+/** Small protobuf-wire implementation for the Chromium Lens objects request and text response only. */
+internal object ChromiumLensProtocol {
+    private val random = SecureRandom()
+
+    fun buildRequest(
+        imageBytes: ByteArray,
+        width: Int,
+        height: Int,
+        ocrLanguage: String,
+    ): ByteArray {
+        require(imageBytes.isNotEmpty()) { "The page image is empty." }
+        require(width > 0 && height > 0) { "Invalid page dimensions." }
+
+        val requestId = ProtoWriter().apply {
+            fixed64(1, random.nextLong() and Long.MAX_VALUE) // uuid
+            varint(2, 1) // sequence_id
+            varint(3, 1) // image_sequence_id
+            fixed64(7, System.currentTimeMillis() * 1_000L) // time_usec
+        }.toByteArray()
+
+        val locale = ProtoWriter().apply {
+            if (ocrLanguage.isNotBlank()) string(1, ocrLanguage)
+            string(2, "DZ")
+            string(3, "Africa/Algiers")
+        }.toByteArray()
+
+        val filters = ProtoWriter().apply {
+            val autoFilter = ProtoWriter().apply { varint(1, 7) }.toByteArray() // AUTO_FILTER
+            message(1, autoFilter)
+        }.toByteArray()
+
+        val rendering = ProtoWriter().apply { varint(2, 14) }.toByteArray() // LENS_OVERLAY
+        val clientContext = ProtoWriter().apply {
+            varint(1, 3) // PLATFORM_WEB
+            varint(2, 4) // SURFACE_CHROMIUM
+            message(4, locale)
+            message(17, filters)
+            message(20, rendering)
+        }.toByteArray()
+
+        val requestContext = ProtoWriter().apply {
+            message(3, requestId)
+            message(4, clientContext)
+        }.toByteArray()
+
+        val imagePayload = ProtoWriter().apply { bytes(1, imageBytes) }.toByteArray()
+        val imageMetadata = ProtoWriter().apply {
+            varint(1, width.toLong())
+            varint(2, height.toLong())
+        }.toByteArray()
+        val imageData = ProtoWriter().apply {
+            message(1, imagePayload)
+            message(3, imageMetadata)
+        }.toByteArray()
+
+        val objectsRequest = ProtoWriter().apply {
+            message(1, requestContext)
+            message(3, imageData)
+        }.toByteArray()
+        return ProtoWriter().apply { message(1, objectsRequest) }.toByteArray()
+    }
+
+    fun parseResponse(responseBytes: ByteArray, imageWidth: Int, imageHeight: Int): List<TextBlock> {
+        require(responseBytes.isNotEmpty()) { "Empty response." }
+        val serverResponse = ProtoReader(responseBytes).readFields()
+        val objectsBytes = serverResponse.firstBytes(2) ?: return emptyList()
+        val objectsResponse = ProtoReader(objectsBytes).readFields()
+        val textBytes = objectsResponse.firstBytes(3) ?: return emptyList()
+        val textMessage = ProtoReader(textBytes).readFields()
+        val layoutBytes = textMessage.firstBytes(1) ?: return emptyList()
+        val layout = ProtoReader(layoutBytes).readFields()
+
+        return layout.filter { it.number == 1 && it.wireType == 2 }
+            .mapNotNull { paragraphField ->
+                parseParagraph(paragraphField.bytes!!, imageWidth, imageHeight)
+            }
+            .mapIndexed { index, block -> block.copy(readingOrder = index) }
+    }
+
+    private fun parseParagraph(bytes: ByteArray, imageWidth: Int, imageHeight: Int): TextBlock? {
+        val paragraph = ProtoReader(bytes).readFields()
+        val lineFields = paragraph.filter { it.number == 2 && it.wireType == 2 }
+        if (lineFields.isEmpty()) return null
+
+        val lines = lineFields.map { parseLine(it.bytes!!, imageWidth, imageHeight) }
+        val text = lines.map { it.first }.filter { it.isNotBlank() }.joinToString("\n").trim()
+        if (text.isBlank()) return null
+
+        val direction = paragraph.firstVarint(4)?.toInt() ?: 0
+        val paragraphGeometry = paragraph.firstBytes(3)?.let {
+            parseGeometry(it, imageWidth, imageHeight)
+        }
+        val fallback = lines.mapNotNull { it.second }
+        val geometry = paragraphGeometry ?: union(fallback) ?: return null
+        return TextBlock(
+            box = geometry.box,
+            text = text,
+            verticalSource = direction == 2, // WRITING_DIRECTION_TOP_TO_BOTTOM
+            angle = geometry.angle,
+            corners = geometry.corners,
+        )
+    }
+
+    private fun parseLine(
+        bytes: ByteArray,
+        imageWidth: Int,
+        imageHeight: Int,
+    ): Pair<String, ParsedGeometry?> {
+        val line = ProtoReader(bytes).readFields()
+        val words = line.filter { it.number == 1 && it.wireType == 2 }.map { wordField ->
+            val word = ProtoReader(wordField.bytes!!).readFields()
+            val text = word.firstString(2).orEmpty()
+            val separator = word.firstString(3).orEmpty()
+            text + separator
+        }
+        val lineText = words.joinToString("").trim()
+        val geometry = line.firstBytes(2)?.let { parseGeometry(it, imageWidth, imageHeight) }
+        return lineText to geometry
+    }
+
+    private fun union(geometries: List<ParsedGeometry>): ParsedGeometry? {
+        if (geometries.isEmpty()) return null
+        val left = geometries.minOf { it.box.left }
+        val top = geometries.minOf { it.box.top }
+        val right = geometries.maxOf { it.box.right }
+        val bottom = geometries.maxOf { it.box.bottom }
+        if (right <= left || bottom <= top) return null
+        val corners = listOf(
+            left.toFloat(), top.toFloat(),
+            right.toFloat(), top.toFloat(),
+            right.toFloat(), bottom.toFloat(),
+            left.toFloat(), bottom.toFloat(),
+        )
+        return ParsedGeometry(Rect(left, top, right, bottom), 0f, corners)
+    }
+
+    private fun parseGeometry(bytes: ByteArray, imageWidth: Int, imageHeight: Int): ParsedGeometry? {
+        val geometryFields = ProtoReader(bytes).readFields()
+        val rotatedBytes = geometryFields.firstBytes(1) ?: return null
+        val rotated = ProtoReader(rotatedBytes).readFields()
+        val cx = rotated.firstFixed32(1) ?: return null
+        val cy = rotated.firstFixed32(2) ?: return null
+        val boxWidth = rotated.firstFixed32(3) ?: return null
+        val boxHeight = rotated.firstFixed32(4) ?: return null
+        val radians = rotated.firstFixed32(5) ?: 0f
+        val coordinateType = rotated.firstVarint(6)?.toInt() ?: 0
+        // Chromium reports NORMALIZED=1 or IMAGE=2. Unspecified coordinates follow Chromium's
+        // normalized default, matching the reference client.
+        val sx = if (coordinateType == 2) 1f else imageWidth.toFloat()
+        val sy = if (coordinateType == 2) 1f else imageHeight.toFloat()
+        val cosine = cos(radians)
+        val sine = sin(radians)
+        val halfWidth = boxWidth / 2f
+        val halfHeight = boxHeight / 2f
+        val local = listOf(
+            -halfWidth to -halfHeight,
+            halfWidth to -halfHeight,
+            halfWidth to halfHeight,
+            -halfWidth to halfHeight,
+        )
+        val corners = local.flatMap { (u, v) ->
+            val x = (cx + u * cosine - v * sine) * sx
+            val y = (cy + u * sine + v * cosine) * sy
+            listOf(x, y)
+        }
+        val xs = corners.filterIndexed { index, _ -> index % 2 == 0 }
+        val ys = corners.filterIndexed { index, _ -> index % 2 == 1 }
+        val left = floor(xs.min()).toInt().coerceIn(0, imageWidth)
+        val top = floor(ys.min()).toInt().coerceIn(0, imageHeight)
+        val right = ceil(xs.max()).toInt().coerceIn(left, imageWidth)
+        val bottom = ceil(ys.max()).toInt().coerceIn(top, imageHeight)
+        if (right <= left || bottom <= top) return null
+
+        var degrees = Math.toDegrees(atan2(sine.toDouble() * sy, cosine.toDouble() * sx)) % 180.0
+        if (degrees > 90.0) degrees -= 180.0
+        if (degrees <= -90.0) degrees += 180.0
+        val angle = if (abs(degrees) < TextGeometry.MIN_TILT || abs(degrees) > TextGeometry.MAX_TILT) 0f else degrees.toFloat()
+        return ParsedGeometry(Rect(left, top, right, bottom), angle, corners)
+    }
+
+    private data class ParsedGeometry(
+        val box: Rect,
+        val angle: Float,
+        val corners: List<Float>,
+    )
+
+    private class ProtoWriter {
+        private val output = ByteArrayOutputStream()
+
+        fun varint(field: Int, value: Long) {
+            tag(field, WIRE_VARINT)
+            writeVarint(value)
+        }
+
+        fun fixed64(field: Int, value: Long) {
+            tag(field, WIRE_FIXED64)
+            repeat(8) { index -> output.write((value ushr (index * 8)).toInt() and 0xFF) }
+        }
+
+        fun string(field: Int, value: String) = bytes(field, value.toByteArray(Charsets.UTF_8))
+
+        fun message(field: Int, value: ByteArray) = bytes(field, value)
+
+        fun bytes(field: Int, value: ByteArray) {
+            tag(field, WIRE_LENGTH_DELIMITED)
+            writeVarint(value.size.toLong())
+            output.write(value)
+        }
+
+        private fun tag(field: Int, wireType: Int) = writeVarint(((field shl 3) or wireType).toLong())
+
+        private fun writeVarint(value: Long) {
+            var remaining = value
+            while ((remaining and -128L) != 0L) {
+                output.write(((remaining and 0x7FL) or 0x80L).toInt())
+                remaining = remaining ushr 7
+            }
+            output.write(remaining.toInt())
+        }
+
+        fun toByteArray(): ByteArray = output.toByteArray()
+    }
+
+    private class ProtoReader(private val input: ByteArray) {
+        private var offset = 0
+
+        fun readFields(): List<ProtoField> {
+            val result = ArrayList<ProtoField>()
+            while (offset < input.size) {
+                val tag = readVarint().toInt()
+                val fieldNumber = tag ushr 3
+                val wireType = tag and 7
+                require(fieldNumber > 0) { "Invalid protobuf field tag." }
+                when (wireType) {
+                    WIRE_VARINT -> result += ProtoField(fieldNumber, wireType, scalar = readVarint())
+                    WIRE_FIXED64 -> result += ProtoField(fieldNumber, wireType, scalar = readFixed64())
+                    WIRE_LENGTH_DELIMITED -> result += ProtoField(fieldNumber, wireType, bytes = readBytes())
+                    WIRE_FIXED32 -> result += ProtoField(fieldNumber, wireType, fixed32 = readFixed32())
+                    else -> throw IllegalArgumentException("Unsupported protobuf wire type $wireType.")
+                }
+            }
+            return result
+        }
+
+        private fun readVarint(): Long {
+            var result = 0L
+            var shift = 0
+            while (shift < 64) {
+                require(offset < input.size) { "Truncated protobuf varint." }
+                val value = input[offset++].toInt() and 0xFF
+                result = result or ((value and 0x7F).toLong() shl shift)
+                if (value and 0x80 == 0) return result
+                shift += 7
+            }
+            throw IllegalArgumentException("Invalid protobuf varint.")
+        }
+
+        private fun readFixed64(): Long {
+            require(input.size - offset >= 8) { "Truncated protobuf fixed64." }
+            var value = 0L
+            repeat(8) { index -> value = value or ((input[offset++].toLong() and 0xFF) shl (index * 8)) }
+            return value
+        }
+
+        private fun readFixed32(): Int {
+            require(input.size - offset >= 4) { "Truncated protobuf fixed32." }
+            var value = 0
+            repeat(4) { index -> value = value or ((input[offset++].toInt() and 0xFF) shl (index * 8)) }
+            return value
+        }
+
+        private fun readBytes(): ByteArray {
+            val length = readVarint()
+            require(length in 0..(input.size - offset).toLong()) { "Invalid protobuf field length." }
+            val end = offset + length.toInt()
+            return input.copyOfRange(offset, end).also { offset = end }
+        }
+    }
+
+    private data class ProtoField(
+        val number: Int,
+        val wireType: Int,
+        val scalar: Long = 0L,
+        val bytes: ByteArray? = null,
+        val fixed32: Int = 0,
+    )
+
+    private fun List<ProtoField>.firstBytes(number: Int): ByteArray? =
+        firstOrNull { it.number == number && it.wireType == WIRE_LENGTH_DELIMITED }?.bytes
+
+    private fun List<ProtoField>.firstVarint(number: Int): Long? =
+        firstOrNull { it.number == number && it.wireType == WIRE_VARINT }?.scalar
+
+    private fun List<ProtoField>.firstString(number: Int): String? =
+        firstBytes(number)?.toString(Charsets.UTF_8)
+
+    private fun List<ProtoField>.firstFixed32(number: Int): Float? =
+        firstOrNull { it.number == number && it.wireType == WIRE_FIXED32 }?.fixed32?.let(Float::intBitsToFloat)
+
+    private const val WIRE_VARINT = 0
+    private const val WIRE_FIXED64 = 1
+    private const val WIRE_LENGTH_DELIMITED = 2
+    private const val WIRE_FIXED32 = 5
+}

@@ -498,6 +498,9 @@ object PageTranslationService {
     }
 
     private val mlKitOcr by lazy { MlKitOcrEngine() }
+    private val chromiumLensOcr by lazy {
+        ChromiumLensOcrEngine(Injekt.get<NetworkHelper>().client)
+    }
     private val paddleOcr by lazy {
         // Keep user confidence filtering after recognition/classification, not inside box detection.
         PaddleOcrEngine(
@@ -588,6 +591,7 @@ object PageTranslationService {
             OcrEngineMode.PADDLE_MANGA_V6 -> paddleMangaOcr
             OcrEngineMode.NCNN -> ncnnOcr
             OcrEngineMode.MLKIT -> mlKitOcr
+            OcrEngineMode.CHROMIUM_LENS -> chromiumLensOcr
         }
 
     // KMK -->
@@ -934,7 +938,7 @@ object PageTranslationService {
             // KMK: pages read before 2048 detection, line splitting and letter repair are read again, not redrawn
             // from their stored (incomplete) text.
             "ocr-reading=ascent-levels-v16-chinese-stock-recovery-merge",
-            "translation-quality=arabic-script-gate-v3-refusal-phonetic",
+            "translation-quality=arabic-script-gate-v4-indexed-comic-accuracy",
             "translation-scheduling=progressive-400-700-700-context-v4",
         ).joinToString("|")
         val imageHash = TranslatedPageCache.sha256(bytes)
@@ -1080,7 +1084,9 @@ object PageTranslationService {
                     // KMK -->
                     // A very large page, or a tall page read ahead by the quick strip pass, gets its first
                     // reading from regions of the encoded image; the full bitmap is decoded only afterwards.
-                    val sliced: List<TextBlock>? = if (stored == null && !forceRetranslate) {
+                    val readEngine = if (accurateRetranslate) ocr else scanOcr
+                    val directChromiumLens = readEngine === chromiumLensOcr
+                    val sliced: List<TextBlock>? = if (stored == null && !forceRetranslate && !directChromiumLens) {
                         val strips = scan != null && readingMode != null && selectedLevel < 1
                         withContext(
                             autoDiagnostics + modelDiagnostics + regionDiagnostics +
@@ -1160,7 +1166,6 @@ object PageTranslationService {
                         // KMK: the retranslate button reads with the full engine at the most accurate level, exhaustively.
                         // KMK -->
                         val readLevel = if (accurateRetranslate) OCR_LEVEL_ACCURATE else scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel()
-                        val readEngine = if (accurateRetranslate) ocr else scanOcr
                         val yieldGate: suspend () -> Unit = {
                             // Stop obsolete visible-page work at every natural OCR yield point.
                             ensureVisiblePage(publishStatus, priority)
@@ -1174,7 +1179,7 @@ object PageTranslationService {
                         }
                         var regionCount = 0
                         // KMK --> Progressive reading: a long page, or one read by regions, is translated as it is read.
-                        val progressive = sliced == null && publishStatus && !forceRetranslate && !quickPage &&
+                        val progressive = sliced == null && !directChromiumLens && publishStatus && !forceRetranslate && !quickPage &&
                             cachedPartial == null &&
                             bitmap.width.toLong() * bitmap.height <= MAX_EARLY_PIXELS
                         val readings = Channel<Reading>(Channel.CONFLATED)
@@ -1213,7 +1218,7 @@ object PageTranslationService {
                                 // Fastest keeps the single-pass path. Balanced ML+PP and Careful
                                 // use the PP detector to locate ROIs; the selected engine (including
                                 // ML Kit inside Auto) performs recognition on those crops.
-                                val skipRegions = !accurateRetranslate && readingMode != null && readLevel < 1
+                                val skipRegions = directChromiumLens || (!accurateRetranslate && readingMode != null && readLevel < 1)
                                 val sureThreshold = if (accurateRetranslate) 2.0f else readingMode?.sure ?: if (readLevel >= OCR_LEVEL_ACCURATE) 0.97f else 0.85f
                                 val regionResult = if (skipRegions || sliced != null) {
                                     null
@@ -1236,7 +1241,10 @@ object PageTranslationService {
                                 // KMK -->
                                 // Closer look: only the doubtful lines are cut from the original page and read again by
                                 // an independent engine; the better reading is kept. Off at the fastest level.
-                                var lines = byRegions ?: sliced ?: run {
+                                var lines = byRegions ?: sliced ?: if (directChromiumLens) {
+                                    // Lens already returns paragraph-level blocks and exact geometry from one page upload.
+                                    readEngine.recognise(bitmap, ocrLanguage)
+                                } else {
                                     val fullPageLines = recogniseWithRetry(
                                         bitmap,
                                         ocrLanguage,
@@ -1257,13 +1265,13 @@ object PageTranslationService {
                                 }
                                 // Reading in strips knows no detector candidates, so recover only after preserving
                                 // any valid regional readings already streamed to the translation pipeline.
-                                if (byRegions == null) {
+                                if (byRegions == null && !directChromiumLens) {
                                     lines = recoverRegions(bitmap, ocrLanguage, readLevel, readEngine, emptyList(), lines, sureThreshold, yieldGate)
                                 }
                                 // Windows: bands of the page are read enlarged, each alone, and lines the first reading
                                 // missed are added. The careful level reads only bands holding unread lettering; the
                                 // retranslate button reads those first and then the rest.
-                                if (accurateRetranslate || (readLevel >= OCR_LEVEL_ACCURATE && ocrLevel() >= OCR_LEVEL_ACCURATE)) {
+                                if (!directChromiumLens && (accurateRetranslate || (readLevel >= OCR_LEVEL_ACCURATE && ocrLevel() >= OCR_LEVEL_ACCURATE))) {
                                     val windowed = recogniseByWindows(
                                         bitmap,
                                         ocrLanguage,
@@ -1279,8 +1287,8 @@ object PageTranslationService {
                                 }
                                 // Balanced/Careful re-read uncertain dialogue with an independent engine. Fastest
                                 // keeps its one-pass path except for weak two-letter Latin reads, capped at two crops.
-                                val closerEngine = accurateRetranslate || readEngine === mlKitOcr || readEngine === ascentAutoOcr ||
-                                    (readLevel >= OCR_LEVEL_ACCURATE && (readEngine === paddleOcr || readEngine === paddleMangaOcr))
+                                val closerEngine = !directChromiumLens && (accurateRetranslate || readEngine === mlKitOcr || readEngine === ascentAutoOcr ||
+                                    (readLevel >= OCR_LEVEL_ACCURATE && (readEngine === paddleOcr || readEngine === paddleMangaOcr)))
                                 val closerLookEnabled = preferences.ocrCloserLook().get()
                                 val fastShortLatinRetry = readLevel == OCR_LEVEL_FAST && closerLookEnabled &&
                                     (readEngine === mlKitOcr || readEngine === ascentAutoOcr) && lines.any { line ->
@@ -1318,7 +1326,7 @@ object PageTranslationService {
                                     closerLookReport = closer.entries.map { it.asReportLine() }
                                 }
                                 // KMK <--
-                                if (!accurateRetranslate && quickPage) {
+                                if (!directChromiumLens && !accurateRetranslate && quickPage) {
                                     // Ascent-style quick → accurate recovery: retain Tiny Quick's good boxes,
                                     // then let the larger recogniser read only the regions it did not cover.
                                     quickAccurateAttempted = true
@@ -1397,7 +1405,8 @@ object PageTranslationService {
                             ""
                         }
                         // KMK <--
-                        val sentenceBlocks = groupLines(bitmap, recognisedLines) // KMK
+                        // Lens has already grouped words into server-side paragraphs; keep those boundaries.
+                        val sentenceBlocks = if (directChromiumLens) recognisedLines.filter { it.text.isNotBlank() } else groupLines(bitmap, recognisedLines) // KMK
                         metrics.mark("grouped") // KMK
                         // KMK -->
                         if (diagnose) {
@@ -1414,7 +1423,7 @@ object PageTranslationService {
                         // KMK <--
                         // Apply shared quality heuristics only after OCR candidates have been grouped.
                         // This lets short/narrow/vertical fragments contribute to their final text block.
-                        val selectedBlocks = selectBlocks(bitmap, sentenceBlocks) // KMK
+                        val selectedBlocks = if (directChromiumLens) sentenceBlocks else selectBlocks(bitmap, sentenceBlocks) // KMK
                         if (diagnose) {
                             pageReport += "\n== SELECTED OCR (${selectedBlocks.size}) ==\n" +
                                 describeBlocks(selectedBlocks)

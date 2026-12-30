@@ -172,6 +172,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                 OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
                 OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
                 OcrEngineMode.MLKIT.id to "Google ML Kit · محلي",
+                OcrEngineMode.CHROMIUM_LENS.id to "Chromium Lens · صفحة كاملة / Google",
             )
             Chooser(
                 label = stringResource(KMR.strings.translate_ocr_engine),
@@ -180,6 +181,13 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                 options = ocrNames,
                 onPick = { prefs.ocrEngine().set(it) },
             )
+            if (ocrEngine == OcrEngineMode.CHROMIUM_LENS.id) {
+                Text(
+                    "يرسل الصفحة كاملة إلى خوادم Google في طلب واحد لاستخراج الفقرات والكلمات وإحداثياتها. يحتاج إنترنت، والواجهة غير رسمية وقد تتغير أو تُقيّد.",
+                    color = Color(0xFF55D6C2),
+                    fontSize = 12.sp,
+                )
+            }
 
             val scheduleNames = listOf(
                 OcrScheduleMode.SEQUENTIAL.id to "النظام المتتابع · القادمتان سريع، الظاهرة دقيقة",

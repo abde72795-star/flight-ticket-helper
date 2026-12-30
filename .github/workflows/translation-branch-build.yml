@@ -25,6 +25,7 @@ on:
       - claude/ascent-speed-logic
       - claude/ascent-speed-logic-2
       - experiment/shinpo-vf-global-search-glass
+      - experiment/shinpo-vch-chromium-lens
       - ascent/checkmate-ocr-routing
       - ascent/checkmate-ocr-completion
     paths:
@@ -70,6 +71,13 @@ jobs:
           cache-disabled: false
           cache-read-only: false
 
+      - name: Restore dedicated Shinpo VCH signing identity
+        if: github.ref_name == 'experiment/shinpo-vch-chromium-lens'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base64 --decode app/shinpo-vch.keystore.b64 > app/shinpo-vch.keystore
+          keytool -list -keystore app/shinpo-vch.keystore -storepass android -alias shinpo-vch >/dev/null
       - name: Prepare NCNN/OpenCV runtimes (OCR weights stay out of APK)
         shell: bash
         run: bash .github/scripts/prepare_ocr_native.sh
@@ -139,10 +147,22 @@ jobs:
         shell: bash
         run: bash .github/scripts/verify_ocr_apk.sh
 
+      - name: Verify isolated VCH application id and signing certificate
+        if: github.ref_name == 'experiment/shinpo-vch-chromium-lens'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(find app/build/outputs/apk/preview -type f -name '*.apk' -print -quit)"
+          test -n "$apk"
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          "$build_tools/aapt" dump badging "$apk" | grep -F "package: name='app.komikku.vch'"
+          cert="$("$build_tools/apksigner" verify --print-certs "$apk" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2); exit}' | tr -d ':')"
+          test "$cert" = "31e77c066b15db2efe18f3de3f98d529affdc588565ea8560e7d1f2a708a4890"
+          echo "VCH identity verified: package=app.komikku.vch, certificate=$cert"
       - name: Upload preview APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Komikku-translation-benchmark-${{ github.sha }}
+          name: Shinpo-VCH-${{ github.sha }}
           path: app/build/outputs/apk/preview/*.apk
           if-no-files-found: error
           retention-days: 7

@@ -137,10 +137,17 @@ android {
     // It is intentionally not secret: it only provides a stable signature for this test app.
     signingConfigs {
         create("kodomoExperimental") {
-            // Shinbo 2 test key (own signature, throwaway, intentionally not secret).
+            // Existing experimental preview key; retained for the other preview branches.
             storeFile = file("kodomo-shinbo2.keystore")
             storePassword = "android"
             keyAlias = "kodomo"
+            keyPassword = "android"
+        }
+        create("shinpoVchExperimental") {
+            // Dedicated VCH-only key: unique certificate, alias and application id.
+            storeFile = file("shinpo-vch.keystore")
+            storePassword = "android"
+            keyAlias = "shinpo-vch"
             keyPassword = "android"
         }
     }
@@ -190,13 +197,19 @@ android {
             // KMK -->
             // Separate application id so this experimental build installs next to the official Komikku
             // The viewport-first experiment: its own id (not .shinbo2), so it installs beside the earlier build.
-            applicationIdSuffix = ".shinbo3"
-            manifestPlaceholders["appLabel"] = "Shinpo VF"
+            applicationIdSuffix = ".vch"
+            manifestPlaceholders["appLabel"] = "Shinpo VCH"
             // KMK <--
 
-            versionNameSuffix = "${debug.versionNameSuffix}-benchmark-vf"
+            versionNameSuffix = "${debug.versionNameSuffix}-benchmark-vch"
             // KMK -->
-            signingConfig = signingConfigs.getByName("kodomoExperimental")
+            signingConfig = signingConfigs.getByName(
+                if (System.getenv("GITHUB_REF_NAME") == "experiment/shinpo-vch-chromium-lens") {
+                    "shinpoVchExperimental"
+                } else {
+                    "kodomoExperimental"
+                },
+            )
             // KMK <--
 
             matchingFallbacks.addAll(commonMatchingFallbacks)

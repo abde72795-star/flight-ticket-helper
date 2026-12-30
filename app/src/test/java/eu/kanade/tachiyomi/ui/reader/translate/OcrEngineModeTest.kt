@@ -19,5 +19,6 @@ class OcrEngineModeTest {
         assertEquals(OcrEngineMode.PADDLE_V5, OcrEngineMode.fromId("paddle-v5"))
         assertEquals(OcrEngineMode.MLKIT, OcrEngineMode.fromId("mlkit"))
         assertEquals(OcrEngineMode.NCNN, OcrEngineMode.fromId("ncnn"))
+        assertEquals(OcrEngineMode.CHROMIUM_LENS, OcrEngineMode.fromId("chromium-lens"))
     }
 }

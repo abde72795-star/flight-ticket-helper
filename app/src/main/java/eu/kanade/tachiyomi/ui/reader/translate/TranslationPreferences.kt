@@ -30,7 +30,7 @@ class TranslationPreferences(
     fun engine() = preferenceStore.getString("pref_page_translation_engine", TranslationEngine.AI.id)
 
     /** OCR selection defaults to the Ascent-informed automatic ML Kit + missed-region PP-OCR route. */
-    fun ocrEngine() = preferenceStore.getString("pref_page_translation_ocr_engine", OcrEngineMode.ASCENT_AUTO.id)
+    fun ocrEngine() = preferenceStore.getString("pref_page_translation_ocr_engine", OcrEngineMode.CHROMIUM_LENS.id)
 
     /** Selects how accurate visible-page OCR and quick background lookahead cooperate. */
     fun ocrScheduleMode() = preferenceStore.getString("pref_page_translation_ocr_schedule_mode", OcrScheduleMode.SEQUENTIAL.id)
@@ -231,6 +231,7 @@ enum class OcrEngineMode(val id: String) {
     PADDLE_V5("paddle-v5"),
     NCNN("ncnn"),
     MLKIT("mlkit"),
+    CHROMIUM_LENS("chromium-lens"),
     ;
 
     companion object {
