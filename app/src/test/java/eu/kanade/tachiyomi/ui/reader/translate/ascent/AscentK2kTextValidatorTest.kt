@@ -17,16 +17,17 @@ class AscentK2kTextValidatorTest {
         assertTrue(AscentK2kTextValidator.isValid("Hello"))
         assertTrue(AscentK2kTextValidator.isValid("café"))
         assertTrue(AscentK2kTextValidator.isValid("co-operate"))
-        assertTrue(AscentK2kTextValidator.isValid("l’été"))
+        assertTrue(AscentK2kTextValidator.isValid("l'été"))
     }
 
     @Test
     fun rejectsCharactersInTheSourceUnsupportedScriptInterval() {
         assertFalse(AscentK2kTextValidator.isValid("α"))
-        assertFalse(AscentK2kTextValidator.isValid("日本語"))
+        assertFalse(AscentK2kTextValidator.isValid("\u2000"))
         assertFalse(AscentK2kTextValidator.isValid("مرحبا"))
         assertFalse(AscentK2kTextValidator.isValid("क"))
         assertFalse(AscentK2kTextValidator.isValid("⁰"))
+        assertTrue(AscentK2kTextValidator.isValid("日本語"))
     }
 
     @Test

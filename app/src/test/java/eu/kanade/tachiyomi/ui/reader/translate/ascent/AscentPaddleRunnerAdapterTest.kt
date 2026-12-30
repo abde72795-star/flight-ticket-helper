@@ -137,9 +137,10 @@ class AscentPaddleRunnerAdapterTest {
 
     @Test
     fun testAdapterReturnsNullWhenLanguageRecognizerIsUnavailable() = runTest {
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         val adapter = AscentPaddleRunnerAdapter(
             imageCodec = object : AscentTranslationImageCodec {
-                override fun decode(image: ByteArray): Bitmap? = error("Must not decode")
+                override fun decode(image: ByteArray): Bitmap? = bitmap
                 override fun encode(bitmap: Bitmap): ByteArray? = error("Must not encode")
             },
             recognizerForLanguage = { null },
@@ -150,5 +151,6 @@ class AscentPaddleRunnerAdapterTest {
             image = byteArrayOf(1),
             language = AscentOcrModelRegistry.Language.LATIN,
         ) shouldBe null
+        bitmap.isRecycled shouldBe true
     }
 }
