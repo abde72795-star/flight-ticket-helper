@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
-import android.graphics.Color
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -26,7 +25,7 @@ internal object AscentCsbRenderStyle {
             val digit = value[index].digitToIntOrNull(16) ?: return null
             rgb = (rgb shl 4) or digit
         }
-        return rgb or (0xff shl 24)
+        return rgb or 0xff000000.toInt()
     }
 
     fun linearizeSrgbChannel(value: Int): Double {
@@ -40,10 +39,10 @@ internal object AscentCsbRenderStyle {
 
     fun contrastingOutlineColor(fillColor: Int): Int {
         val luminance =
-            linearizeSrgbChannel(Color.red(fillColor)) * 0.2126 +
-                linearizeSrgbChannel(Color.green(fillColor)) * 0.7152 +
-                linearizeSrgbChannel(Color.blue(fillColor)) * 0.0722
-        return if (luminance > 0.179) Color.BLACK else Color.WHITE
+            linearizeSrgbChannel(red(fillColor)) * 0.2126 +
+                linearizeSrgbChannel(green(fillColor)) * 0.7152 +
+                linearizeSrgbChannel(blue(fillColor)) * 0.0722
+        return if (luminance > 0.179) BLACK else WHITE
     }
 
     fun colors(
@@ -80,13 +79,9 @@ internal object AscentCsbRenderStyle {
     ): Float {
         require(originalTextSizePx.isFinite() && originalTextSizePx > 0f)
         require(scale.isFinite() && scale > 0f)
-        return max(
-            13f,
-            max(
-                (if (isVertical) 0.9f else 1f) * originalTextSizePx * scale,
-                min(originalTextSizePx * 1.4f, 18f),
-            ),
-        )
+        val scaledSourceSize = (if (isVertical) 0.9f else 1f) * originalTextSizePx * scale
+        val cappedSourceSize = min(originalTextSizePx * 1.4f, 18f)
+        return max(13f, max(scaledSourceSize, cappedSourceSize))
     }
 
     /** csb.m17403F: narrow regions are rejected below 4.5 × font size. */
@@ -106,4 +101,11 @@ internal object AscentCsbRenderStyle {
             else -> max(2f, textSizePx * 0.1f)
         }
     }
+
+    private fun red(color: Int): Int = (color ushr 16) and 0xff
+    private fun green(color: Int): Int = (color ushr 8) and 0xff
+    private fun blue(color: Int): Int = color and 0xff
+
+    private const val BLACK = 0xff000000.toInt()
+    private const val WHITE = 0xffffffff.toInt()
 }
