@@ -35,7 +35,7 @@ class AscentA5pLongPageTranslationBatcherTest {
     fun forwardsTheWholeOrderedSliceWindowAndPreservesTheCoreRange() = runTest {
         val codec = FakeCodec()
         val images = listOf(10, 11, 12, 13).map(::bitmap)
-        var captured: AscentA5pLongPageBatcher.Request? = null
+        var translatorCalled = false
         var progressCalls = 0
         val progress = object : AscentPageTranslator.Progress {
             override fun readingAt(): Float = 0.5f
@@ -67,20 +67,7 @@ class AscentA5pLongPageTranslationBatcherTest {
                 nextKeys: List<String>,
                 nextImages: List<ByteArray>,
             ): Map<String, ByteArray>? {
-                captured = AscentA5pLongPageBatcher.Request(
-                    currentPageIndex = 0,
-                    currentPageKey = "page",
-                    sourceLanguage = sourceLanguage,
-                    targetLanguage = targetLanguage,
-                    pageWidth = 20,
-                    pageHeight = 100,
-                    selectedRange = 1..2,
-                    slices = slices(),
-                    images = emptyList(),
-                    moreAbove = moreAbove,
-                    moreBelow = moreBelow,
-                    progress = progress,
-                )
+                translatorCalled = true
                 keys shouldBe listOf("page#0/4", "page#1/4", "page#2/4", "page#3/4")
                 images.map { it.single().toInt() and 0xff } shouldBe listOf(10, 11, 12, 13)
                 want shouldBe 1
@@ -123,7 +110,7 @@ class AscentA5pLongPageTranslationBatcherTest {
         result?.values?.filterNotNull()?.forEach(Bitmap::recycle)
         images.forEach(Bitmap::recycle)
         progressCalls shouldBe 1 // The batcher forwards progress; the translator owns its callbacks.
-        captured?.currentPageKey shouldBe "page"
+        translatorCalled shouldBe true
     }
 
     @Test
