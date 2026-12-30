@@ -59,3 +59,19 @@ Source inspected in both decompiled Java and Smali:
 The implementation preserves the original region decode, vertical-offset correction, one-time full-image fallback cache, bounds checks, and disposal. Synchronization around decode/close prevents a close race. The previous \`RegionPageDecoder\` is untouched until its callers can be redirected safely.
 
 Tests cover requested pixel coordinates, out-of-bounds rejection, and idempotent close. Offset-correction behavior is not claimed as runtime-tested; it requires a fixture capable of reproducing the platform decoder's shifted-region response.
+
+
+## Third faithful Kotlin port: PageTranslation policy
+
+Added \`AscentPageTranslationPolicy.kt\` and its unit tests, based on the decompiled PageTranslation source. Confirmed constants and formulas:
+- Core group: 4 pages
+- Context: 1 page on each side
+- Follow-up pages: 8
+- Ahead pages: \`aheadTier * 2 + 8\`
+- Next chapter pages: \`aheadTier + 4\`
+- Main page cache: 16 MiB base
+- Partial cache: 12 MiB base
+- Cache multiplier: \`1 shl clamp(phoneTier, 0, 2)\` (1x, 2x or 4x)
+- Tall-page predicate: positive width and height strictly greater than four times width
+
+This file contains the source-backed policy only; the PageTranslation lifecycle and asynchronous state machine still need to be ported and wired to ReaderViewModel.
