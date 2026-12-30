@@ -184,7 +184,7 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
             if (ocrEngine == OcrEngineMode.CHROMIUM_LENS.id) {
                 Text(
                     "يرسل الصفحة كاملة إلى خوادم Google في طلب واحد لاستخراج الفقرات والكلمات وإحداثياتها. يحتاج إنترنت، والواجهة غير رسمية وقد تتغير أو تُقيّد.",
-                    color = Color(0xFF55D6C2),
+                    color = Color(0xFFFF6666),
                     fontSize = 12.sp,
                 )
             }
