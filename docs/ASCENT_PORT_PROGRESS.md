@@ -283,3 +283,17 @@ A source review of b2k.o() showed recognizer crops use a different normalization
 - normalization to [-1, 1], not the e2k mean/std normalization used by the detector path.
 
 The e2k mean/std path is maintained separately as \`AscentDetectorTensorPreprocessor\`. Tests cover ordinary/rotated/extreme aspect ratios, zero padding and recognizer normalization.
+
+
+## Fifteenth faithful Kotlin port: b2k CTC decoding and quick fallback
+
+Added \`AscentCtcGreedyDecoder\` and \`AscentQuickRecognizerFallback\`:
+- CTC output is read as [timeSteps, classCount].
+- Argmax uses strict greater-than comparison, preserving the first index on ties.
+- Class zero is blank; adjacent duplicate class IDs are collapsed, while a blank resets the repeat state.
+- Confidence is the mean maximum score for nonblank, non-repeated steps; zero when no such step exists.
+- b2k.k() quick route requires an available quick session, a non-rotated region, and threshold <= 1.0.
+- Quick result is returned only when confidence >= threshold and the injected source text-validity predicate passes; all other cases invoke the full recognizer.
+- Quick-attempt and quick-accepted counters mirror the source counters.
+
+The validator is injected because K2k's implementation class is absent from the available decompiled tree; the port does not fabricate a replacement text-validity regex.
