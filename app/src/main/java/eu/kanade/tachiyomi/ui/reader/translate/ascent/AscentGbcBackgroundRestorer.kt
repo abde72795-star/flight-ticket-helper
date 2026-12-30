@@ -3,7 +3,6 @@ package eu.kanade.tachiyomi.ui.reader.translate.ascent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -95,12 +94,10 @@ internal object AscentGbcBackgroundRestorer {
             BACKGROUND_DISTANCE
         }
 
-        val candidates = BooleanArray(area)
         val candidateIndexes = ArrayList<Int>()
         for (index in 0 until area) {
             if (letteringZone[index]) continue
             if (nearestDistance(pixels[index], backgrounds) > candidateThreshold) {
-                candidates[index] = true
                 candidateIndexes += index
             }
         }
