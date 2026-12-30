@@ -1,7 +1,5 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
-import ai.onnxruntime.OrtSession
-import io.mockk.mockk
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -18,7 +16,7 @@ class AscentPaddleTextRecognizerTest {
 
         override fun run(
             role: AscentOnnxSessionFactory.Role,
-            session: OrtSession,
+            session: AscentInferenceSession,
             inputName: String,
             input: FloatArray,
             inputShape: LongArray,
@@ -46,15 +44,13 @@ class AscentPaddleTextRecognizerTest {
     private fun sessions(
         quickAvailable: Boolean,
     ) = AscentOnnxSessionFactory.Sessions(
-        detector = fakeSession(),
-        recognizer = fakeSession(),
-        quickRecognizer = if (quickAvailable) fakeSession() else null,
+        detector = FakeInferenceSession(),
+        recognizer = FakeInferenceSession(),
+        quickRecognizer = if (quickAvailable) FakeInferenceSession() else null,
         detectorInputName = "det",
         recognizerInputName = "rec",
         quickRecognizerInputName = if (quickAvailable) "quick" else null,
     )
-
-    private fun fakeSession(): OrtSession = mockk(relaxed = true)
 
     @Test
     fun testQuickRecognizerAcceptsHighConfidenceValidText() = runTest {

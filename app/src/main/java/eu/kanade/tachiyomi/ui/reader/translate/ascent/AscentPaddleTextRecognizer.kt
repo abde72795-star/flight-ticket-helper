@@ -1,16 +1,12 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
-import java.nio.FloatBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal fun interface AscentRecognizerSessionRunner {
     fun run(
         role: AscentOnnxSessionFactory.Role,
-        session: OrtSession,
+        session: AscentInferenceSession,
         inputName: String,
         input: FloatArray,
         inputShape: LongArray,
@@ -19,61 +15,39 @@ internal fun interface AscentRecognizerSessionRunner {
 }
 
 /** Concrete ONNX Runtime execution for the b2k recognizer session. */
-internal class AscentOrtRecognizerSessionRunner(
-    private val environment: OrtEnvironment,
-) : AscentRecognizerSessionRunner {
+internal class AscentOrtRecognizerSessionRunner : AscentRecognizerSessionRunner {
 
     override fun run(
         role: AscentOnnxSessionFactory.Role,
-        session: OrtSession,
+        session: AscentInferenceSession,
         inputName: String,
         input: FloatArray,
         inputShape: LongArray,
         labels: List<String>,
     ): AscentRecognitionResult {
-        val tensor = OnnxTensor.createTensor(
-            environment,
-            FloatBuffer.wrap(input),
-            inputShape,
-        )
-        try {
-            val output = session.run(mapOf(inputName to tensor))
-            try {
-                val outputTensor = output[0].value as? OnnxTensor
-                    ?: error("Ascent recognizer output is not an ONNX tensor")
-                val dimensions = outputTensor.info.shape
-                require(dimensions.size >= 2) {
-                    "Ascent recognizer output must contain time and class dimensions"
-                }
-                require(dimensions.dropLast(2).fold(1L) { result, value -> result * value } == 1L) {
-                    "Ascent recognizer output batch dimensions must be one"
-                }
-
-                val timeSteps = dimensions[dimensions.size - 2].toInt()
-                val classCount = dimensions.last().toInt()
-                require(timeSteps >= 0 && classCount > 0)
-
-                val floatBuffer = outputTensor.floatBuffer.duplicate()
-                val expectedValues = Math.multiplyExact(timeSteps, classCount)
-                require(floatBuffer.remaining() >= expectedValues) {
-                    "Ascent recognizer output buffer is shorter than its declared shape"
-                }
-
-                val values = FloatArray(expectedValues)
-                floatBuffer.get(values)
-                return AscentCtcGreedyDecoder.decode(
-                    scores = values,
-                    timeSteps = timeSteps,
-                    classCount = classCount,
-                    labels = labels,
-                )
-            } finally {
-                output.close()
-            }
-        } finally {
-            tensor.close()
+        val output = session.run(inputName, input, inputShape)
+        require(output.shape.size >= 2) {
+            "Ascent recognizer output must contain time and class dimensions"
         }
+        require(output.shape.dropLast(2).fold(1L) { result, value -> result * value } == 1L) {
+            "Ascent recognizer output batch dimensions must be one"
+        }
+
+        val timeSteps = output.shape[output.shape.size - 2].toInt()
+        val classCount = output.shape.last().toInt()
+        require(timeSteps >= 0 && classCount > 0)
+        val expectedValues = Math.multiplyExact(timeSteps, classCount)
+        require(output.values.size == expectedValues) {
+            "Ascent recognizer output buffer does not match its declared shape"
+        }
+        return AscentCtcGreedyDecoder.decode(
+            scores = output.values,
+            timeSteps = timeSteps,
+            classCount = classCount,
+            labels = labels,
+        )
     }
+}
 }
 
 /**

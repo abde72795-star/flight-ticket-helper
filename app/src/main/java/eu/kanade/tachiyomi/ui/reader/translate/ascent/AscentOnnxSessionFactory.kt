@@ -28,9 +28,9 @@ internal object AscentOnnxSessionFactory {
     )
 
     data class Sessions(
-        val detector: OrtSession,
-        val recognizer: OrtSession,
-        val quickRecognizer: OrtSession?,
+        val detector: AscentInferenceSession,
+        val recognizer: AscentInferenceSession,
+        val quickRecognizer: AscentInferenceSession?,
         val detectorInputName: String,
         val recognizerInputName: String,
         val quickRecognizerInputName: String?,
@@ -111,24 +111,24 @@ internal object AscentOnnxSessionFactory {
     ): Sessions {
         val profile = deviceProfile.copy(threads = threads.coerceAtLeast(1))
 
-        val detector = open(
+        val detectorRaw = open(
             environment,
             detectorFile,
             settings(Role.DETECTOR, profile),
         )
 
-        val recognizer = try {
+        val recognizerRaw = try {
             open(
                 environment,
                 recognizerFile,
                 settings(Role.RECOGNIZER, profile),
             )
         } catch (error: Throwable) {
-            runCatching { detector.close() }
+            runCatching { detectorRaw.close() }
             throw error
         }
 
-        val quick = quickRecognizerFile?.let { file ->
+        val quickRaw = quickRecognizerFile?.let { file ->
             runCatching {
                 open(
                     environment,
@@ -137,6 +137,10 @@ internal object AscentOnnxSessionFactory {
                 )
             }.getOrNull()
         }
+
+        val detector = AscentOrtInferenceSession(environment, detectorRaw)
+        val recognizer = AscentOrtInferenceSession(environment, recognizerRaw)
+        val quick = quickRaw?.let { AscentOrtInferenceSession(environment, it) }
 
         return try {
             Sessions(

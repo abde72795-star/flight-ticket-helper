@@ -98,12 +98,12 @@ internal class AscentPaddleResourceRepository(
         acceptBounds: (AscentDetectorPolygonFilter.Bounds) -> Boolean = { true },
     ): AscentPaddlePageRecognizer {
         val textRecognizer = AscentPaddleTextRecognizer(
-            runner = AscentOrtRecognizerSessionRunner(environment),
+            runner = AscentOrtRecognizerSessionRunner(),
             isValidText = isValidText,
         )
         val pageEngine = AscentPaddlePageOcrEngine(
             detect = { pixels, width, height, maxPixels, sessions ->
-                AscentDetectorOcrPipeline.forSessions(environment, sessions).detect(
+                AscentDetectorOcrPipeline.forSessions(sessions).detect(
                     pixels = pixels,
                     width = width,
                     height = height,

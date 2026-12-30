@@ -1,18 +1,14 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
-import ai.onnxruntime.OrtSession
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
-import io.mockk.mockk
 
 class AscentPaddlePageOcrEngineTest {
 
-    private fun fakeSession(): OrtSession = mockk(relaxed = true)
-
     private fun sessions() = AscentOnnxSessionFactory.Sessions(
-        detector = fakeSession(),
-        recognizer = fakeSession(),
+        detector = FakeInferenceSession(),
+        recognizer = FakeInferenceSession(),
         quickRecognizer = null,
         detectorInputName = "detector",
         recognizerInputName = "recognizer",

@@ -1,15 +1,11 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
-import ai.onnxruntime.OrtSession
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
-import io.mockk.mockk
 
 class AscentDetectorOcrPipelineTest {
-
-    private fun unusedSession(): OrtSession = mockk(relaxed = true)
 
     @Test
     fun testPreparesB2kInputAndExtractsProbabilityRunsAndComponents() {
@@ -24,9 +20,8 @@ class AscentDetectorOcrPipelineTest {
             ),
         )
         val pipeline = AscentDetectorOcrPipeline(
-            session = unusedSession(),
             inputName = "detector_input",
-            runner = AscentDetectorOcrPipeline.SessionRunner { _, name, input, shape ->
+            runner = AscentDetectorOcrPipeline.SessionRunner { name, input, shape ->
                 capturedInputName = name
                 capturedShape = shape
                 capturedInputSize = input.size
@@ -57,7 +52,7 @@ class AscentDetectorOcrPipelineTest {
         val pipeline = AscentDetectorOcrPipeline(
             session = unusedSession(),
             inputName = "detector_input",
-            runner = AscentDetectorOcrPipeline.SessionRunner { _, _, _, _ ->
+            runner = AscentDetectorOcrPipeline.SessionRunner { _, _, _ ->
                 AscentDetectorOcrPipeline.TensorOutput(
                     shape = longArrayOf(1, 2, 2, 2),
                     probabilities = FloatArray(8),

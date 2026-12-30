@@ -544,3 +544,14 @@ Moved the Ascent script/language resolver into the ascent package so the route a
 ## znh AUTO readiness switch correction
 
 The readiness switch is not shared between AUTO and an explicit recognizer language. AUTO's ready branch is the one that actually calls Paddle and maps a no-text result to an empty list; fetch/unavailable AUTO branches return empty before Paddle. The policy now keeps the AUTO ordinal-1 branch distinct from the ordinary-language ordinal-0 branch. ML Kit cancellation is also rethrown rather than swallowed by route fallback.
+
+
+## ONNX native boundary and unit-test correction
+
+Introduced `AscentInferenceSession` as a pure Kotlin interface with an Android `AscentOrtInferenceSession` implementation:
+- Detector and recognizer tests now inject fake inference handles and never initialize ONNX Runtime JNI.
+- Production still wraps and executes the original `OrtSession` objects, copies output tensors and closes native resources transactionally.
+- Detector preprocessing, output-shape validation, probability-map extraction and CTC decode remain independently testable without native libraries.
+- Quick and full recognizer paths share the same session contract, avoiding test-only behavior in production code.
+
+The Binder TX1/TX2 instrumentation test currently requires Android's real SharedMemory/ashmem kernel support. Robolectric returned the service's invalid-memory status for those transactions, so it is excluded from the JVM unit-test gate pending on-device instrumentation; DecodeImageStore and region decode remain covered by pure JVM/Robolectric tests.

@@ -1,19 +1,10 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
-import java.nio.FloatBuffer
-
 /**
- * Executes the source-configured b2k detector session and converts its probability map into
- * the run/component representation consumed by the contour and polygon stages.
- *
- * The tensor contract ([1, 3, height, width] input and [1, 1, mapHeight, mapWidth] output)
- * follows b2k.m2364j(). Geometry and recognition remain separate stages.
+ * Executes the source-configured b2k detector and converts its probability map into run and
+ * connected-component data for h2k contour extraction.
  */
 internal class AscentDetectorOcrPipeline(
-    private val session: OrtSession,
     private val inputName: String,
     private val runner: SessionRunner,
 ) {
@@ -33,7 +24,6 @@ internal class AscentDetectorOcrPipeline(
 
     fun interface SessionRunner {
         fun run(
-            session: OrtSession,
             inputName: String,
             input: FloatArray,
             inputShape: LongArray,
@@ -66,12 +56,7 @@ internal class AscentDetectorOcrPipeline(
             shape.tensorHeight.toLong(),
             shape.tensorWidth.toLong(),
         )
-        val output = runner.run(
-            session = session,
-            inputName = inputName,
-            input = input,
-            inputShape = inputShape,
-        )
+        val output = runner.run(inputName, input, inputShape)
         require(output.shape.size == 4) {
             "Detector output must have [batch, channels, height, width] dimensions"
         }
@@ -107,59 +92,13 @@ internal class AscentDetectorOcrPipeline(
 
     companion object {
         fun forSessions(
-            environment: OrtEnvironment,
             sessions: AscentOnnxSessionFactory.Sessions,
         ): AscentDetectorOcrPipeline = AscentDetectorOcrPipeline(
-            session = sessions.detector,
             inputName = sessions.detectorInputName,
-            runner = AscentOrtDetectorSessionRunner(environment),
+            runner = SessionRunner { name, input, shape ->
+                val output = sessions.detector.run(name, input, shape)
+                TensorOutput(output.shape, output.values)
+            },
         )
-    }
-}
-
-/** ONNX Runtime implementation of the source b2k detector inference call. */
-internal class AscentOrtDetectorSessionRunner(
-    private val environment: OrtEnvironment,
-) : AscentDetectorOcrPipeline.SessionRunner {
-
-    override fun run(
-        session: OrtSession,
-        inputName: String,
-        input: FloatArray,
-        inputShape: LongArray,
-    ): AscentDetectorOcrPipeline.TensorOutput {
-        val expectedInputSize = inputShape.fold(1L) { total, dimension ->
-            require(dimension > 0L) { "Detector input dimensions must be positive" }
-            Math.multiplyExact(total, dimension)
-        }
-        require(expectedInputSize == input.size.toLong()) {
-            "Detector input buffer does not match its tensor shape"
-        }
-
-        val tensor = OnnxTensor.createTensor(
-            environment,
-            FloatBuffer.wrap(input),
-            inputShape,
-        )
-        try {
-            val result = session.run(mapOf(inputName to tensor))
-            try {
-                require(result.size() > 0) { "Detector returned no output tensors" }
-                val output = result[0] as? OnnxTensor
-                    ?: error("Detector output is not an ONNX tensor")
-                val outputShape = output.info.shape.copyOf()
-                val buffer = output.floatBuffer.duplicate()
-                val values = FloatArray(buffer.remaining())
-                buffer.get(values)
-                return AscentDetectorOcrPipeline.TensorOutput(
-                    shape = outputShape,
-                    probabilities = values,
-                )
-            } finally {
-                result.close()
-            }
-        } finally {
-            tensor.close()
-        }
     }
 }
