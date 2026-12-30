@@ -53,7 +53,7 @@ internal object AscentA5pSliceSupport {
     /**
      * a5p.m245q(): estimate bytes as width × full height, or width × the selected slice height.
      */
-    fun estimatedWorkingBytes(
+    fun estimatedWorkingPixels(
         dimensions: AscentImageDimensions.Dimensions?,
         selectedSlice: AscentSliceGeometry.Slice?,
     ): Long {
@@ -330,7 +330,7 @@ internal object AscentA5pSliceSupport {
         return try {
             val rect = Rect(0, slice.top, slice.width, slice.bottom)
             Canvas(destination).apply {
-                drawBitmap(overlayBitmap, null, rect, Paint(Paint.ANTI_ALIAS_FLAG))
+                drawBitmap(overlayBitmap, null, rect, Paint(Paint.FILTER_BITMAP_FLAG))
                 drawRect(rect, Paint().apply { color = UNTRANSLATED_OVERLAY_COLOR })
             }
             true
