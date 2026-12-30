@@ -46,14 +46,4 @@ check_url "$manga_base/det/manga_det.onnx"
 check_url "$manga_base/rec/manga_rec.onnx"
 check_url "$manga_base/ppocrv6_dict.txt"
 
-# NCNN model files are downloaded by the app on first use, never bundled.
-ncnn_base="https://raw.githubusercontent.com/nihui/ncnn-android-ppocrv5/671ac4a/app/src/main/assets"
-for file in \
-  PP_OCRv5_mobile_det.ncnn.param \
-  PP_OCRv5_mobile_det.ncnn.bin \
-  PP_OCRv5_mobile_rec.ncnn.param \
-  PP_OCRv5_mobile_rec.ncnn.bin; do
-  check_url "$ncnn_base/$file"
-done
-
 echo "OCR model URL preflight passed. No OCR model weights were downloaded or packaged."

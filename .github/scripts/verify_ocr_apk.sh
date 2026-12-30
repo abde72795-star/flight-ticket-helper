@@ -12,8 +12,10 @@ for apk in "${APKS[@]}"; do
   echo "Inspecting $apk"
   listing="$(unzip -Z1 "$apk")"
 
-  if ! grep -Fxq 'lib/arm64-v8a/libkodomo_ppocr_ncnn.so' <<<"$listing"; then
-    echo "The arm64 NCNN JNI runtime is missing from $apk" >&2
+  legacy_ocr_native="$(grep -Ei '^lib/[^/]+/lib(opencv[^/]*|ncnn[^/]*|kodomo_ppocr_ncnn)\.so$' <<<"$listing" || true)"
+  if [[ -n "$legacy_ocr_native" ]]; then
+    echo "Removed OpenCV/NCNN native libraries are still packaged in $apk:" >&2
+    echo "$legacy_ocr_native" >&2
     exit 1
   fi
 
@@ -24,12 +26,12 @@ for apk in "${APKS[@]}"; do
     exit 1
   fi
 
-  ocr_weights="$(grep -Ei '(^|/)(inference\.onnx|manga_(det|rec)\.onnx|PP_OCRv5_mobile_(det|rec)\.ncnn\.(param|bin))$' <<<"$listing" || true)"
+  ocr_weights="$(grep -Ei '(^|/)(inference\.onnx|manga_(det|rec)\.onnx)$' <<<"$listing" || true)"
   if [[ -n "$ocr_weights" ]]; then
     echo "OCR detector/recogniser weights must not be packaged in the APK:" >&2
     echo "$ocr_weights" >&2
     exit 1
   fi
 
-  echo "APK checks passed: arm64 JNI present; no OCR model weights bundled."
+  echo "APK checks passed: arm64-only ABI; no OpenCV/NCNN runtime or OCR model weights bundled."
 done
