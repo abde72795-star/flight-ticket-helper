@@ -18,6 +18,21 @@ internal enum class AscentOcrMode {
  */
 internal object AscentOcrModePolicy {
 
+    /**
+     * woh.m38369M(): the reader's special-read low-tier gate.
+     *
+     * Preserve all three source conditions independently: non-64-bit process, Android low-RAM
+     * classification, or total physical memory strictly below 3 GiB.
+     */
+    fun isLowTierForSpecialRead(
+        is64Bit: Boolean,
+        isLowRamDevice: Boolean,
+        totalMemoryBytes: Long,
+    ): Boolean =
+        !is64Bit ||
+            isLowRamDevice ||
+            totalMemoryBytes < 3L * 1024L * 1024L * 1024L
+
     /** woh.m38414h1(): ML_KIT, or ML_PLUS_PP for Japanese when ppmerge is absent. */
     fun prefersMlKitForMode(
         mode: AscentOcrMode,
