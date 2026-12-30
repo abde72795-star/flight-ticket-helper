@@ -26,11 +26,9 @@ internal class AscentTurns {
         lock.lock()
         try {
             waiting.add(waiter)
-            if (!isActive()) {
-                waiting.remove(waiter)
-                released.signalAll()
-                return false
-            }
+            // Source waits once before the main arbitration loop when the reader is
+            // currently far away and a nearer request may still arrive. Activity is
+            // checked only after this initial wait, exactly as PageTranslation.Turns.enter().
             if (!taken && far() > 0 && nearerMayAsk()) {
                 released.await(WAIT_INTERVAL_MS, TimeUnit.MILLISECONDS)
             }
