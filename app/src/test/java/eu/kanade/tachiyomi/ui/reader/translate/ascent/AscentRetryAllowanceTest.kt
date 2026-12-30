@@ -33,15 +33,16 @@ class AscentRetryAllowanceTest {
     }
 
     @Test
-    fun onePendingTimerIsRetainedUntilAnEarlierDueTimeExists() {
+    fun anEarlierPageCanMoveTheSinglePendingTimerForward() {
         val retries = AscentRetryAllowance()
 
-        retries.failed("near", 1_000L) shouldBe 5_000L
-        retries.failed("later", 2_000L).shouldBeNull()
+        retries.failed("same", 0L) shouldBe 5_000L
+        retries.due(5_000L).shouldContainExactly("same")
 
-        retries.due(6_000L).shouldContainExactly("near")
-        retries.next(6_000L) shouldBe 6_000L
-        retries.due(12_000L).shouldContainExactly("later")
+        retries.failed("same", 5_000L) shouldBe 10_000L
+        retries.failed("new", 6_000L) shouldBe 5_000L
+
+        retries.due(11_000L).toSet() shouldBe setOf("same", "new")
     }
 
     @Test
@@ -51,9 +52,10 @@ class AscentRetryAllowanceTest {
         retries.failed("first", 0L) shouldBe 5_000L
         retries.failed("second", 1_000L).shouldBeNull()
 
-        retries.answered(5_000L) shouldBe 6_000L
-        retries.due(11_000L).toSet().shouldBe(setOf("first", "second"))
-        retries.answered(11_000L).shouldBeNull()
+        retries.answered(2_000L).shouldBeNull()
+        retries.due(5_000L).toSet() shouldBe setOf("first", "second")
+
+        retries.failed("fresh", 6_000L) shouldBe 5_000L
     }
 
     @Test
