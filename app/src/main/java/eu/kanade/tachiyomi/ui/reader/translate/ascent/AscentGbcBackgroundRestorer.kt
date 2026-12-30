@@ -373,15 +373,11 @@ internal object AscentGbcBackgroundRestorer {
             selectedIndex += selectedStep
         }
 
-        val histogramPair = if (secondaryFilter == null) {
-            AscentGbcBackgroundHistogram.splitBackgroundClasses(
-                pixels = pixels,
-                width = width,
-                selected = letteringZone,
-            )
-        } else {
-            null
-        }
+        // Source gbc.f delegates this branch to hac when srb is null. The hac class body
+        // is absent from the available diagnostic DEX tree, so the provisional Otsu helper is
+        // deliberately not substituted here. Continue through gbc's own clustering fallback;
+        // parity for the hac-success branch remains explicitly incomplete until its body is recovered.
+        val histogramPair: AscentGbcBackgroundHistogram.ColorPair? = null
 
         if (histogramPair != null) {
             val palette = ArrayList<PaletteEntry>()
