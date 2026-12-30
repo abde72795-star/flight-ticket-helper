@@ -1,50 +1,43 @@
 // This init script deliberately narrows the app's Kotlin/Java compile inputs to Ascent only.
-gradle.projectsEvaluated {
-    def app = gradle.rootProject.findProject(":app")
-    if (app == null) {
-        throw new GradleException("The :app project is required for isolated Ascent validation.")
-    }
+gradle.afterProject { project, state ->
+    if (project.path == ":app") {
+        def sourceSpecs = [
+            "compilePreviewKotlin": "/app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ascent/",
+            "compilePreviewUnitTestKotlin": "/app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/ascent/",
+        ]
+        def javaTasks = [
+            "compilePreviewJavaWithJavac",
+            "compilePreviewUnitTestJavaWithJavac",
+        ] as Set
 
-    def sourceSpecs = [
-        "compilePreviewKotlin": "/app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/ascent/",
-        "compilePreviewUnitTestKotlin": "/app/src/test/java/eu/kanade/tachiyomi/ui/reader/translate/ascent/",
-    ]
-    def javaTasks = [
-        "compilePreviewJavaWithJavac",
-        "compilePreviewUnitTestJavaWithJavac",
-    ] as Set
+        project.tasks.configureEach { task ->
+            if (sourceSpecs.containsKey(task.name)) {
+                def expectedPath = sourceSpecs[task.name]
+                def selected = task.source.files.findAll { file ->
+                    file.canonicalPath.replace('\\', '/').contains(expectedPath)
+                }.sort { left, right -> left.absolutePath <=> right.absolutePath }
 
-    app.tasks.configureEach { task ->
-        if (sourceSpecs.containsKey(task.name)) {
-            def expectedPath = sourceSpecs[task.name]
-            def selected = task.source.files.findAll { file ->
-                file.canonicalPath.replace('\\', '/').contains(expectedPath)
-            }.sort { left, right -> left.absolutePath <=> right.absolutePath }
+                if (selected.isEmpty()) {
+                    throw new GradleException("No Ascent-only source files were selected for ${task.path}; expected ${expectedPath}")
+                }
 
-            if (selected.isEmpty()) {
-                throw new GradleException("No Ascent-only source files were selected for ${task.path}; expected ${expectedPath}")
-            }
-
-            task.setSource(selected)
-            task.doFirst {
-                logger.lifecycle("Ascent isolated validation: compiling ${selected.size()} files from ${expectedPath}")
-            }
-        } else if (javaTasks.contains(task.name)) {
-            // The Ascent port and its selected tests are Kotlin. Do not compile unrelated app Java sources.
-            task.setSource([])
-            task.doFirst {
-                logger.lifecycle("Ascent isolated validation: skipped non-Ascent Java sources for ${task.path}")
-            }
-        } else if (task.name == "downloadBundledTranslationFonts") {
-            // Font generation is a packaging concern and is not part of Ascent component tests.
-            task.enabled = false
-        } else if (task.name == "testPreviewUnitTest") {
-            task.filter {
-                includeTestsMatching("eu.kanade.tachiyomi.ui.reader.translate.ascent.*")
-            }
-            task.doFirst {
-                logger.lifecycle("Ascent isolated validation: running only eu.kanade.tachiyomi.ui.reader.translate.ascent tests")
+                task.setSource(selected)
+                task.doFirst {
+                    logger.lifecycle("Ascent isolated validation: compiling ${selected.size()} files from ${expectedPath}")
+                }
+            } else if (javaTasks.contains(task.name)) {
+                task.setSource([])
+            } else if (task.name == "downloadBundledTranslationFonts") {
+                task.enabled = false
+            } else if (task.name == "testPreviewUnitTest") {
+                task.filter {
+                    includeTestsMatching("eu.kanade.tachiyomi.ui.reader.translate.ascent.*")
+                }
+                task.doFirst {
+                    logger.lifecycle("Ascent isolated validation: running only eu.kanade.tachiyomi.ui.reader.translate.ascent tests")
+                }
             }
         }
+        project.logger.lifecycle("Ascent isolated source filters attached to ${project.path}.")
     }
 }
