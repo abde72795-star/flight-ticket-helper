@@ -54,9 +54,9 @@ internal object AscentGbcMaskOps {
 
         val clusters = ArrayList<Accumulator>()
         for (color in samples) {
-            val red = red(color)
-            val green = green(color)
-            val blue = blue(color)
+            val red = redChannel(color)
+            val green = greenChannel(color)
+            val blue = blueChannel(color)
             var nearest: Accumulator? = null
             var nearestDistance = Int.MAX_VALUE
 
@@ -159,9 +159,9 @@ internal object AscentGbcMaskOps {
 
     /** gbc.m21272d: absolute per-channel RGB difference, ignoring alpha. */
     fun rgbDistance(first: Int, second: Int): Int =
-        kotlin.math.abs(red(first) - red(second)) +
-            kotlin.math.abs(green(first) - green(second)) +
-            kotlin.math.abs(blue(first) - blue(second))
+        kotlin.math.abs(redChannel(first) - redChannel(second)) +
+            kotlin.math.abs(greenChannel(first) - greenChannel(second)) +
+            kotlin.math.abs(blueChannel(first) - blueChannel(second))
 
     /** gbc.m21273e: queue a flattened pixel index once unless another mask blocks it. */
     fun enqueueIfAvailable(
@@ -180,9 +180,9 @@ internal object AscentGbcMaskOps {
         queue[tail] = index
         return tail + 1
     }
-    private fun red(color: Int): Int = (color ushr 16) and 0xff
-    private fun green(color: Int): Int = (color ushr 8) and 0xff
-    private fun blue(color: Int): Int = color and 0xff
+    private fun redChannel(color: Int): Int = (color ushr 16) and 0xff
+    private fun greenChannel(color: Int): Int = (color ushr 8) and 0xff
+    private fun blueChannel(color: Int): Int = color and 0xff
 
     private fun rgb(red: Int, green: Int, blue: Int): Int =
         0xff000000.toInt() or (red shl 16) or (green shl 8) or blue
