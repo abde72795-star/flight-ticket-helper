@@ -152,3 +152,8 @@ Added \`AscentPaddleEngineManager.kt\` and unit tests from the actual n9i Smali 
 - Memory release thresholds mirror the source: trim >=40, level 15, or level 10 after more than 30 seconds idle; low-memory callback releases too.
 
 The factory remains injected because Ascent's concrete \`b2k\`/ONNX session creation and \`u9i\` model-file verification are separate source components. This port does not claim the real ONNX session factory or model downloader has been migrated.
+
+
+## Registry/session test-source correction
+
+Moved the SHA-256 pattern initialization before the model descriptors so descriptor validation cannot read an uninitialized object field. Normalized test backticks and corrected the final backoff assertion to the 600,000 ms cap.

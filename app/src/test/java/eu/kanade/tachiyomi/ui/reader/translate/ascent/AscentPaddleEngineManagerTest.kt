@@ -13,7 +13,7 @@ class AscentPaddleEngineManagerTest {
     }
 
     @Test
-    fun \`reuses a matching session and retains least recently used order\`() {
+    fun `reuses a matching session and retains least recently used order`() {
         var now = 1_000L
         val created = mutableListOf<FakeSession>()
         val manager = AscentPaddleEngineManager(
@@ -39,7 +39,7 @@ class AscentPaddleEngineManagerTest {
     }
 
     @Test
-    fun \`switching the same language profile closes its previous session\`() {
+    fun `switching the same language profile closes its previous session`() {
         val created = mutableListOf<FakeSession>()
         val manager = AscentPaddleEngineManager(
             createSession = { FakeSession(it.cacheKey).also(created::add) },
@@ -55,7 +55,7 @@ class AscentPaddleEngineManagerTest {
     }
 
     @Test
-    fun \`session creation failure uses 30 second exponential backoff capped at ten minutes\`() {
+    fun `session creation failure uses 30 second exponential backoff capped at ten minutes`() {
         var now = 5_000L
         var attempts = 0
         val manager = AscentPaddleEngineManager<FakeSession>(
@@ -81,12 +81,11 @@ class AscentPaddleEngineManagerTest {
             now += wait
             manager.acquire(AscentOcrModelRegistry.Language.LATIN, profile(), false)
         }
-        manager.nextRetryInMillis(AscentOcrModelRegistry.Language.LATIN) shouldBe 0L
-            .let { manager.nextRetryInMillis(AscentOcrModelRegistry.Language.LATIN) }
+        manager.nextRetryInMillis(AscentOcrModelRegistry.Language.LATIN) shouldBe 600_000L
     }
 
     @Test
-    fun \`linkage error disables the runtime and closes every session\`() {
+    fun `linkage error disables the runtime and closes every session`() {
         val manager = AscentPaddleEngineManager<FakeSession>(
             createSession = { throw UnsatisfiedLinkError("runtime missing") },
             runtimeVersion = "test-runtime",
@@ -98,7 +97,7 @@ class AscentPaddleEngineManagerTest {
     }
 
     @Test
-    fun \`device profile matches source memory pixel block and spin policy\`() {
+    fun `device profile matches source memory pixel block and spin policy`() {
         val low = AscentPaddleEngineManager.deviceProfile(
             is64Bit = true,
             totalMemoryBytes = AscentPaddleEngineManager.LOW_TIER_MEMORY_BYTES - 1,
@@ -137,7 +136,7 @@ class AscentPaddleEngineManagerTest {
     }
 
     @Test
-    fun \`trim memory levels follow the source thresholds\`() {
+    fun `trim memory levels follow the source thresholds`() {
         var now = 50_000L
         val manager = AscentPaddleEngineManager<FakeSession>(
             createSession = { FakeSession(it.cacheKey) },
