@@ -281,7 +281,7 @@ internal object AscentGbcBackgroundRestorer {
             selectedIndex += selectedStep
         }
 
-        val histogramPair = if (secondaryFilter == null && selectedPixels.isNotEmpty()) {
+        val histogramPair = if (secondaryFilter == null) {
             AscentGbcBackgroundHistogram.splitBackgroundClasses(
                 pixels = pixels,
                 width = width,
@@ -561,11 +561,10 @@ internal object AscentGbcBackgroundRestorer {
                         val parentIndex = parentY * coarse.width + parentX
                         val coverage = coarse.coverage[parentIndex]
                         if (coverage <= 0f) return
-                        val effectiveWeight = interpolation * coverage
-                        red += (coarse.red[parentIndex] / coverage) * effectiveWeight
-                        green += (coarse.green[parentIndex] / coverage) * effectiveWeight
-                        blue += (coarse.blue[parentIndex] / coverage) * effectiveWeight
-                        weight += effectiveWeight
+                        red += (coarse.red[parentIndex] / coverage) * interpolation
+                        green += (coarse.green[parentIndex] / coverage) * interpolation
+                        blue += (coarse.blue[parentIndex] / coverage) * interpolation
+                        weight += interpolation
                     }
 
                     accumulate(x0, y0, (1f - fx) * (1f - fy))
