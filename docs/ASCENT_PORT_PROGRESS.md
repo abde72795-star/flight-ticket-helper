@@ -127,3 +127,14 @@ The planner preserves:
 - Up to eight additional follow-up pages, only when the initial right-side context is fully contiguous.
 
 Key creation is injected as a callback until the exact Shinpo page identity/delimiter adapter is connected; the planner does not invent a cache-key format.
+
+
+## Seventh faithful Kotlin port: a9i original model registry
+
+Added \`AscentOcrModelRegistry.kt\` with a source-complete registry based on the exact \`a9i.<clinit>()\` body. It includes the detector, all ten recognizer families and their dictionaries, plus the Quick model and dictionary:
+- 23 original model files, each with exact filename, expected byte size, immutable revision URL and SHA-256.
+- Arabic recognizer retains the source \`reverseOutput=true\` flag.
+- The source language map maps both Chinese and Japanese to the same Han recognizer descriptor; AUTO is not a recognizer entry and must be resolved by the OCR route before lookup.
+- Sizes remain hex literals from Smali, avoiding lossy transcription.
+
+Unit tests assert the file count, pinned URLs, SHA-256 shape, unique filenames, Han aliasing and Arabic output flag. Download/session lifecycle remains separate: a9i defines descriptors; n9i/u9i/iqi own loading and verification.
