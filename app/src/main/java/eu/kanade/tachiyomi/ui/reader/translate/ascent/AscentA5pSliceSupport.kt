@@ -136,6 +136,7 @@ internal object AscentA5pSliceSupport {
         sliceIndex: Int,
     ): Boolean {
         val layout = processor.layout() ?: return false
+        if (sliceIndex !in state.previewOverlayDrawn.indices) return false
         val slice = layout.slices.getOrNull(sliceIndex) ?: return false
         val decoded = processor.decodeSlice(slice) ?: return false
         return try {
@@ -170,6 +171,9 @@ internal object AscentA5pSliceSupport {
 
         if (hasProgress && !showUntranslatedPictures) {
             val layout = processor.layout() ?: return bitmap
+            require(state.translated.size == layout.slices.size) {
+                "Slice state must match the decoded page's original slice count"
+            }
             for (index in 0 until layout.slices.size) {
                 if (state.translated[index] || state.previewOverlayDrawn[index]) continue
                 if (drawUntranslatedOverlay(processor, bitmap, layout.slices[index])) {
