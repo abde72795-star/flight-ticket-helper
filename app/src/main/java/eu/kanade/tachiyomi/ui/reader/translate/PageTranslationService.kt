@@ -20,6 +20,7 @@ import android.os.Debug
 import android.os.Process
 import android.os.SystemClock
 import android.util.LruCache
+import ai.onnxruntime.OrtEnvironment
 import android.widget.Toast
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.ui.reader.translate.ai.AiException
@@ -564,7 +565,20 @@ object PageTranslationService {
             confidenceThresholdPercent = { 0 },
         )
     }
-    private val ascentAutoOcr by lazy { AscentAutoOcrEngine(mlKitOcr, paddleOcrV5, paddleMangaOcr) }
+    private val ascentPaddleResources by lazy {
+        AscentPaddleResourceRepository(
+            context = application,
+            environment = OrtEnvironment.getEnvironment(),
+            // k2k's text-validity helper is not present in the available Ascent source snapshot;
+            // keep Quick recognition disabled until that validator is ported exactly.
+            runtimeOptions = "quick=0",
+        )
+    }
+    private val ascentPaddleV5 by lazy { AscentPaddleOcrEngine(ascentPaddleResources, paddleOcrV5) }
+    private val ascentPaddleManga by lazy { AscentPaddleOcrEngine(ascentPaddleResources, paddleMangaOcr) }
+    private val ascentAutoOcr by lazy {
+        AscentAutoOcrEngine(mlKitOcr, ascentPaddleV5, ascentPaddleManga)
+    }
     private val ncnnOcr by lazy {
         // NCNN model weights are downloaded once to app-private storage on first use.
         NcnnPaddleOcrEngine(

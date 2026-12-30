@@ -95,6 +95,7 @@ internal class AscentPaddleResourceRepository(
     fun pageRecognizer(
         quickAllowed: Boolean,
         isValidText: (String) -> Boolean,
+        acceptBounds: (AscentDetectorPolygonFilter.Bounds) -> Boolean = { true },
     ): AscentPaddlePageRecognizer {
         val textRecognizer = AscentPaddleTextRecognizer(
             runner = AscentOrtRecognizerSessionRunner(environment),
@@ -113,6 +114,7 @@ internal class AscentPaddleResourceRepository(
                 resourcesForLanguage(language, quickAllowed)
             },
             recognizer = textRecognizer,
+            acceptBounds = acceptBounds,
         )
         return AscentPaddlePageRecognizer { pixels, width, height, language ->
             pageEngine.recognize(pixels, width, height, language)

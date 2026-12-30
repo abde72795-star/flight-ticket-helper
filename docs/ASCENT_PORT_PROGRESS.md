@@ -503,3 +503,16 @@ Added `AscentPaddleResourceRepository`, joining the source components into a lan
 - Uses the Android memory/64-bit device profile and the same source options for memory and worker settings.
 
 The repository exposes a concrete Paddle page-recognizer adapter but does not yet replace Shinpo's OCR route; ML Kit routing, the original woh orchestration, csb/gbc rendering, and ReaderViewModel integration remain the next stage.
+
+
+## Thirtieth integration component: use Ascent Paddle inside Shinpo's existing automatic OCR route
+
+Added `AscentPaddleOcrEngine` implementing the existing `UncoveredOcrEngine` contract:
+- Converts Ascent quadrilaterals, confidence, vertical crop state and tilt into Shinpo `TextBlock` geometry.
+- Supports the languages/scripts actually present in the a9i model registry; AUTO is resolved only from evidence, and unsupported scripts remain on the existing Paddle fallback.
+- For missed-region OCR, the Ascent detector rejects candidates already covered by an ML Kit line using Shinpo's existing half-overlap geometry rule.
+- Model downloads and ONNX sessions use the new resource repository; until a model is present or when ONNX fails, the existing Paddle V5/Manga reader remains the fallback.
+- The existing `AscentAutoOcrEngine` now selects these Ascent-backed wrappers; the old translation provider, OCR preferences and manual engine choices are untouched.
+- Quick recognition remains disabled in production wiring until the missing k2k text-validity helper can be ported from a source-complete class.
+
+This is the first live OCR route integration in Shinpo. Device/runtime acceptance and reader-page validation remain separate gates.
