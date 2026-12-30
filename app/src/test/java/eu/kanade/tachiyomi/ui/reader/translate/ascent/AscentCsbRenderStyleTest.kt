@@ -82,4 +82,30 @@ class AscentCsbRenderStyleTest {
         AscentCsbRenderStyle.widestLineWidth(listOf(-3f, 12f, 18f, 4f)) shouldBe 18f
         AscentCsbRenderStyle.widestLineWidth(emptyList()) shouldBe 0f
     }
+    @Test
+    fun testSourceBinaryFitSearchFindsLargestFeasibleSizeInNineSteps() {
+        val size = AscentCsbRenderStyle.largestFittingTextSize(
+            minimumTextSizePx = 10f,
+            maximumTextSizePx = 20f,
+        ) { it <= 15f }
+
+        size shouldBe 15f
+    }
+
+    @Test
+    fun testSourceBinaryFitSearchReturnsNullWhenNoCandidateFits() {
+        AscentCsbRenderStyle.largestFittingTextSize(
+            minimumTextSizePx = 10f,
+            maximumTextSizePx = 20f,
+        ) { false } shouldBe null
+    }
+
+    @Test
+    fun testSourceBinaryFitSearchRejectsMaximumBelowMinimum() {
+        AscentCsbRenderStyle.largestFittingTextSize(
+            minimumTextSizePx = 10f,
+            maximumTextSizePx = 9f,
+        ) { true } shouldBe null
+    }
+
 }
