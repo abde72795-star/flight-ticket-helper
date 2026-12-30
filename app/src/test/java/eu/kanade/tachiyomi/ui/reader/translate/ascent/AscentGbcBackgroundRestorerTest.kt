@@ -57,6 +57,70 @@ class AscentGbcBackgroundRestorerTest {
         )
     }
 
+
+    @Test
+    fun enclosedPixelsAreCountedInsideTheLetteringZoneAndOutsideExterior() {
+        val strokes = booleanArrayOf(false, false, false, true)
+        val letteringZone = booleanArrayOf(true, true, false, true)
+        val exterior = booleanArrayOf(false, true, false, false)
+
+        val enclosed = AscentGbcBackgroundRestorer.sourceEnclosedLetterPixelCount(
+            strokes = strokes,
+            letteringZone = letteringZone,
+            exterior = exterior,
+        )
+
+        kotlin.test.assertEquals(1, enclosed)
+    }
+
+    @Test
+    fun enclosedInteriorFillChangesOnlyNonExteriorPixelsInsideTheLetteringZone() {
+        val strokes = booleanArrayOf(false, false, false, true)
+        val letteringZone = booleanArrayOf(true, true, false, true)
+        val exterior = booleanArrayOf(false, true, false, false)
+
+        AscentGbcBackgroundRestorer.applySourceEnclosedInteriorFill(
+            strokes = strokes,
+            letteringZone = letteringZone,
+            exterior = exterior,
+            maximumEnclosedShare = 0.5f,
+        )
+
+        assertArrayEquals(booleanArrayOf(true, false, false, true), strokes)
+    }
+
+    @Test
+    fun antialiasExpansionRequiresFirstDilationAndDistanceAbove36() {
+        assertTrue(
+            AscentGbcBackgroundRestorer.shouldAddSourceAntialiasStroke(
+                inFirstDilation = true,
+                alreadyStroke = false,
+                backgroundDistance = 37,
+            ),
+        )
+        assertFalse(
+            AscentGbcBackgroundRestorer.shouldAddSourceAntialiasStroke(
+                inFirstDilation = false,
+                alreadyStroke = false,
+                backgroundDistance = 200,
+            ),
+        )
+        assertFalse(
+            AscentGbcBackgroundRestorer.shouldAddSourceAntialiasStroke(
+                inFirstDilation = true,
+                alreadyStroke = true,
+                backgroundDistance = 200,
+            ),
+        )
+        assertFalse(
+            AscentGbcBackgroundRestorer.shouldAddSourceAntialiasStroke(
+                inFirstDilation = true,
+                alreadyStroke = false,
+                backgroundDistance = 36,
+            ),
+        )
+    }
+
     @Test
     fun letterStrokeRejectsTieWithBackgroundDistance() {
         assertFalse(
