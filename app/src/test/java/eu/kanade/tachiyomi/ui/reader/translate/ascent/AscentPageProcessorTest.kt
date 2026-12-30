@@ -49,6 +49,68 @@ class AscentPageProcessorTest {
         AscentImageDimensions.read(ByteArray(32)) shouldBe null
     }
 
+
+    @Test
+    fun testWebpLossyVp8DimensionsMatchOriginalNnjParser() {
+        val bytes = webpHeader("VP8 ").apply {
+            this[23] = 0x9d.toByte()
+            this[24] = 0x01
+            this[25] = 0x2a
+            this[26] = 0x80.toByte()
+            this[27] = 0x02
+            this[28] = 0xe0.toByte()
+            this[29] = 0x01
+        }
+
+        val dimensions = AscentImageDimensions.read(bytes)
+        dimensions?.width shouldBe 640
+        dimensions?.height shouldBe 480
+    }
+
+    @Test
+    fun testWebpLosslessVp8lPackedDimensionsMatchOriginalNnjParser() {
+        val bytes = webpHeader("VP8L").apply {
+            this[20] = 0x2f
+            this[21] = 0x01
+            this[22] = 0xc0.toByte()
+            this[23] = 0x77
+            this[24] = 0x00
+        }
+
+        val dimensions = AscentImageDimensions.read(bytes)
+        dimensions?.width shouldBe 257
+        dimensions?.height shouldBe 480
+    }
+
+    @Test
+    fun testWebpExtendedVp8xCanvasDimensionsMatchOriginalNnjParser() {
+        val bytes = webpHeader("VP8X").apply {
+            // VP8X stores each canvas dimension minus one as a 24-bit little-endian value.
+            this[24] = 0x7f
+            this[25] = 0x02
+            this[26] = 0x00
+            this[27] = 0xdf.toByte()
+            this[28] = 0x01
+            this[29] = 0x00
+        }
+
+        val dimensions = AscentImageDimensions.read(bytes)
+        dimensions?.width shouldBe 640
+        dimensions?.height shouldBe 480
+    }
+
+    @Test
+    fun testUnknownAndTruncatedWebpChunkFallsBackWithoutInventedDimensions() {
+        AscentImageDimensions.read(webpHeader("VP8?")) shouldBe null
+        AscentImageDimensions.read(webpHeader("VP8 ").copyOf(29)) shouldBe null
+    }
+
+    private fun webpHeader(chunk: String): ByteArray = ByteArray(30).apply {
+        "RIFF".toByteArray(Charsets.US_ASCII).copyInto(this, 0)
+        "WEBP".toByteArray(Charsets.US_ASCII).copyInto(this, 8)
+        chunk.toByteArray(Charsets.US_ASCII).copyInto(this, 12)
+    }
+
     @Test
     fun testLayoutUsesOriginalSliceCountAndKeys() {
         val processor = AscentPageProcessor(
