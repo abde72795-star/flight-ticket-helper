@@ -269,3 +269,17 @@ A source review of b2k.o() showed recognizer crops use a different normalization
 - normalization to [-1, 1], not the e2k mean/std normalization used by the detector path.
 
 Renamed the previous e2k-based helper to \`AscentDetectorTensorPreprocessor\` to keep those two model-input contracts distinct. Tests cover ordinary/rotated/extreme aspect ratios, zero padding and recognizer normalization.
+
+
+## Fourteenth faithful Kotlin port: b2k recognizer crop preprocessing
+
+A source review of b2k.o() showed recognizer crops use a different normalization path from detector preprocessing. Added \`AscentRecognizerTensorPreprocessor\`:
+- fixed recognizer height 48;
+- aspect-ratio-derived width, with a minimum width of 320 for already-rotated/vertical crops;
+- width minimum 8 and maximum 3,200;
+- content width is separate from tensor width so unused right-hand tensor space remains zero-filled;
+- half-pixel bilinear sampling via d2k;
+- source channel shifts [0, 8, 16];
+- normalization to [-1, 1], not the e2k mean/std normalization used by the detector path.
+
+The e2k mean/std path is maintained separately as \`AscentDetectorTensorPreprocessor\`. Tests cover ordinary/rotated/extreme aspect ratios, zero padding and recognizer normalization.

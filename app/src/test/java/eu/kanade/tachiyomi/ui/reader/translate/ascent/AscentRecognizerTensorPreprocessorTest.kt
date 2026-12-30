@@ -5,14 +5,27 @@ import org.junit.jupiter.api.Test
 
 class AscentRecognizerTensorPreprocessorTest {
 
-    private fun region(width: Int, height: Int, rotated: Boolean = false, pixels: IntArray? = null) =
-        AscentOcrRegion(
-            pixels = pixels ?: IntArray(width * height),
-            width = width,
-            height = height,
-            quadrilateral = doubleArrayOf(0.0, 0.0, width.toDouble(), 0.0, width.toDouble(), height.toDouble(), 0.0, height.toDouble()),
-            alreadyRotated = rotated,
-        )
+    private fun region(
+        width: Int,
+        height: Int,
+        rotated: Boolean = false,
+        pixels: IntArray? = null,
+    ) = AscentOcrRegion(
+        pixels = pixels ?: IntArray(width * height),
+        width = width,
+        height = height,
+        quadrilateral = doubleArrayOf(
+            0.0,
+            0.0,
+            width.toDouble(),
+            0.0,
+            width.toDouble(),
+            height.toDouble(),
+            0.0,
+            height.toDouble(),
+        ),
+        alreadyRotated = rotated,
+    )
 
     @Test
     fun testRegularCropUsesFortyEightPixelHeightAndAspectWidth() {
@@ -24,7 +37,9 @@ class AscentRecognizerTensorPreprocessorTest {
 
     @Test
     fun testRotatedCropUsesThreeHundredTwentyPixelMinimumWidth() {
-        val shape = AscentRecognizerTensorPreprocessor.targetShape(region(2, 1, rotated = true))
+        val shape = AscentRecognizerTensorPreprocessor.targetShape(
+            region(2, 1, rotated = true),
+        )
         shape.height shouldBe 48
         shape.contentWidth shouldBe 96
         shape.tensorWidth shouldBe 320
@@ -66,6 +81,7 @@ class AscentRecognizerTensorPreprocessorTest {
             region(width = 1, height = 2_000, pixels = IntArray(2_000) { gray }),
         )
         val planeSize = 48 * 8
+
         data[0] shouldBe ((128f / 255f) - 0.5f) / 0.5f
         data[1] shouldBe 0f
         data[planeSize] shouldBe ((128f / 255f) - 0.5f) / 0.5f
