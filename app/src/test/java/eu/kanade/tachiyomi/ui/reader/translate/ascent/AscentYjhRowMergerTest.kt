@@ -20,6 +20,7 @@ class AscentYjhRowMergerTest {
         val balloon = row(
             text = "Hello",
             bounds = Rect(10, 10, 90, 40),
+            confidence = 0.7f,
             region = Rect(0, 0, 100, 100),
             childRects = listOf(Rect(15, 15, 85, 35)),
             rowHeight = 30,
