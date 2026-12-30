@@ -170,7 +170,6 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                 OcrEngineMode.PADDLE_V6_SMALL.id to "PP-OCRv6 Small · توازن السرعة والدقة",
                 OcrEngineMode.PADDLE_MANGA_V6.id to "PP-OCRv6 Manga · محلي",
                 OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
-                OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
                 OcrEngineMode.MLKIT.id to "Google ML Kit · محلي",
             )
             Chooser(

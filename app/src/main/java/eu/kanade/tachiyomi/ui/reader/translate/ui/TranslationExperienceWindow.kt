@@ -290,7 +290,6 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
                 OcrEngineMode.PADDLE.id to "PP-OCRv6 · محلي",
                 OcrEngineMode.PADDLE_MANGA_V6.id to "PP-OCRv6 Manga · محلي",
                 OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
-                OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
                 OcrEngineMode.MLKIT.id to stringResource(KMR.strings.translate_ocr_mlkit),
             )
             val selectedOcrIndex = ocrItems.indexOfFirst { it.first == ocr }.coerceAtLeast(0)
@@ -320,12 +319,7 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
                 fontSize = 10.sp,
             )
             // KMK -->
-            if (ocr == OcrEngineMode.NCNN.id) {
-                val ncnnVulkan by prefs.ocrNcnnVulkan().collectAsState()
-                PopupSwitch(stringResource(KMR.strings.translate_ocr_ncnn_vulkan), ncnnVulkan) {
-                    prefs.ocrNcnnVulkan().set(it)
-                }
-            } else if (ocr != OcrEngineMode.MLKIT.id) {
+            if (ocr != OcrEngineMode.MLKIT.id) {
                 val onnxBackend by prefs.ocrOnnxBackend().collectAsState()
                 val backends = listOf("cpu" to "CPU", "xnnpack" to "XNNPACK", "nnapi" to "NNAPI")
                 PopupChooser(

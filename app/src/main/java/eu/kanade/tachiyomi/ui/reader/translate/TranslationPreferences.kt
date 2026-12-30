@@ -83,8 +83,6 @@ class TranslationPreferences(
     fun ocrAdvancedUnlocked() = preferenceStore.getBoolean(Preference.appStateKey("page_translation_ocr_advanced_unlocked"), false)
     /** Copies what OCR actually read on the visible page, before any grouping. */
     fun ocrDiagnostics() = preferenceStore.getBoolean("pref_page_translation_ocr_diagnostics", false)
-    /** Experimental: run the NCNN engine on the GPU through Vulkan. */
-    fun ocrNcnnVulkan() = preferenceStore.getBoolean("pref_page_translation_ocr_ncnn_vulkan", false)
     /** Experimental ONNX Runtime provider of the Paddle models: cpu, xnnpack or nnapi. */
     fun ocrOnnxBackend() = preferenceStore.getString("pref_page_translation_ocr_onnx_backend", "cpu")
     /** How many pages with text are kept translated ahead of the reader. */
@@ -155,7 +153,6 @@ class TranslationPreferences(
         customStyle().changes(),
         epoch().changes(),
         batchChars().changes(), // KMK
-        ocrNcnnVulkan().changes(), // KMK
         ocrOnnxBackend().changes(), // KMK
         extra,
     ) { values -> values.toList() }.debounce(RELOAD_DEBOUNCE_MS)
@@ -229,7 +226,6 @@ enum class OcrEngineMode(val id: String) {
     PADDLE_V6_SMALL("paddle-v6-small"),
     PADDLE_MANGA_V6("paddle-manga-v6"),
     PADDLE_V5("paddle-v5"),
-    NCNN("ncnn"),
     MLKIT("mlkit"),
     ;
 
