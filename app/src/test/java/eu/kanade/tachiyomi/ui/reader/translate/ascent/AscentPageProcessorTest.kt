@@ -75,6 +75,25 @@ class AscentPageProcessorTest {
     }
 
     @Test
+    fun testJpegRepeatedSoiMarkerUsesTheSourceLengthBearingCursorPath() {
+        val bytes = byteArrayOf(
+            0xff.toByte(), 0xd8.toByte(),
+            0xff.toByte(), 0xd8.toByte(),
+            0x00, 0x02,
+            0xff.toByte(), 0x00,
+            0xff.toByte(), 0xc0.toByte(),
+            0x00, 0x11,
+            0x08, 0x00, 0x64, 0x00, 0x28,
+            0x03, 0x01, 0x11, 0x00,
+            0x02, 0x11, 0x00,
+        )
+
+        val dimensions = AscentImageDimensions.read(bytes)
+        dimensions?.width shouldBe 40
+        dimensions?.height shouldBe 100
+    }
+
+    @Test
     fun testJpegRejectsShortSofSegment() {
         val bytes = byteArrayOf(
             0xff.toByte(), 0xd8.toByte(),

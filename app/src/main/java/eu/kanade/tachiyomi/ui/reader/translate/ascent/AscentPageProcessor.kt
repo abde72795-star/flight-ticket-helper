@@ -89,7 +89,9 @@ internal object AscentImageDimensions {
                 markerOffset += JPEG_MARKER_SIZE
                 continue
             }
-            if (marker == JPEG_SOI || marker == JPEG_EOI || marker == JPEG_SOS) return null
+            // The original a5p.n() only stops at EOI/SOS here. A repeated SOI marker
+            // follows the ordinary segment-length cursor path, odd as that is for JPEG. 
+            if (marker == JPEG_EOI || marker == JPEG_SOS) return null
 
             val lengthOffset = markerOffset + JPEG_MARKER_SIZE
             if (lengthOffset.toLong() + 2L > bytes.size.toLong()) return null

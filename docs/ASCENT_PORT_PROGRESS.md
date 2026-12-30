@@ -762,3 +762,5 @@ The Kotlin long-page processor already matched the 4/8 capacities but had omitte
 The source `k2k.a(String)` validator is now implemented and wired into the production Ascent Paddle page recognizer. Removed the obsolete `quick=0` runtime override from `PageTranslationService`; the production resource repository now uses the caller's source default (`quickAllowed=true`) and retains explicit runtime disable support. Quick remains Latin-only and is used only when both Quick assets are available; missing assets, rejected text, low confidence, or rotated crop continue to fall back to the full recognizer.
 
 Added a focused runtime-options test for the absent-option caller-default behavior. No translation provider, cloud API, or existing provider configuration was changed.
+
+The JPEG cursor port also follows the source's unusual repeated-SOI handling: after the initial image signature, only EOI and SOS terminate the marker walk; a later D8 marker is parsed as a length-bearing segment. Added a targeted regression test so this non-standard but source-observable edge case is not silently normalized away.
