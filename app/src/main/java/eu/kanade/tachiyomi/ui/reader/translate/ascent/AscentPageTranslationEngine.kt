@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
+import android.os.SystemClock
 import android.util.LruCache
 import java.io.Closeable
 import java.util.concurrent.ConcurrentHashMap
@@ -13,10 +14,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.coroutineContext
 
 /**
  * Page access supplied by the Shinpo Reader. Page ordering and readiness are Reader-owned;
@@ -39,6 +42,7 @@ internal interface AscentReaderPagePort<P : Any> {
     suspend fun loadAhead(page: P)
     suspend fun awaitReady(page: P)
     fun onPageStale(pageId: String)
+    fun onAllPagesStale()
     fun onPageTranslated(page: P, translatedImage: ByteArray, ahead: Boolean)
 }
 
@@ -87,6 +91,7 @@ internal class AscentPageTranslationEngine<P : Any>(
     private val phoneTier: () -> Int,
     private val viewerShowsFiles: () -> Boolean,
     private val onScreen: () -> FloatArray? = { null },
+    private val retryClock: () -> Long = { SystemClock.uptimeMillis() },
 ) : Closeable {
 
     enum class Run {
@@ -98,14 +103,19 @@ internal class AscentPageTranslationEngine<P : Any>(
     }
 
     private val turns = AscentTurns()
-    private val retries = AscentPageRetries()
+    private val retries = AscentRetryAllowance()
     private val pipelineMutex = Mutex()
     private val aheadAsked = AtomicBoolean(false)
+    private val aheadWaits = java.util.concurrent.atomic.AtomicInteger(0)
+    private val aheadTried = ConcurrentHashMap.newKeySet<String>()
+    private val aheadLeftOpen = ConcurrentHashMap.newKeySet<String>()
     private val nextProgress = AtomicReference(0f)
     private val aheadExecutor = Executors.newSingleThreadExecutor()
     private val aheadDispatcher = aheadExecutor.asCoroutineDispatcher()
     private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val fetching = ConcurrentHashMap<String, Job>()
+    private val retryJobLock = Any()
+    private var retryJob: Job? = null
     private val imageLock = Any()
     private val partialLock = Any()
     private val showing = AtomicReference<Pair<Long, Int>?>(null)
@@ -126,6 +136,10 @@ internal class AscentPageTranslationEngine<P : Any>(
 
     fun onChapterOpened(sourceLanguage: String) {
         currentSourceLanguage = sourceLanguage
+        dropRetry()
+        aheadTried.clear()
+        aheadLeftOpen.clear()
+        stopFetching()
         fitCachesToPhone()
         translator.warm(sourceLanguage)
     }
@@ -133,32 +147,30 @@ internal class AscentPageTranslationEngine<P : Any>(
     fun onPageShown(page: P) {
         lastShownPage = page
         showing.set(reader.chapterId(page) to reader.pageIndex(page))
+        aheadWaits.set(8)
         lookAhead()
     }
 
     fun onSettingsChanged() {
-        fitCachesToPhone()
-        lookAhead()
+        dropRetry()
+        aheadTried.clear()
+        aheadLeftOpen.clear()
+        reader.onAllPagesStale()
     }
 
     fun onReaderClosed() {
-        stopFetching()
         lastShownPage = null
         showing.set(null)
-        aheadAsked.set(false)
-        synchronized(imageLock) { imageCache.evictAll() }
-        synchronized(partialLock) { partialCache.evictAll() }
+        aheadWaits.set(0)
     }
 
     fun lookAhead() {
         if (!viewerShowsFiles() || !aheadAsked.compareAndSet(false, true)) return
         aheadExecutor.execute {
             workerScope.launch(aheadDispatcher) {
-                try {
-                    translateAhead()
-                } finally {
-                    aheadAsked.set(false)
-                }
+                // Reset before translateAhead so a new request can queue behind this one on the ahead thread.
+                aheadAsked.set(false)
+                translateAhead()
             }
         }
     }
@@ -186,16 +198,58 @@ internal class AscentPageTranslationEngine<P : Any>(
         synchronized(partialLock) { partialCache.evictAll() }
     }
 
-    fun resetRetryBudget(pageIndex: Int) {
-        retries.reset(pageIndex)
+    fun resetRetryBudget() {
+        retries.restart()
     }
 
-    fun retryComing(pageIndex: Int): Long? = retries.waitBeforeRetry(pageIndex)
+    fun retryComing(page: P): Boolean = retries.worthWaiting(reader.pageId(page))
 
-    fun retryAllowed(pageIndex: Int): Boolean = retries.take(pageIndex)
+    fun isUnsettled(page: P): Boolean = retries.isUnsettled(reader.pageId(page))
 
-    fun markFailed(pageIndex: Int, permanent: Boolean = false) {
-        if (permanent) retries.failedForGood(pageIndex) else retries.failed(pageIndex)
+    fun askedAfresh(page: P) {
+        retries.afresh(reader.pageId(page))
+    }
+
+    private fun dropRetry() {
+        synchronized(retryJobLock) {
+            retryJob?.cancel()
+            retryJob = null
+        }
+        retries.clear()
+    }
+
+    private fun retryIn(delayMs: Long?) {
+        if (delayMs == null) return
+        synchronized(retryJobLock) {
+            retryJob?.cancel()
+            val job = workerScope.launch(start = CoroutineStart.LAZY) {
+                delay(delayMs)
+                val now = retryClock()
+                val due = retries.due(now)
+                val next = retries.next(now)
+                synchronized(retryJobLock) {
+                    if (retryJob === coroutineContext[Job]) retryJob = null
+                }
+                retryIn(next)
+                due.forEach(reader::onPageStale)
+            }
+            retryJob = job
+            job.start()
+        }
+    }
+
+    private fun answered() {
+        retryIn(retries.answered(retryClock()))
+    }
+
+    private fun unsettled(page: P, ahead: Boolean) {
+        if (ahead) return
+        retryIn(retries.failed(reader.pageId(page), retryClock()))
+    }
+
+    private fun settled(page: P, ahead: Boolean) {
+        val id = reader.pageId(page)
+        if (retries.settled(id) && !ahead) reader.onPageStale(id)
     }
 
     fun stopFetching(keepPageIds: Set<String> = emptySet()) {
@@ -314,10 +368,15 @@ internal class AscentPageTranslationEngine<P : Any>(
 
         val plan = createStripPlan(page, bytes, sourceLanguage, targetLanguage)
         if (plan == null) {
-            val translated = translator.translate(bytes, key, sourceLanguage) ?: return null
+            val translated = translator.translate(bytes, key, sourceLanguage)
+            if (translated == null) {
+                unsettled(page, ahead)
+                return null
+            }
             synchronized(imageLock) { imageCache.put(key, translated) }
             reader.onPageTranslated(page, translated, ahead)
-            retries.loaded(reader.pageIndex(page))
+            settled(page, ahead)
+            answered()
             return translated
         }
 
@@ -355,7 +414,10 @@ internal class AscentPageTranslationEngine<P : Any>(
                     return@withLock null
                 }
                 if (progress.gaveWay()) return@withLock null
-                if (result.isNullOrEmpty()) return@withLock null
+                if (result.isNullOrEmpty()) {
+                    unsettled(page, ahead)
+                    return@withLock null
+                }
 
                 val translatedByKey = LinkedHashMap<String, ByteArray>()
                 plan.keys.forEachIndexed { index, itemKey ->
@@ -367,16 +429,21 @@ internal class AscentPageTranslationEngine<P : Any>(
                     }
                 }
 
+                var anyTranslated = false
                 plan.pages.forEachIndexed { index, itemPage ->
                     val itemKey = plan.keys[index]
                     val translated = translatedByKey[itemKey] ?: return@forEachIndexed
                     synchronized(imageLock) { imageCache.put(itemKey, translated) }
                     synchronized(partialLock) { partialCache.remove(itemKey) }
-                    reader.onPageTranslated(itemPage, translated, ahead && itemPage != page)
+                    val itemAhead = ahead && itemPage != page
+                    reader.onPageTranslated(itemPage, translated, itemAhead)
+                    settled(itemPage, itemAhead)
+                    anyTranslated = true
                 }
 
                 val translated = translatedByKey[key]
-                if (translated != null) retries.loaded(reader.pageIndex(page))
+                if (translated == null) unsettled(page, ahead)
+                if (anyTranslated) answered()
                 translated
             } finally {
                 turns.leave()
@@ -414,7 +481,7 @@ internal class AscentPageTranslationEngine<P : Any>(
         onScreen = onScreen,
         isActive = { reader.isActive(page) },
         next = nextProgress,
-        howFar = { far },
+        howFar = { reader.distance(page, onScreen, nextProgress.get()) },
         turns = turns,
         pageId = { reader.pageId(page) },
         storePartial = { key, image ->
@@ -450,6 +517,10 @@ internal class AscentPageTranslationEngine<P : Any>(
 
     override fun close() {
         onReaderClosed()
+        stopFetching()
+        dropRetry()
+        synchronized(imageLock) { imageCache.evictAll() }
+        synchronized(partialLock) { partialCache.evictAll() }
         workerScope.cancel()
         aheadDispatcher.close()
         aheadExecutor.shutdownNow()
