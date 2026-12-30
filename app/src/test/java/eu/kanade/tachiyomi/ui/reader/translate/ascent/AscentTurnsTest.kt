@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
 class AscentTurnsTest {
 
     @Test
-    fun \`nearest waiting reader acquires before farther lookahead work\`() {
+    fun `nearest waiting reader acquires before farther lookahead work`() {
         val turns = AscentTurns()
         val executor = Executors.newFixedThreadPool(2)
         val order = ConcurrentLinkedQueue<String>()
@@ -57,14 +57,14 @@ class AscentTurnsTest {
     }
 
     @Test
-    fun \`inactive waiter leaves the queue without acquiring the turn\`() {
+    fun `inactive waiter leaves the queue without acquiring the turn`() {
         val turns = AscentTurns()
         turns.enter(far = { 5 }, isActive = { false }, nearerMayAsk = { false }) shouldBe false
         turns.nearerWaits(100) shouldBe false
     }
 
     @Test
-    fun \`leave releases the turn for another reader\`() {
+    fun `leave releases the turn for another reader`() {
         val turns = AscentTurns()
         turns.enter(far = { 0 }) shouldBe true
         turns.leave()

@@ -26,7 +26,7 @@ class AscentStripPlannerTest {
     )
 
     @Test
-    fun \`middle group keeps one context page around four core pages\`() {
+    fun `middle group keeps one context page around four core pages`() {
         val pages = pages(10)
         val result = requireNotNull(plan(pages, pages[5]))
 
@@ -41,7 +41,7 @@ class AscentStripPlannerTest {
     }
 
     @Test
-    fun \`first group has no upper context and follow ups stop at eight pages\`() {
+    fun `first group has no upper context and follow ups stop at eight pages`() {
         val pages = pages(20)
         val result = requireNotNull(plan(pages, pages[1]))
 
@@ -57,7 +57,7 @@ class AscentStripPlannerTest {
     }
 
     @Test
-    fun \`last group uses its previous context and reports no pages below\`() {
+    fun `last group uses its previous context and reports no pages below`() {
         val pages = pages(7)
         val result = requireNotNull(plan(pages, pages[6]))
 
@@ -71,7 +71,7 @@ class AscentStripPlannerTest {
     }
 
     @Test
-    fun \`missing page breaks contiguous expansion in that direction\`() {
+    fun `missing page breaks contiguous expansion in that direction`() {
         val pages = pages(9)
         val result = requireNotNull(plan(pages, pages[4], missing = setOf(5)))
 
@@ -85,7 +85,7 @@ class AscentStripPlannerTest {
     }
 
     @Test
-    fun \`single available image is accepted only for tall pages\`() {
+    fun `single available image is accepted only for tall pages`() {
         val pages = pages(8)
 
         plan(pages, pages[2], missing = setOf(1, 3, 4)) shouldBe null
@@ -102,7 +102,7 @@ class AscentStripPlannerTest {
     }
 
     @Test
-    fun \`one page chapters and a non-identical current page are not processed\`() {
+    fun `one page chapters and a non-identical current page are not processed`() {
         val one = pages(1)
         plan(one, one[0]) shouldBe null
 

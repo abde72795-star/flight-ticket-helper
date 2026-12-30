@@ -27,7 +27,7 @@ class AscentPaddleEngineManagerTest {
     )
 
     @Test
-    fun \`reuses a matching session and retains least recently used order\`() {
+    fun `reuses a matching session and retains least recently used order`() {
         val created = mutableListOf<FakeSession>()
         val manager = manager(
             createSession = { FakeSession(it.cacheKey).also(created::add) },
@@ -69,7 +69,7 @@ class AscentPaddleEngineManagerTest {
     }
 
     @Test
-    fun \`quick recognizer is attached only when eligibility and both assets hold\`() {
+    fun `quick recognizer is attached only when eligibility and both assets hold`() {
         val created = mutableListOf<AscentPaddleEngineManager.SessionRequest>()
         val manager = manager(
             createSession = { created += it; FakeSession(it.cacheKey) },
@@ -113,7 +113,7 @@ class AscentPaddleEngineManagerTest {
     }
 
     @Test
-    fun \`session creation failure uses 30 second exponential backoff capped at ten minutes\`() {
+    fun `session creation failure uses 30 second exponential backoff capped at ten minutes`() {
         var now = 5_000L
         var attempts = 0
         val manager = manager(
@@ -162,7 +162,7 @@ class AscentPaddleEngineManagerTest {
     }
 
     @Test
-    fun \`linkage error marks the runtime unavailable without disposing cached sessions\`() {
+    fun `linkage error marks the runtime unavailable without disposing cached sessions`() {
         val created = mutableListOf<FakeSession>()
         var fail = false
         val manager = manager(
@@ -191,7 +191,7 @@ class AscentPaddleEngineManagerTest {
     }
 
     @Test
-    fun \`device profile matches source memory pixel block and spin policy\`() {
+    fun `device profile matches source memory pixel block and spin policy`() {
         val low = AscentPaddleEngineManager.deviceProfile(
             is64Bit = true,
             totalMemoryBytes = AscentPaddleEngineManager.LOW_TIER_MEMORY_BYTES - 1,
@@ -231,7 +231,7 @@ class AscentPaddleEngineManagerTest {
     }
 
     @Test
-    fun \`trim memory levels follow the source thresholds\`() {
+    fun `trim memory levels follow the source thresholds`() {
         var now = 50_000L
         val manager = manager(
             createSession = { FakeSession(it.cacheKey) },

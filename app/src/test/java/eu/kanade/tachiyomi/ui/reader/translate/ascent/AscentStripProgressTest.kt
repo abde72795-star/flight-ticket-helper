@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicReference
 class AscentStripProgressTest {
 
     @Test
-    fun \`ahead task uses the sentinel position and does not invalidate the page\`() {
+    fun `ahead task uses the sentinel position and does not invalidate the page`() {
         val stored = mutableListOf<String>()
         val stale = mutableListOf<String>()
         val progress = AscentStripProgress(
@@ -32,7 +32,7 @@ class AscentStripProgressTest {
     }
 
     @Test
-    fun \`visible task stores progress and marks the owning page stale\`() {
+    fun `visible task stores progress and marks the owning page stale`() {
         val next = AtomicReference(0f)
         val stored = mutableListOf<String>()
         val stale = mutableListOf<String>()
@@ -58,7 +58,7 @@ class AscentStripProgressTest {
     }
 
     @Test
-    fun \`inactive progress is rejected without updating the next position\`() {
+    fun `inactive progress is rejected without updating the next position`() {
         val next = AtomicReference(0.2f)
         val progress = AscentStripProgress(
             ahead = false,
@@ -78,7 +78,7 @@ class AscentStripProgressTest {
     }
 
     @Test
-    fun \`progress gives way when a nearer reader is waiting\`() {
+    fun `progress gives way when a nearer reader is waiting`() {
         val turns = AscentTurns()
         val executor = Executors.newSingleThreadExecutor()
         val queued = CountDownLatch(1)
