@@ -77,8 +77,8 @@ class AscentA5pLongPageTranslationBatcherTest {
                 targetLanguage shouldBe "ar"
                 moreAbove shouldBe true
                 moreBelow shouldBe false
-                nextKeys shouldBe emptyList()
-                nextImages shouldBe emptyList()
+                nextKeys shouldBe listOf("next-page")
+                nextImages.map { it.single().toInt() and 0xff } shouldBe listOf(30)
                 progress.readingAt() shouldBe 0.5f
                 progress.wanted(0.4f) shouldBe true
                 progress.soFar("page#1/4", byteArrayOf(1))
@@ -86,6 +86,7 @@ class AscentA5pLongPageTranslationBatcherTest {
                     "page#0/4" to byteArrayOf(50),
                     "page#1/4" to byteArrayOf(),
                     "page#2/4" to byteArrayOf(77),
+                    "next-page" to byteArrayOf(88),
                 )
             }
         }
@@ -99,14 +100,17 @@ class AscentA5pLongPageTranslationBatcherTest {
                 progress = progress,
                 moreAbove = true,
                 moreBelow = false,
+                nextKeys = listOf("next-page"),
+                nextImages = listOf(byteArrayOf(30)),
             ),
         )
 
-        requireNotNull(result).keys.toList() shouldBe listOf("page#0/4", "page#1/4", "page#2/4")
-        codec.decodedInputs.map { it.single().toInt() and 0xff } shouldBe listOf(50, 11, 77)
+        requireNotNull(result).keys.toList() shouldBe listOf("page#0/4", "page#1/4", "page#2/4", "next-page")
+        codec.decodedInputs.map { it.single().toInt() and 0xff } shouldBe listOf(50, 11, 77, 88)
         result?.get("page#0/4")?.getPixel(0, 0)?.let(Color::red) shouldBe 50
         result?.get("page#1/4")?.getPixel(0, 0)?.let(Color::red) shouldBe 11
         result?.get("page#2/4")?.getPixel(0, 0)?.let(Color::red) shouldBe 77
+        result?.get("next-page")?.getPixel(0, 0)?.let(Color::red) shouldBe 88
         result?.values?.filterNotNull()?.forEach(Bitmap::recycle)
         images.forEach(Bitmap::recycle)
         progressCalls shouldBe 1 // The batcher forwards progress; the translator owns its callbacks.
@@ -192,6 +196,8 @@ class AscentA5pLongPageTranslationBatcherTest {
         progress: AscentPageTranslator.Progress? = null,
         moreAbove: Boolean = false,
         moreBelow: Boolean = false,
+        nextKeys: List<String> = emptyList(),
+        nextImages: List<ByteArray> = emptyList(),
     ) = AscentA5pLongPageBatcher.Request(
         currentPageIndex = 0,
         currentPageKey = "page",
@@ -205,6 +211,8 @@ class AscentA5pLongPageTranslationBatcherTest {
         moreAbove = moreAbove,
         moreBelow = moreBelow,
         progress = progress,
+        nextKeys = nextKeys,
+        nextImages = nextImages,
     )
 
     private fun slices(): List<AscentA5pSliceSupport.PageSlice> =
