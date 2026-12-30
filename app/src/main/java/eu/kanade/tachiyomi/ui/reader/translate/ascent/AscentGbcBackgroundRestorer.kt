@@ -76,7 +76,9 @@ internal object AscentGbcBackgroundRestorer {
                 val index = offset + x
                 val inRegion = request.regionFilter?.allows(pageX, pageY) ?: true
                 allowed[index] = inRegion
-                letteringZone[index] = inRegion && request.sampleFilter.allows(pageX, pageY)
+                // Original gbc.f's second mask is true only outside qrb and inside ebc:
+                // zArr2 = !qrb(x,y) && ebc(x,y). It is intentionally not qrb && ebc.
+                letteringZone[index] = !inRegion && request.sampleFilter.allows(pageX, pageY)
             }
         }
 
@@ -283,8 +285,8 @@ internal object AscentGbcBackgroundRestorer {
         backgroundDistance > ANTIALIAS_BACKGROUND_DISTANCE
 
     /**
-     * Source gbc.f candidate selection: a pixel must be inside zArr2, formed by the
-     * intersection of the qrb geometry predicate and the ebc page-region predicate.
+     * Source gbc.f candidate selection: a pixel must be outside zArr2, where
+     * zArr2 = !qrb(x,y) && ebc(x,y).
      * The source then requires its RGB distance from the selected background palette
      * to be strictly greater than 45 (override) or 84 (ordinary background).
      */
@@ -296,7 +298,7 @@ internal object AscentGbcBackgroundRestorer {
     ): IntArray {
         require(pixels.size == letteringZone.size)
         return pixels.indices.filter { index ->
-            letteringZone[index] &&
+            !letteringZone[index] &&
                 nearestRgbDistance(pixels[index], backgroundColors) > minimumBackgroundDistance
         }.toIntArray()
     }
