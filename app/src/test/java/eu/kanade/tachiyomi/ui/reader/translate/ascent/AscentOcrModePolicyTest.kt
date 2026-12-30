@@ -33,33 +33,61 @@ class AscentOcrModePolicyTest {
         AscentOcrModePolicy.hasPaddleRecognizer(Language.AUTO, "auto") shouldBe false
     }
 
+
+    @Test
+    fun sourceLowTierGateMatchesTheOriginalThreeGibAndAndroidProfilePredicate() {
+        AscentOcrModePolicy.isLowTierForSpecialRead(
+            is64Bit = true,
+            isLowRamDevice = false,
+            totalMemoryBytes = 3_221_225_472L,
+        ) shouldBe false
+
+        AscentOcrModePolicy.isLowTierForSpecialRead(
+            is64Bit = true,
+            isLowRamDevice = false,
+            totalMemoryBytes = 3_221_225_471L,
+        ) shouldBe true
+
+        AscentOcrModePolicy.isLowTierForSpecialRead(
+            is64Bit = true,
+            isLowRamDevice = true,
+            totalMemoryBytes = 8_589_934_592L,
+        ) shouldBe true
+
+        AscentOcrModePolicy.isLowTierForSpecialRead(
+            is64Bit = false,
+            isLowRamDevice = false,
+            totalMemoryBytes = 8_589_934_592L,
+        ) shouldBe true
+    }
+
     @Test
     fun specialReadPaddlePrefetchRequiresEverySourceGate() {
         val mode = AscentOcrMode.ML_PLUS_PP
         val lang = Language.JAPANESE
 
         AscentOcrModePolicy.specialReadPrefersPaddle(
-            mode, lang, "ja", firstSourceGate = false, secondReaderGate = false,
+            mode, lang, "ja", sourceIsLowTier = false, translationBatchInProgress = false,
             paddleAvailability = AscentPaddleAvailability.READY,
         ) shouldBe true
 
         AscentOcrModePolicy.specialReadPrefersPaddle(
-            mode, lang, "ja", firstSourceGate = true, secondReaderGate = false,
+            mode, lang, "ja", sourceIsLowTier = true, translationBatchInProgress = false,
             paddleAvailability = AscentPaddleAvailability.READY,
         ) shouldBe false
 
         AscentOcrModePolicy.specialReadPrefersPaddle(
-            mode, lang, "ja", firstSourceGate = false, secondReaderGate = true,
+            mode, lang, "ja", sourceIsLowTier = false, translationBatchInProgress = true,
             paddleAvailability = AscentPaddleAvailability.READY,
         ) shouldBe false
 
         AscentOcrModePolicy.specialReadPrefersPaddle(
-            mode, lang, "ja", firstSourceGate = false, secondReaderGate = false,
+            mode, lang, "ja", sourceIsLowTier = false, translationBatchInProgress = false,
             paddleAvailability = AscentPaddleAvailability.FETCHING,
         ) shouldBe false
 
         AscentOcrModePolicy.specialReadPrefersPaddle(
-            AscentOcrMode.PP_FULL, lang, "ja", firstSourceGate = false, secondReaderGate = false,
+            AscentOcrMode.PP_FULL, lang, "ja", sourceIsLowTier = false, translationBatchInProgress = false,
             paddleAvailability = AscentPaddleAvailability.READY,
         ) shouldBe false
     }
