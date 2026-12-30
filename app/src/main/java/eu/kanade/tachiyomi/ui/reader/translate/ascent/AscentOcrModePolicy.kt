@@ -69,14 +69,14 @@ internal object AscentOcrModePolicy {
         mode: AscentOcrMode,
         language: AscentOcrModelRegistry.Language,
         sourceLanguageTag: String,
-        firstSourceGate: Boolean,
-        secondReaderGate: Boolean,
+        sourceIsLowTier: Boolean,
+        translationBatchInProgress: Boolean,
         paddleAvailability: AscentPaddleAvailability,
     ): Boolean =
         prefersMlKitForMode(mode, language) &&
             hasDedicatedCjkWeight(language) &&
-            !firstSourceGate &&
-            !secondReaderGate &&
+            !sourceIsLowTier &&
+            !translationBatchInProgress &&
             hasPaddleRecognizer(language, sourceLanguageTag) &&
             paddleAvailability == AscentPaddleAvailability.READY
 }
