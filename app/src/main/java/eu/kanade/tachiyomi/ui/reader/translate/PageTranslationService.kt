@@ -62,6 +62,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -943,7 +944,7 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v18-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1"
+        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v18-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1-edge-look-v1"
         val blocksKey = TranslatedPageCache.sha256("$imageHash|$cacheOcrId$blockCacheSuffix")
         // A page can reach the reader from Ascent's quick lookahead pass. Its OCR and translated blocks
         // are still valid for the same image/settings, even when the visible-page OCR level differs.
@@ -1109,6 +1110,7 @@ object PageTranslationService {
                         var quickAccurateAttempted = false
                         var accurateFullPageRetryAttempted = false
                         var closerLookReport: List<String> = emptyList() // KMK
+                        var edgeLines = 0 // KMK
                         // KMK: the retranslate button reads with the full engine at the most accurate level, exhaustively.
                         // KMK -->
                         val readLevel = if (accurateRetranslate) OCR_LEVEL_ACCURATE else scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel()
@@ -1266,6 +1268,11 @@ object PageTranslationService {
                                         lines = recogniseWithRetry(bitmap, ocrLanguage, OCR_LEVEL_ACCURATE, ocr) {}
                                     }
                                 }
+                                // KMK -->
+                                val before = lines.size
+                                lines = lookPastEdges(bitmap, ocrLanguage, lines)
+                                edgeLines = lines.size - before
+                                // KMK <--
                                 lines
                             }
                             // Final cumulative snapshot after window and closer-look recovery too.
@@ -1299,6 +1306,7 @@ object PageTranslationService {
                         val retryReport = buildString {
                             if (quickAccurateAttempted) append("\nquick_to_accurate=performed")
                             if (accurateFullPageRetryAttempted) append("\naccurate_full_page_retry=performed")
+                            if (edgeLines > 0) append("\nedge_look_lines=$edgeLines")
                             if (closerLookReport.isNotEmpty()) append("\n== CLOSER LOOK ==\n" + closerLookReport.joinToString("\n"))
                         }
                         // The report is made before grouping, which may change the blocks it is given.
@@ -1778,6 +1786,93 @@ object PageTranslationService {
             throw CancellationException("Page translation was superseded by a newer reader page")
         }
     }
+
+    // KMK -->
+    /**
+     * Ascent's look past the edge: where lettering reaches the edge of its balloon or caption, one more
+     * line or column is looked for beside it and read by PP-OCR ([AscentEdgeLook]).
+     */
+    private suspend fun lookPastEdges(bitmap: Bitmap, source: String, lines: List<TextBlock>): List<TextBlock> {
+        val language = AscentEdgeLook.language(source, lines.map { it.text }) ?: return lines
+        val reader = ppInPlaceOfMlKit(language) as? PaddleOcrEngine ?: return lines
+        val found = placesPastEdges(bitmap, lines)
+        if (found.isEmpty()) return lines
+        val areas = found.map { (place, _) -> place.read.toRect() }
+        val readings = reader.readAreas(bitmap, language, areas) ?: return lines
+        val added = ArrayList<TextBlock>()
+        for ((candidate, reading) in found.zip(readings)) {
+            val (place, vertical) = candidate
+            val (text, confidence) = reading
+            val clean = text.trim()
+            if (!AscentEdgeLook.accepts(clean, confidence, language)) continue
+            val box = place.report.toRect()
+            // Two groups side by side can find the same line.
+            if (added.any { mostlyShared(it.box, box) }) continue
+            added += TextBlock(box, clean, verticalSource = vertical, confidence = confidence)
+        }
+        return if (added.isEmpty()) lines else PaddleOcrMath.orderBlocks(lines + added)
+    }
+
+    /** The places to read past the groups' edges, each with whether its group is set in columns. */
+    private fun placesPastEdges(bitmap: Bitmap, lines: List<TextBlock>): List<Pair<AscentEdgeLook.Found, Boolean>> {
+        // Grouping may change the blocks it is given.
+        val groups = groupLines(bitmap, lines.map { it.copy(box = Rect(it.box)) })
+        val balloons = BubbleRegionDetector.session(bitmap, maxOcrRegionPixels)
+        val page = AscentEdgeLook.Box(0, 0, bitmap.width, bitmap.height)
+        val found = ArrayList<Pair<AscentEdgeLook.Found, Boolean>>()
+        for ((index, group) in groups.withIndex()) {
+            // Tilted lettering has no straight edge to look past.
+            if (abs(group.angle) >= 5f) continue
+            val own = group.lineBoxes().map { it.toEdgeBox() }
+            val vertical = group.verticalSource || own.count { it.height > it.width * 1.4f } * 2 > own.size
+            val lineHeight = AscentEdgeLook.lineHeight(own, vertical)
+            if (lineHeight <= 0) continue
+            val room = Rect(group.box)
+            val balloon = balloons.detectDetailed(group.box).takeIf { it.rejection == null && it.balloonId != 0 }
+            if (balloon != null) {
+                val inner = balloon.inscribed
+                room.union(inner.left, inner.top, inner.right, inner.bottom)
+            }
+            if (!room.intersect(0, 0, bitmap.width, bitmap.height)) continue
+            val paper = balloon?.ground?.takeIf { it != 0 } ?: PageRenderer.sampleBackground(bitmap, group.box)
+            val area = room.toEdgeBox()
+            val reach = AscentEdgeLook.reach(own, area, lineHeight, vertical, paper)
+            if (reach.all { it == 0 }) continue
+            val window = AscentEdgeLook.Box(
+                area.left - reach[0],
+                area.top - reach[1],
+                area.right + reach[2],
+                area.bottom + reach[3],
+            ).within(page)
+            if (window.isEmpty || window.width.toLong() * window.height > MAX_EDGE_WINDOW_PIXELS) continue
+            val pixels = IntArray(window.width * window.height)
+            bitmap.getPixels(pixels, 0, window.width, window.left, window.top, window.width, window.height)
+            val near = area.grown(3 * lineHeight)
+            val others = groups.filterIndexed { other, _ -> other != index }
+                .flatMap { it.lineBoxes() }
+                .map { it.toEdgeBox() }
+                .filterNot { it.within(near).isEmpty }
+            AscentEdgeLook.find(pixels, window, area, own, others, lineHeight, vertical, paper)
+                .forEach { found += it to vertical }
+        }
+        return found
+    }
+
+    private fun mostlyShared(first: Rect, second: Rect): Boolean {
+        val width = min(first.right, second.right) - max(first.left, second.left)
+        val height = min(first.bottom, second.bottom) - max(first.top, second.top)
+        if (width <= 0 || height <= 0) return false
+        val smaller = min(
+            first.width().toLong() * first.height(),
+            second.width().toLong() * second.height(),
+        )
+        return width.toLong() * height * 2 >= smaller
+    }
+
+    private fun Rect.toEdgeBox() = AscentEdgeLook.Box(left, top, right, bottom)
+
+    private fun AscentEdgeLook.Box.toRect() = Rect(left, top, right, bottom)
+    // KMK <--
 
     // KMK -->
     /** Joins OCR lines into texts, in reading order. */
@@ -3056,6 +3151,7 @@ object PageTranslationService {
     private val CLOSER_LOOK_MS = longArrayOf(0L, 1_500L, 2_500L) // KMK: balanced and careful, per page
     private const val MAX_EARLY_PIXELS = 16_000_000L // KMK: a second page bitmap of at most 64 MiB
     private const val OCR_LEVEL_ACCURATE = 2 // KMK
+    private const val MAX_EDGE_WINDOW_PIXELS = 600_000L // KMK: as Ascent, a wider look is skipped.
     private const val IDLE_RELEASE_STEP_MS = 10_000L // KMK
     private const val IDLE_RELEASE_TRIES = 12 // KMK
     private const val MAX_PIXELS = 40_000_000L

@@ -51,7 +51,7 @@ object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
     // KMK -->
-    const val VERSION = 39 // Ascent inpainter, ported: line by line, balloon aware, with its speck pass.
+    const val VERSION = 40 // Pages are read again, with the look past the edge of balloons and captions.
     // KMK <--
 
     private const val PADDING_PX = 4

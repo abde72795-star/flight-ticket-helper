@@ -368,6 +368,42 @@ class PaddleOcrEngine(
         null
     }
 
+    // KMK -->
+    /** Reads each of [areas] as one line, without looking for lines first; null when the models cannot run. */
+    suspend fun readAreas(bitmap: Bitmap, sourceLanguage: String, areas: List<Rect>): List<Pair<String, Float>>? = try {
+        withMemoryRecovery {
+            lock.withLock {
+                withIOContext {
+                    val manga = profile == PaddleOcrModelProfile.MANGA_V6
+                    val recRepo = when (profile) {
+                        PaddleOcrModelProfile.MANGA_V6 -> PaddleOcrMath.MANGA_REPO
+                        PaddleOcrModelProfile.V6_SMALL -> PaddleOcrMath.V6_SMALL_REC_REPO
+                        PaddleOcrModelProfile.V6_TINY_DETECTOR -> PaddleOcrMath.DEFAULT_REC_REPO.replace("tiny", "small")
+                        else -> PaddleOcrMath.recognitionRepo(
+                            sourceLanguage,
+                            mobileV5 = profile == PaddleOcrModelProfile.V5_MOBILE,
+                        )
+                    }
+                    val rec = session(recRepo, if (manga) "rec/manga_rec.onnx" else "inference.onnx")
+                    val dictionary = dictionary(recRepo, manga)
+                    val readings = areas.map { area ->
+                        val quad = with(area) { intArrayOf(left, top, right, top, right, bottom, left, bottom) }
+                        val box = PaddleOcrMath.Box(area.left, area.top, area.right, area.bottom, quad = quad)
+                        recognise(rec, bitmap, box, dictionary)
+                    }
+                    markSessionUse()
+                    readings
+                }
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        logcat(LogPriority.WARN, e) { "PP-OCR could not read the places past the balloons' edges" }
+        null
+    }
+    // KMK <--
+
     private fun isCoveredByExisting(
         candidate: PaddleOcrMath.Box,
         existing: List<TextBlock>,

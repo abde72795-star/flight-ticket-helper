@@ -437,7 +437,7 @@ internal object AscentInpainter {
      * The text area split into two clearly different tones, as on a ground printed in dots. Returns
      * (lettering, ground), or null when the two cannot be told apart.
      */
-    private fun twoTone(pixels: IntArray, w: Int, mask: BooleanArray): Pair<Int, Int>? {
+    fun twoTone(pixels: IntArray, w: Int, mask: BooleanArray): Pair<Int, Int>? {
         val histogram = IntArray(256)
         var total = 0
         for (i in pixels.indices) {
@@ -536,7 +536,7 @@ internal object AscentInpainter {
         return if (total == 0) 0f else largest.toFloat() / total
     }
 
-    private fun nearTone(tones: Pair<Int, Int>, colour: Int, within: Int): Boolean {
+    fun nearTone(tones: Pair<Int, Int>, colour: Int, within: Int): Boolean {
         val d = distance(colour, tones.first)
         return d <= within && d < distance(colour, tones.second)
     }
@@ -663,7 +663,7 @@ internal object AscentInpainter {
     private fun rgb(r: Int, g: Int, b: Int) = OPAQUE or (r shl 16) or (g shl 8) or b
     private fun luma(colour: Int) = (red(colour) * 299 + green(colour) * 587 + blue(colour) * 114) / 1000
 
-    private fun distance(a: Int, b: Int) = abs(red(a) - red(b)) + abs(green(a) - green(b)) + abs(blue(a) - blue(b))
+    fun distance(a: Int, b: Int) = abs(red(a) - red(b)) + abs(green(a) - green(b)) + abs(blue(a) - blue(b))
 
     private fun nearest(colour: Int, among: IntArray): Int {
         var best = Int.MAX_VALUE
