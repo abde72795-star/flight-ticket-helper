@@ -270,9 +270,8 @@ internal object ChromiumLensProtocol {
             parseGeometry(it, imageWidth, imageHeight)
         }
         val wordBoxes = lines.flatMap { it.words }
-        val fallback = lines.mapNotNull { it.geometry }.ifEmpty {
+        val fallback = lines.mapNotNull { it.geometry } +
             wordBoxes.map { ParsedGeometry(it.box, it.angle, it.corners) }
-        }
         val geometry = paragraphGeometry ?: union(fallback) ?: return null
         return TextBlock(
             box = geometry.box,
