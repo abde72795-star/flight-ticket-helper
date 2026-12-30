@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.robolectric.annotation.Config
@@ -40,7 +41,7 @@ class AscentDecodeImageStoreTest {
         }
 
         store.contains(ids[0]) shouldBe true
-        (store.decode(ids[0], sampleSize = 1) is AscentDecodeImageStore.DecodeResult.Failure) shouldBe true
+        assertTrue(store.decode(ids[0], sampleSize = 1) is AscentDecodeImageStore.DecodeResult.Failure)
         val ninth = (store.insert(byteArrayOf(9)) as AscentDecodeImageStore.InsertResult.Stored).image.id
 
         store.entryCount() shouldBe 8
