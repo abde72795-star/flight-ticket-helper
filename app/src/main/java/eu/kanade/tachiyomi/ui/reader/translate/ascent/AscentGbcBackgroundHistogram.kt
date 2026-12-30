@@ -114,26 +114,28 @@ internal object AscentGbcBackgroundHistogram {
         val firstComponentShare = largestComponentShare(firstClass, width, true)
         val secondComponentShare = largestComponentShare(firstClass, width, false)
 
-        val firstIsDominantBackground = if (
-            secondComponentShare < MIN_CONNECTED_SHARE ||
-            firstComponentShare > secondComponentShare - COMPONENT_SHARE_GAP
+        // gac(a,b) always stores the likely lettering class first and the background class
+        // second. Prefer the class whose four-connected component dominates by at least 15%;
+        // otherwise accept only a class occupying at most 35% of the selected samples.
+        if (
+            secondComponentShare >= MIN_CONNECTED_SHARE &&
+            firstComponentShare <= secondComponentShare - COMPONENT_SHARE_GAP
         ) {
-            if (
-                firstComponentShare < MIN_CONNECTED_SHARE ||
-                secondComponentShare > firstComponentShare - COMPONENT_SHARE_GAP
-            ) {
-                val minorityLimit = selectedCount * MAX_CLASS_SHARE
-                if (firstCount > minorityLimit && secondCount > minorityLimit) return null
-            }
-            false
-        } else {
-            true
+            return ColorPair(firstColor, secondColor)
         }
 
-        return if (firstIsDominantBackground) {
-            ColorPair(firstColor, secondColor)
-        } else {
-            ColorPair(secondColor, firstColor)
+        if (
+            firstComponentShare >= MIN_CONNECTED_SHARE &&
+            secondComponentShare <= firstComponentShare - COMPONENT_SHARE_GAP
+        ) {
+            return ColorPair(secondColor, firstColor)
+        }
+
+        val minorityLimit = selectedCount * MAX_CLASS_SHARE
+        return when {
+            firstCount <= minorityLimit -> ColorPair(firstColor, secondColor)
+            secondCount <= minorityLimit -> ColorPair(secondColor, firstColor)
+            else -> null
         }
     }
 
