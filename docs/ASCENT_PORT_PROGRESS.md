@@ -191,3 +191,14 @@ The service uses the already ported DecodeService image store; p4p remains a sep
 ## Binder client resource correction
 
 The transaction client now recycles every reply Parcel after parsing, including non-success status responses and SharedMemory decode responses. Test assertions import Kotest's matcher explicitly. This avoids retaining Binder reply buffers across repeated page-region requests.
+
+
+## Eleventh faithful Kotlin port: znh OCR route policy
+
+Added \`AscentOcrRoutingPolicy.kt\` and tests from the znh Smali state machine:
+- Initial ML Kit/Paddle selection preserves the force-Paddle/AUTO/global-unavailable gates, the mode permission/force predicates, the special-read Paddle preference, and the \`mlkit=first\` property.
+- First ML Kit failure propagates \`RecogniserClosed\`; other failures continue toward Paddle, while the caller separately decides whether the optional module should set the global unavailable flag.
+- The fallback ML Kit attempt propagates closed sessions and ordinary errors; \`MlKitGone\` routes to Paddle status; optional-module errors route onward only if the per-language failure timestamp is strictly older than 120,000 ms.
+- The obfuscated n9i readiness enum is not present as a standalone class in the diagnostic tree. Its ordinal switch remains opaque in this policy; no guessed human-readable enum names are assigned.
+
+The route policy is not yet wired into the main woh coroutine. Mode predicates are supplied by the adapter because the actual z3l enum class file was omitted from this source snapshot.
