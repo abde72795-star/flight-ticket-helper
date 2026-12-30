@@ -112,3 +112,18 @@ Added \`AscentTurns\`, \`AscentScreenDistance\`, and \`AscentStripProgress\`, wi
 - \`AscentStripProgress\` ports \`readingAt\`, \`wanted\`, and \`soFar\`: the \`-2.0f\` lookahead sentinel, updating the requested next position, yielding to nearer readers, storing partial bytes through an injected cache callback, and invalidating the owner page only for non-lookahead work.
 
 These primitives are not yet wired to ReaderViewModel. They become the exact building blocks for the remaining PageTranslation lifecycle and PageTranslator adapter.
+
+
+## Sixth faithful Kotlin port: PageTranslation.strip group planner
+
+Added \`AscentStripPlanner\` and boundary/continuity tests, mapped directly from the \`PageTranslation.strip()\` body.
+
+The planner preserves:
+- Chapter groups of four pages, with one context page on each side.
+- Identity lookup of the current ReaderPage.
+- Contiguous-ready expansion left and right from the requested page; a missing page stops expansion in that direction.
+- The source's minimum-two-image gate, with the tall-page exception.
+- Exact \`want\`, \`coreFrom\`, \`coreTo\`, \`moreAbove\`, and \`moreBelow\` calculations passed to \`translateStrip\`.
+- Up to eight additional follow-up pages, only when the initial right-side context is fully contiguous.
+
+Key creation is injected as a callback until the exact Shinpo page identity/delimiter adapter is connected; the planner does not invent a cache-key format.
