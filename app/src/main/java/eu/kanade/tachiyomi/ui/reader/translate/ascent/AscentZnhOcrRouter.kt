@@ -80,7 +80,6 @@ internal class AscentZnhOcrRouter(
     private val paddleRunner: AscentPaddleRunner,
     private val failureClassifier: AscentMlKitFailureClassifier,
     private val processState: AscentZnhProcessState,
-    private val clockMillis: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) {
 
     data class Request(
