@@ -8,8 +8,8 @@ import java.io.Closeable
 /**
  * Image dimension reader for a5p.m243n().
  *
- * PNG dimensions are read from IHDR and JPEG dimensions from SOF markers. Other formats
- * (including WebP) use BitmapFactory bounds decoding, matching the original fallback path.
+ * PNG dimensions are read from IHDR, JPEG dimensions from SOF markers, and WebP dimensions
+ * from the original nnj VP8/VP8L/VP8X parser. BitmapFactory is the source fallback path.
  */
 internal object AscentImageDimensions {
 
