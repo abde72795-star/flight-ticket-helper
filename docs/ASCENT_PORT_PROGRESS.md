@@ -555,3 +555,15 @@ Introduced `AscentInferenceSession` as a pure Kotlin interface with an Android `
 - Quick and full recognizer paths share the same session contract, avoiding test-only behavior in production code.
 
 The Binder TX1/TX2 instrumentation test currently requires Android's real SharedMemory/ashmem kernel support. Robolectric returned the service's invalid-memory status for those transactions, so it is excluded from the JVM unit-test gate pending on-device instrumentation; DecodeImageStore and region decode remain covered by pure JVM/Robolectric tests.
+
+
+## Thirty-first faithful Kotlin port: gbc bitmap/mask primitives
+
+Added `AscentGbcMaskOps` from gbc.m21269a through m21273e:
+- Pixel sampling honors bitmap bounds and the optional source sample predicate.
+- RGB clustering uses online integer means, Manhattan distance, the source threshold comparison and descending cluster population.
+- 2D mask dilation follows the source's two-pass horizontal/vertical scan, then intersects the allowed mask.
+- RGB difference ignores alpha and sums the three channel deltas.
+- Flood-fill queue insertion marks a pixel exactly once and respects the blocked mask.
+
+These are exact reusable primitives for the larger gbc background restoration routine. The full m21274f flood-fill/edge-color selection and csb typography/style policy are not yet ported; no claim of complete background restoration is made.
