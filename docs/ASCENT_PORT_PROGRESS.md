@@ -534,3 +534,8 @@ A full release unit-test pass exposed several issues that compilation alone coul
 ## Translation adapter batching correction
 
 The PageTranslator adapter now sends all recognized strings for a complete strip through Shinpo's existing list-based translation callback exactly once. It validates the returned item count before rendering, then assigns the translated results back to their original page/region positions. Single-page translation uses the same list contract with one item. No provider implementation or provider configuration was changed.
+
+
+## Language resolver package correction
+
+Moved the Ascent script/language resolver into the ascent package so the route adapter and its focused unit tests reference the same internal component without cross-package visibility mistakes.
