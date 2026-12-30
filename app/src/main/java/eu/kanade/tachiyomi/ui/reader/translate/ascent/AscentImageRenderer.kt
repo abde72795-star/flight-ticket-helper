@@ -20,6 +20,14 @@ internal data class AscentRenderRegion(
     val outlineWidthPx: Float,
     val typeface: Typeface = Typeface.DEFAULT,
     val useHyphenation: Boolean = false,
+    val isArt: Boolean = false,
+    val isSmall: Boolean = false,
+    val letteringColorOverride: String? = null,
+    val sourceArtOutlineColor: Int = outlineColor,
+    val sourceSmallOutlineColor: Int = outlineColor,
+    val sourceFontSizePx: Float? = null,
+    val fontScale: Float = 1f,
+    val isVertical: Boolean = false,
 )
 
 /** Required adapter to the original gbc background restoration stage. */
@@ -92,7 +100,17 @@ internal class AscentImageRenderer(
         val width = region.bounds.width().toInt().coerceAtLeast(1)
         val height = region.bounds.height()
         var lower = region.minimumTextSizePx
-        var upper = region.maximumTextSizePx
+        var upper = region.sourceFontSizePx?.let { sourceSize ->
+            minOf(
+                region.maximumTextSizePx,
+                AscentCsbRenderStyle.preferredMaximumTextSize(
+                    originalTextSizePx = sourceSize,
+                    isVertical = region.isVertical,
+                    scale = region.fontScale,
+                ),
+            )
+        } ?: region.maximumTextSizePx
+        if (AscentCsbRenderStyle.isTooNarrow(width.toFloat(), lower)) return null
         var best: FittedLayout? = null
 
         repeat(TEXT_SIZE_SEARCH_ITERATIONS) {
@@ -135,10 +153,10 @@ internal class AscentImageRenderer(
 
     private fun fits(layout: StaticLayout, width: Int, height: Float): Boolean {
         if (layout.height > height) return false
-        for (line in 0 until layout.lineCount) {
-            if (layout.getLineWidth(line) > width.toFloat()) return false
-        }
-        return true
+        val widestLine = AscentCsbRenderStyle.widestLineWidth(
+            (0 until layout.lineCount).map(layout::getLineWidth),
+        )
+        return widestLine <= width.toFloat()
     }
 
     private fun drawRegion(
@@ -199,15 +217,29 @@ internal class AscentImageRenderer(
         region: AscentRenderRegion,
         textSize: Float,
         style: Paint.Style,
-    ): TextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        color = if (style == Paint.Style.STROKE) region.outlineColor else region.textColor
-        this.textSize = textSize
-        typeface = region.typeface
-        textAlign = Paint.Align.CENTER
-        this.style = style
-        strokeWidth = region.outlineWidthPx
-        strokeJoin = Paint.Join.ROUND
-        strokeCap = Paint.Cap.ROUND
+    ): TextPaint {
+        val colors = AscentCsbRenderStyle.colors(
+            sourceFillColor = region.textColor,
+            preferenceHex = region.letteringColorOverride,
+            sourceArtOutline = region.sourceArtOutlineColor,
+            sourceSmallOutline = region.sourceSmallOutlineColor,
+            isArt = region.isArt,
+            isSmall = region.isSmall,
+        )
+        return TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = if (style == Paint.Style.STROKE) colors.outline else colors.fill
+            this.textSize = textSize
+            typeface = region.typeface
+            textAlign = Paint.Align.CENTER
+            this.style = style
+            strokeWidth = AscentCsbRenderStyle.outlineWidthPx(
+                textSizePx = textSize,
+                isArt = region.isArt,
+                isSmall = region.isSmall,
+            )
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
     }
 
     companion object {

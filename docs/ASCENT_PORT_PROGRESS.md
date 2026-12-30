@@ -567,3 +567,14 @@ Added `AscentGbcMaskOps` from gbc.m21269a through m21273e:
 - Flood-fill queue insertion marks a pixel exactly once and respects the blocked mask.
 
 These are exact reusable primitives for the larger gbc background restoration routine. The full m21274f flood-fill/edge-color selection and csb typography/style policy are not yet ported; no claim of complete background restoration is made.
+
+
+## Thirty-second faithful Kotlin port: csb/gld text style and fit rules
+
+Added `AscentCsbRenderStyle` from the original csb/gld helpers:
+- Parses only the original seven-character `#RRGGBB` lettering override and preserves fallback colors for Art and small-text regions.
+- Computes the original sRGB linearized luminance threshold (0.179) and chooses black/white outline contrast.
+- Ports the vertical/horizontal preferred maximum font-size formula and narrow-width 4.5× threshold.
+- Ports the line-width maximum helper and three outline-width formulas (Art 22%, small 16%, standard 10%, with original minimums).
+
+The current Canvas renderer now consumes these color/outline rules and can derive its text-size ceiling from the original OCR region font size and vertical flag. The exact csb bubble/Art/flat layout selection and neighbour collision recovery still need their complete region records and lifecycle wiring.
