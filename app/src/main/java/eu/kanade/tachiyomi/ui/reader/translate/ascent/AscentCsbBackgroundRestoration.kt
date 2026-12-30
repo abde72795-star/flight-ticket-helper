@@ -228,6 +228,10 @@ internal class AscentGbcCsbBackgroundRestorer(
             }
         }
 
+        // csb.l unions every selected padded rectangle into the final repair bounds
+        // after the run-rectangle union/intersection phase.
+        selectedRects.forEach(repairBounds::union)
+
         val qrb = AscentQrbFilter(
             primaryRects = shiftedRects,
             scanlines = geometry,
