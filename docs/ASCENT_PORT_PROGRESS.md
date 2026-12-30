@@ -772,3 +772,10 @@ The original `PageTranslation.translateInTurn()` uses one shared `withPipeline()
 The original also treats a zero-length translator result as its "no text" sentinel and caches/returns the original input image. The direct-page path previously cached the empty byte array itself; it now normalizes the sentinel to the original image. Added coroutine tests for serialized direct requests, dropping an in-flight result after a source-language change, and preserving the original image on the empty-result path. The code change is committed but not yet built or test-run.
 
 A source-range review of the original `k2k.a(String)` Smali corrected the Unicode gate: reject U+0250–U+1FFF and U+2070 onward, while allow U+2000–U+206F. Added exact boundary checks at U+024F/U+0250/U+1FFF/U+2000/U+206F/U+2070/U+2071. This replaces the earlier single-range approximation.
+
+## A5P transparent-page alpha filter recovery
+
+Recovered `h1n.b([B)` and `h1n.a(Bitmap)` from the complete DEX. The byte probe distinguishes JPEG, PNG color-type/`tRNS` metadata, and WebP `VP8`/`VP8L`/`VP8X` alpha flags. The bitmap pass samples every fourth pixel on every fourth row, counting alpha below 250; it requires at least eight transparent samples and a 1% sample ratio. A5P skips this path only when both the encoded format may carry transparency and the decoded bitmap actually has significant alpha.
+
+Added `AscentTransparentImageFilter` plus tests for JPEG, PNG color types and `tRNS`, WebP alpha flags, and the exact bitmap sample threshold. The helper is source-ported; wiring it into the production single-page OCR decode path remains a separate integration step.
+
