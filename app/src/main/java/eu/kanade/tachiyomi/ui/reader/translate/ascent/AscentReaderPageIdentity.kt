@@ -38,12 +38,12 @@ internal data class AscentPageTranslationLanguages(
  */
 internal object AscentReaderPageIdentity {
     fun pageId(chapterId: Long, pageIndex: Int): String =
-        "$" + "chapterId:$" + "pageIndex"
+        "\$chapterId:\$pageIndex"
 
     fun cacheKey(
         languages: AscentPageTranslationLanguages,
         chapterId: Long,
         pageIndex: Int,
         imageBytes: ByteArray,
-    ): String = "${languages.key}:$" + "chapterId:$" + "pageIndex:$" + "imageBytes.size"
+    ): String = "${languages.key}:\$chapterId:\$pageIndex:${imageBytes.size}"
 }
