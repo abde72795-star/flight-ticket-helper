@@ -74,6 +74,7 @@ internal class AscentA5pLongPageProcessor(
     }
 
     private val lock = Any()
+    private var activeGroupKey: String? = null
 
     /** Source q4p outer LRU: four language/cache groups. */
     private val groups =
@@ -343,6 +344,18 @@ internal class AscentA5pLongPageProcessor(
         dimensions: AscentImageDimensions.Dimensions,
         sliceCount: Int,
     ): PageState = synchronized(lock) {
+        if (activeGroupKey != groupKey) {
+            activeGroupKey?.let { previousKey ->
+                groups[previousKey]?.let { previousGroup ->
+                    while (previousGroup.size > PREVIOUS_GROUP_RETAINED_PAGES) {
+                        val eldest = previousGroup.entries.iterator().next()
+                        eldest.value.close()
+                        previousGroup.remove(eldest.key)
+                    }
+                }
+            }
+            activeGroupKey = groupKey
+        }
         val group = groups.getOrPut(groupKey) { LinkedHashMap(INNER_CACHE_SIZE, 0.75f, true) }
         val existing = group[pageKey]
         if (
@@ -376,11 +389,13 @@ internal class AscentA5pLongPageProcessor(
     override fun close() = synchronized(lock) {
         groups.values.forEach { it.values.forEach(PageState::close) }
         groups.clear()
+        activeGroupKey = null
     }
 
     companion object {
         const val OUTER_CACHE_SIZE = 4
         const val INNER_CACHE_SIZE = 8
+        const val PREVIOUS_GROUP_RETAINED_PAGES = 2
         const val MAX_LONG_PAGE_PIXELS = 20_000_000L
     }
 }

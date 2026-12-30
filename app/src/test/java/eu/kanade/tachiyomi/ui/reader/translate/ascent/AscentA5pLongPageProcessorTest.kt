@@ -135,6 +135,39 @@ class AscentA5pLongPageProcessorTest {
     }
 
     @Test
+    fun switchingLanguageGroupsTrimsThePreviousGroupToItsTwoMostRecentPages() = runTest {
+        val batcher = FakeBatcher()
+        val engine = AscentA5pLongPageProcessor(batcher)
+        val pages = (0..2).map { page(width = 20, height = 101) }
+        try {
+            pages.forEachIndexed { index, bytes ->
+                val processor = AscentPageProcessor(bytes, "A$index")
+                try {
+                    engine.process(0, listOf("A$index"), listOf(bytes), processor, "ja", "ar", null, true)
+                        ?.complete shouldBe true
+                } finally {
+                    processor.close()
+                }
+            }
+            val bytes = page(width = 20, height = 101)
+            val processor = AscentPageProcessor(bytes, "B0")
+            try {
+                engine.process(0, listOf("B0"), listOf(bytes), processor, "ko", "ar", null, true)
+                    ?.complete shouldBe true
+            } finally {
+                processor.close()
+            }
+
+            engine.cachedPartial("ja>ar", "A0") shouldBe null
+            (engine.cachedPartial("ja>ar", "A1") != null) shouldBe true
+            (engine.cachedPartial("ja>ar", "A2") != null) shouldBe true
+            engine.cachedPartial("ko>ar", "B0")?.isNotEmpty() shouldBe true
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
     fun smallPagesAndPagesOverTheOriginalPixelLimitAreNotHandledByTheSlicePath() = runTest {
         val small = page(width = 20, height = 40)
         val smallProcessor = AscentPageProcessor(small, "small")
