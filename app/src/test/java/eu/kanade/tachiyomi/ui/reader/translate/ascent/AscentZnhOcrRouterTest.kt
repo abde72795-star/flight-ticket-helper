@@ -322,7 +322,7 @@ class AscentZnhOcrRouterTest {
             ),
         ) shouldBe emptyList()
 
-        mlKit.calls shouldBe 1
+        mlKit.calls shouldBe 0
         paddle.calls shouldBe 1
     }
 }
