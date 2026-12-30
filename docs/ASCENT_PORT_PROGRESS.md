@@ -75,3 +75,16 @@ Added \`AscentPageTranslationPolicy.kt\` and its unit tests, based on the decomp
 - Tall-page predicate: positive width and height strictly greater than four times width
 
 This file contains the source-backed policy only; the PageTranslation lifecycle and asynchronous state machine still need to be ported and wired to ReaderViewModel.
+
+
+## Fourth faithful Kotlin port: a5p slice geometry
+
+Added \`AscentSliceGeometry.kt\` and unit tests, based on the Smali bodies of a5p.d() and a5p.k() (source blob SHA \`c8a6280d75345112cbe3828422dabe1baf90acf5\`).
+
+- The split condition is strict: height > 4 × width.
+- Slice count is max(ceil(height / (width × 2.5)), 2).
+- Intermediate vertical boundaries are proportional and rounded down to even coordinates.
+- The first and final edges remain 0 and the original image height.
+- Split keys append \`#index/count\`; a single slice retains the original key.
+
+The dimension parser a5p.n() is not claimed complete here: its PNG/JPEG paths and BitmapFactory fallback were inspected, but its WebP parsing depends on helper nnj, which was not present at the expected path in the diagnostic tree. That parser remains pending rather than being replaced with a guessed partial implementation.
