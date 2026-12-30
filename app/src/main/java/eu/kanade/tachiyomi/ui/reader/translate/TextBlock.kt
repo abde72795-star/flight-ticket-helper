@@ -55,7 +55,7 @@ internal object PageTranslationMapping {
         return blocks.mapIndexed { index, block ->
             TranslatedBlock(
                 block.box, block.text, translations[index], block.id, block.readingOrder,
-                block.verticalSource, block.angle, block.outline(),
+                block.verticalSource, block.angle, block.outline(), block.wordBoxes,
             )
         }
     }
@@ -70,6 +70,7 @@ class TranslatedBlock(
     val verticalSource: Boolean = false,
     val angle: Float = 0f,
     val corners: List<Float> = emptyList(),
+    val wordBoxes: List<OcrWordBox> = emptyList(),
 ) {
     fun outline(): List<Float> = corners.takeIf { it.size == 8 } ?: TextGeometry.rectCorners(
         box.left.toFloat(), box.top.toFloat(), box.right.toFloat(), box.bottom.toFloat(),

@@ -459,6 +459,7 @@ object PageTranslationService {
                     block.verticalSource,
                     block.angle,
                     block.corners,
+                    block.wordBoxes.map { it.toStoredWordBox() },
                 )
                 manualCache.put(
                     manualKey(imageHash, target),
@@ -2235,7 +2236,12 @@ object PageTranslationService {
 
     private fun describeBlocks(blocks: List<TextBlock>): String = blocks.joinToString("") {
         val confidence = it.confidence?.let { value -> String.format(Locale.US, "%.2f", value) } ?: "-"
-        "[${it.box.left},${it.box.top},${it.box.right},${it.box.bottom}] c=$confidence ${it.text.replace("\n", " / ")}\n"
+        val words = it.wordBoxes.take(80).joinToString(" | ") { word ->
+            "${word.text}@[${word.box.left},${word.box.top},${word.box.right},${word.box.bottom}]"
+        }
+        "[${it.box.left},${it.box.top},${it.box.right},${it.box.bottom}] c=$confidence " +
+            "${it.text.replace("\n", " / ")}" +
+            if (words.isEmpty()) "\n" else "\n  WORDS: $words\n"
     }
 
     /** Why a visible page was left untranslated, so a diagnostics run is never silent. */

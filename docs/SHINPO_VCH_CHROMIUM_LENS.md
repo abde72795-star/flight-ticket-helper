@@ -15,7 +15,7 @@ The experiment is isolated on `experiment/shinpo-vch-chromium-lens`. It does not
 
 ## OCR implementation
 
-The Chromium Lens option sends one compressed full-page image in one Protobuf `crupload` request. It parses the returned paragraph → line → word hierarchy and preserves paragraph text, word text/separators, individual word rectangles, normalized paragraph geometry, rotation and top-to-bottom writing direction. Word boxes remain attached to OCR blocks while the paragraph box is used for translated overlay rendering.
+The Chromium Lens option sends one compressed full-page image in one Protobuf `crupload` request. It parses the returned paragraph → line → word hierarchy and preserves paragraph text, word text/separators, individual word rectangles, normalized paragraph geometry, rotation and top-to-bottom writing direction. Word boxes remain attached to OCR blocks and are retained in the translated-block cache (legacy cache entries decode with an empty word list), while the paragraph box is used for translated overlay rendering. OCR diagnostics include the word rectangles for page-level inspection.
 
 The existing OCR region detector, strip reads, closer-look pass and local PP-OCR retry are bypassed only for this explicit mode. Local OCR engines remain available from the chooser. Lens paragraphs are passed through without a second line-merging stage.
 

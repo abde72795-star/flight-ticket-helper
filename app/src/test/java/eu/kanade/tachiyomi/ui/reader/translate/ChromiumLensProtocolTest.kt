@@ -63,6 +63,9 @@ class ChromiumLensProtocolTest {
         assertEquals(listOf("こんにちは", "世界"), blocks.single().wordBoxes.map { it.text })
         assertEquals(2, blocks.single().wordBoxes.size)
         assertTrue(blocks.single().wordBoxes.all { it.box.width() > 0 && it.box.height() > 0 })
+        val moved = blocks.single().offsetBy(12, 18)
+        assertEquals(blocks.single().wordBoxes.first().box.left + 12, moved.wordBoxes.first().box.left)
+        assertEquals(blocks.single().wordBoxes.first().box.top + 18, moved.wordBoxes.first().box.top)
         assertEquals(0, blocks.single().readingOrder)
     }
 
