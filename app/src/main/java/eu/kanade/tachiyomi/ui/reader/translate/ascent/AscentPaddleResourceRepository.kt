@@ -121,6 +121,33 @@ internal class AscentPaddleResourceRepository(
         }
     }
 
+
+    /**
+     * Exact n9i.l() availability query backed by u9i.g()/d() state:
+     * - NONE when n9i's runtime is unavailable or the language has no descriptor.
+     * - READY when detector, recognizer and dictionary have the exact source byte lengths.
+     * - FETCHING while download is active or fewer than three retry attempts have failed.
+     * - FAILED after the third recorded failed attempt.
+     *
+     * Calling this method schedules the original language bundle when it is not ready,
+     * matching n9i.l() calling u9i.d() before inspecting retry attempts.
+     */
+    fun availability(language: AscentOcrModelRegistry.Language): AscentPaddleAvailability {
+        if (engineManager.isRuntimeUnavailable()) return AscentPaddleAvailability.NONE
+        if (language == AscentOcrModelRegistry.Language.AUTO) return AscentPaddleAvailability.NONE
+        if (AscentOcrModelRegistry.recognizer(language) == null) return AscentPaddleAvailability.NONE
+        if (downloader.isLanguageReady(language)) return AscentPaddleAvailability.READY
+
+        downloader.requestLanguage(language)
+        if (downloader.isLanguageReady(language)) return AscentPaddleAvailability.READY
+
+        return if (downloader.languageRetryAttempts(language) >= MAX_LANGUAGE_FAILURES) {
+            AscentPaddleAvailability.FAILED
+        } else {
+            AscentPaddleAvailability.FETCHING
+        }
+    }
+
     fun requestModels(language: AscentOcrModelRegistry.Language): Boolean =
         downloader.requestLanguage(language)
 
@@ -178,6 +205,7 @@ internal class AscentPaddleResourceRepository(
     companion object {
         const val MODEL_DIRECTORY = "ascent-ocr-models"
         const val DEFAULT_QUICK_CONFIDENCE = 0.97f
+        const val MAX_LANGUAGE_FAILURES = 3
 
         /**
          * Android profile inputs from n9i.m30529j()/m30522b(). The fallback CPU count mirrors
