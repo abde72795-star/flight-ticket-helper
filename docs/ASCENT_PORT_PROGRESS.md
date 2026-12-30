@@ -138,3 +138,17 @@ Added \`AscentOcrModelRegistry.kt\` with a source-complete registry based on the
 - Sizes remain hex literals from Smali, avoiding lossy transcription.
 
 Unit tests assert the file count, pinned URLs, SHA-256 shape, unique filenames, Han aliasing and Arabic output flag. Download/session lifecycle remains separate: a9i defines descriptors; n9i/u9i/iqi own loading and verification.
+
+
+## Eighth faithful Kotlin port: n9i session lifecycle and device profile
+
+Added \`AscentPaddleEngineManager.kt\` and unit tests from the actual n9i Smali methods \`b()\`, \`j()\`, \`h()\`, and \`onTrimMemory()\`:
+- Reuses a matching session and promotes it to most-recently-used.
+- Closes the old session for the same script when its model/profile key changes.
+- Keeps at most two sessions and closes the oldest first.
+- Normal initialization failures use per-key exponential backoff: 30 seconds initially, doubling to 600 seconds.
+- ONNX Runtime \`LinkageError\` marks the runtime unavailable for the process and prevents repeat initialization attempts.
+- Device profile: weak tier is 32-bit or total memory below 5 GiB; default pixel budget 700,000 vs 2,000,000; \`block\` defaults off on weak devices and on otherwise; \`spin\` defaults on. Source property overrides and device-derived lines/threads are passed explicitly.
+- Memory release thresholds mirror the source: trim >=40, level 15, or level 10 after more than 30 seconds idle; low-memory callback releases too.
+
+The factory remains injected because Ascent's concrete \`b2k\`/ONNX session creation and \`u9i\` model-file verification are separate source components. This port does not claim the real ONNX session factory or model downloader has been migrated.
