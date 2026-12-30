@@ -29,18 +29,19 @@ internal object AscentYjhRowMerger {
             for (candidateIndex in rows.indices) {
                 if (candidateIndex == baseIndex || consumed[candidateIndex]) continue
                 val candidate = rows[candidateIndex]
+                val candidateIsBelow = verticalCenterTwice(candidate.b) > verticalCenterTwice(base.b)
+                val upperText = if (candidateIsBelow) base.a else candidate.a
                 if (
                     candidate.c.isNotEmpty() ||
                     candidate.p ||
                     !isMergeable(candidate) ||
                     candidate.q !in MIN_JOIN_COUNT..MAX_JOIN_COUNT ||
                     candidate.o < MIN_JOIN_CONFIDENCE ||
-                    endsWithSentencePunctuation(candidate.a)
+                    endsWithSentencePunctuation(upperText)
                 ) {
                     continue
                 }
 
-                val candidateIsBelow = verticalCenterTwice(candidate.b) > verticalCenterTwice(base.b)
                 if (!passesGeometry(base, candidate)) continue
 
                 val joinedText = if (candidateIsBelow) {
@@ -133,8 +134,7 @@ internal object AscentYjhRowMerger {
         return last.code in SENTENCE_PUNCTUATION
     }
 
-    private fun verticalCenterTwice(rect: Rect): Long =
-        rect.top.toLong() + rect.bottom.toLong()
+    private fun verticalCenterTwice(rect: Rect): Int = rect.top + rect.bottom
 
     private fun area(rect: Rect): Long =
         rect.width().coerceAtLeast(0).toLong() * rect.height().coerceAtLeast(0).toLong()
