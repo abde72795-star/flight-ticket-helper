@@ -86,7 +86,7 @@ class AscentA5pLongPageTranslationBatcherTest {
                     "page#0/4" to byteArrayOf(50),
                     "page#1/4" to byteArrayOf(),
                     "page#2/4" to byteArrayOf(77),
-                    "next-page" to byteArrayOf(88),
+                    "next-page" to byteArrayOf(),
                 )
             }
         }
@@ -106,11 +106,11 @@ class AscentA5pLongPageTranslationBatcherTest {
         )
 
         requireNotNull(result).keys.toList() shouldBe listOf("page#0/4", "page#1/4", "page#2/4", "next-page")
-        codec.decodedInputs.map { it.single().toInt() and 0xff } shouldBe listOf(50, 11, 77, 88)
+        codec.decodedInputs.map { it.single().toInt() and 0xff } shouldBe listOf(50, 11, 77, 30)
         result?.get("page#0/4")?.getPixel(0, 0)?.let(Color::red) shouldBe 50
         result?.get("page#1/4")?.getPixel(0, 0)?.let(Color::red) shouldBe 11
         result?.get("page#2/4")?.getPixel(0, 0)?.let(Color::red) shouldBe 77
-        result?.get("next-page")?.getPixel(0, 0)?.let(Color::red) shouldBe 88
+        result?.get("next-page")?.getPixel(0, 0)?.let(Color::red) shouldBe 30
         result?.values?.filterNotNull()?.forEach(Bitmap::recycle)
         images.forEach(Bitmap::recycle)
         progressCalls shouldBe 1 // The batcher forwards progress; the translator owns its callbacks.
