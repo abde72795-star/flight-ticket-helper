@@ -115,6 +115,33 @@ internal class AscentRegionDecoder(
         }
     }
 
+
+    /**
+     * The a5p background-preview path calls BitmapRegionDecoder.decodeRegion directly with
+     * inSampleSize=32. Unlike [decode], this helper intentionally does not apply offset
+     * correction or full-bitmap fallback; the caller performs the source p4p.f fallback.
+     */
+    fun decodeSampledRegion(
+        top: Int,
+        bottom: Int,
+        width: Int,
+        sampleSize: Int,
+    ): Bitmap? = synchronized(lock) {
+        if (sampleSize <= 0 || top < 0 || bottom <= top || width <= 0) {
+            return@synchronized null
+        }
+        try {
+            regionDecoder?.decodeRegion(
+                Rect(0, top, width, bottom),
+                BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                },
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     override fun close() {
         synchronized(lock) {
             try {
