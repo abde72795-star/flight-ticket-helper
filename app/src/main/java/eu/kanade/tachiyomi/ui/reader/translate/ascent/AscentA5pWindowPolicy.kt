@@ -39,22 +39,84 @@ internal object AscentA5pWindowPolicy {
     }
 
     /**
-     * t3l.f(): decide if a neighbouring single-slice page can be added to the current
-     * working strip without changing the existing width or crossing its byte/pixel budget.
+     * t3l.f(): decide if a single-slice neighbour can extend the current strip.
+     * The source accumulator and budget are vertical pixel heights, not byte sizes.
      */
     fun canAppendSingleSliceNeighbour(
         current: AscentImageDimensions.Dimensions,
-        currentWorkingBytes: Long,
-        budgetBytes: Long,
+        accumulatedHeight: Long,
+        maximumHeight: Long,
         neighbour: AscentImageDimensions.Dimensions?,
     ): Boolean {
-        if (neighbour == null || currentWorkingBytes < 0L || budgetBytes < 0L) return false
+        if (neighbour == null || accumulatedHeight < 0L || maximumHeight < 0L) return false
         if (neighbour.width != current.width) return false
         if (AscentSliceGeometry.sliceCount(neighbour.width, neighbour.height) != 1) return false
-        val neighbourBytes = neighbour.width.toLong() * neighbour.height.toLong()
-        val combined = runCatching { Math.addExact(currentWorkingBytes, neighbourBytes) }.getOrNull()
-            ?: return false
-        return combined <= budgetBytes
+        val combinedHeight = runCatching {
+            Math.addExact(accumulatedHeight, neighbour.height.toLong())
+        }.getOrNull() ?: return false
+        return combinedHeight <= maximumHeight
+    }
+
+    data class StripWindow(
+        val firstIndex: Int,
+        val endExclusive: Int,
+    ) {
+        init {
+            require(firstIndex >= 0 && endExclusive > firstIndex)
+        }
+    }
+
+    /**
+     * Direct port of t3l.e(): grow a page window around the current page while its accumulated
+     * vertical height fits currentWidth × heightMultiplier. Forward candidates are checked
+     * before backward candidates on every pass. Each direction stops at its first rejected page.
+     * The source returns null when the selected window spans the complete input range.
+     */
+    fun chooseStripWindow(
+        currentIndex: Int,
+        firstIndex: Int,
+        endExclusive: Int,
+        dimensionsAt: (Int) -> AscentImageDimensions.Dimensions?,
+        isDone: (Int) -> Boolean,
+        heightMultiplier: Float,
+    ): StripWindow? {
+        if (endExclusive - firstIndex < 2) return null
+        if (currentIndex !in firstIndex until endExclusive) return null
+        if (!heightMultiplier.isFinite() || heightMultiplier < 0f) return null
+
+        val current = dimensionsAt(currentIndex) ?: return null
+        val maximumHeight = (current.width.toFloat() * heightMultiplier).toLong()
+        var accumulatedHeight = current.height.toLong()
+        var first = currentIndex
+        var next = currentIndex + 1
+        var canGrowForward = true
+        var canGrowBackward = true
+
+        while (canGrowForward || canGrowBackward) {
+            if (canGrowForward) {
+                val candidate = if (next < endExclusive && !isDone(next)) dimensionsAt(next) else null
+                if (canAppendSingleSliceNeighbour(current, accumulatedHeight, maximumHeight, candidate)) {
+                    accumulatedHeight = Math.addExact(accumulatedHeight, candidate!!.height.toLong())
+                    next++
+                } else {
+                    canGrowForward = false
+                }
+            }
+
+            if (canGrowBackward) {
+                val previous = first - 1
+                val candidate = if (previous >= firstIndex && !isDone(previous)) dimensionsAt(previous) else null
+                if (canAppendSingleSliceNeighbour(current, accumulatedHeight, maximumHeight, candidate)) {
+                    accumulatedHeight = Math.addExact(accumulatedHeight, candidate!!.height.toLong())
+                    first--
+                } else {
+                    canGrowBackward = false
+                }
+            }
+        }
+
+        if (first == firstIndex && next == endExclusive) return null
+        return StripWindow(first, next)
     }
 
     /**
