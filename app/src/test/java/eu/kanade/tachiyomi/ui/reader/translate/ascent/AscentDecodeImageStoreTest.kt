@@ -99,7 +99,7 @@ class AscentDecodeImageStoreTest {
 
         (store.decode(image.id, sampleSize = 1, region = Rect(50, 50, 60, 60)) as
             AscentDecodeImageStore.DecodeResult.Failure).status shouldBe
-            AscentDecodeImageStore.Status.DECODE_FAILED
+            AscentDecodeImageStore.Status.INVALID_REGION_OR_DECODER
         (store.decode(123L, sampleSize = 1) as AscentDecodeImageStore.DecodeResult.Failure).status shouldBe
             AscentDecodeImageStore.Status.IMAGE_NOT_FOUND_OR_DECODER_CLOSED
         store.close()

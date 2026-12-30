@@ -170,3 +170,8 @@ Added \`AscentDecodeImageStore.kt\` and Robolectric tests from DecodeService TX1
 - Store shutdown closes all remaining decoders.
 
 The core keeps status codes 0..4 aligned with the Binder protocol. SharedMemory parcel marshalling and the Binder client/service wrapper are still a separate integration commit; this core does not claim those IPC endpoints are complete.
+
+
+## DecodeService response-code parity correction
+
+Separated invalid/out-of-bounds regions and unavailable region decoders (wire status 3) from valid-region decode failures (wire status 1), and preserved decoder-state failure as status 2. The region status test now asserts the original status value.

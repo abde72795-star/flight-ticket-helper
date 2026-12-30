@@ -174,7 +174,17 @@ internal class AscentDecodeImageStore(
                     null
                 }
             } else {
-                decodeRegion(record, region, options)
+                val clipped = Rect(region)
+                if (!clipped.intersect(Rect(0, 0, record.width, record.height)) || clipped.isEmpty) {
+                    return@synchronized DecodeResult.Failure(Status.INVALID_REGION_OR_DECODER)
+                }
+
+                when (val result = decodeRegion(record, clipped, options)) {
+                    is RegionResult.Decoded -> result.bitmap
+                    is RegionResult.Failed -> {
+                        return@synchronized DecodeResult.Failure(result.status)
+                    }
+                }
             } ?: return@synchronized DecodeResult.Failure(Status.DECODE_FAILED)
 
             val output = if (decoded.config == Bitmap.Config.ARGB_8888) {
@@ -201,13 +211,9 @@ internal class AscentDecodeImageStore(
 
     private fun decodeRegion(
         record: Record,
-        requestedRegion: Rect,
+        clippedRegion: Rect,
         options: BitmapFactory.Options,
-    ): Bitmap? {
-        val bounds = Rect(0, 0, record.width, record.height)
-        val clipped = Rect(requestedRegion)
-        if (!clipped.intersect(bounds) || clipped.isEmpty) return null
-
+    ): RegionResult {
         if (!record.regionDecoderAttempted) {
             record.regionDecoderAttempted = true
             record.regionDecoder = try {
@@ -217,14 +223,22 @@ internal class AscentDecodeImageStore(
             }
         }
 
-        val decoder = record.regionDecoder ?: return null
+        val decoder = record.regionDecoder
+            ?: return RegionResult.Failed(Status.INVALID_REGION_OR_DECODER)
         return try {
-            decoder.decodeRegion(clipped, options)
+            decoder.decodeRegion(clippedRegion, options)
+                ?.let(RegionResult::Decoded)
+                ?: RegionResult.Failed(Status.DECODE_FAILED)
         } catch (_: IllegalStateException) {
-            null
+            RegionResult.Failed(Status.IMAGE_NOT_FOUND_OR_DECODER_CLOSED)
         } catch (_: IllegalArgumentException) {
-            null
+            RegionResult.Failed(Status.DECODE_FAILED)
         }
+    }
+
+    private sealed interface RegionResult {
+        data class Decoded(val bitmap: Bitmap) : RegionResult
+        data class Failed(val status: Status) : RegionResult
     }
 
     fun release(id: Long): Boolean {
