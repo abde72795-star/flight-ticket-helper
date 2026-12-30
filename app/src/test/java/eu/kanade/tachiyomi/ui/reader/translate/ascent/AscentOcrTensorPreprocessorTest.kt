@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-class AscentOcrTensorPreprocessorTest {
+class AscentDetectorTensorPreprocessorTest {
 
     @Test
     fun testC2kRegionPreservesSourceFields() {
@@ -56,7 +56,7 @@ class AscentOcrTensorPreprocessorTest {
             alreadyRotated = false,
         )
 
-        val output = AscentOcrTensorPreprocessor.toPlanarNchw(region, 1, 1)
+        val output = AscentDetectorTensorPreprocessor.toPlanarNchw(region, 1, 1)
         output.size shouldBe 3
         output[0] shouldBe AscentOcrTensorFormat.normalizedValue(0, 0x33)
         output[1] shouldBe AscentOcrTensorFormat.normalizedValue(1, 0x22)
@@ -75,7 +75,7 @@ class AscentOcrTensorPreprocessorTest {
             alreadyRotated = false,
         )
 
-        val output = AscentOcrTensorPreprocessor.toPlanarNchw(region, 1, 1)
+        val output = AscentDetectorTensorPreprocessor.toPlanarNchw(region, 1, 1)
         for (channel in 0 until 3) {
             output[channel] shouldBe AscentOcrTensorFormat.normalizedValue(channel, 128)
         }

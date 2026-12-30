@@ -77,7 +77,7 @@ internal object AscentOcrTensorFormat {
  * b2k.j preprocessing: channel order [0,8,16], fast lookup when dimensions match,
  * otherwise bilinear interpolation followed by ImageNet-style channel normalization.
  */
-internal object AscentOcrTensorPreprocessor {
+internal object AscentDetectorTensorPreprocessor {
 
     fun toPlanarNchw(region: AscentOcrRegion, targetWidth: Int, targetHeight: Int): FloatArray {
         require(region.width > 0 && region.height > 0)
