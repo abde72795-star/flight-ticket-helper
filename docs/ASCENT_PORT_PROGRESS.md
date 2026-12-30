@@ -87,7 +87,7 @@ Added `AscentSliceGeometry.kt` and unit tests, based on the Smali bodies of a5p.
 - The first and final edges remain 0 and the original image height.
 - Split keys append `#index/count`; a single slice retains the original key.
 
-The dimension parser a5p.n() is not claimed complete here: its PNG/JPEG paths and BitmapFactory fallback were inspected, but its WebP parsing depends on helper nnj, which was not present at the expected path in the diagnostic tree. That parser remains pending rather than being replaced with a guessed partial implementation.
+Subsequent inspection of the complete ascent-decompiled-output DEX tree recovered nnj.smali. AscentImageDimensions now covers source PNG IHDR bounds, JPEG marker traversal, all three WebP families (VP8, VP8L packed fields, VP8X 24-bit canvas), and the Android bounds-decode fallback. The JPEG and VP8L branches have direct regression fixtures; parser/device parity still requires the final test gate.
 
 
 ## Build workflow correction
@@ -513,7 +513,7 @@ Added `AscentPaddleOcrEngine` implementing the existing `UncoveredOcrEngine` con
 - For missed-region OCR, the Ascent detector rejects candidates already covered by an ML Kit line using Shinpo's existing half-overlap geometry rule.
 - Model downloads and ONNX sessions use the new resource repository; until a model is present or when ONNX fails, the existing Paddle V5/Manga reader remains the fallback.
 - The existing `AscentAutoOcrEngine` now selects these Ascent-backed wrappers; the old translation provider, OCR preferences and manual engine choices are untouched.
-- Quick recognition remains disabled in production wiring until the missing k2k text-validity helper can be ported from a source-complete class.
+- Quick recognition is enabled through the source caller default when both Quick model assets are present; the recovered k2k.a(String) text gate is applied before accepting Quick output, and the runtime quick option can still disable it.
 
 This is the first live OCR route integration in Shinpo. Device/runtime acceptance and reader-page validation remain separate gates.
 
@@ -646,7 +646,7 @@ Source inspected:
 - `gbc.smali`, method descriptor `f(Bitmap, Rect, int, qrb, ebc, srb, Integer, int): int`, source lines 568–3,527.
 - `csb.smali`, the three call sites that invoke `gbc.f`.
 - `qrb.smali`, `rrb.smali`, and `srb.smali` predicate bodies.
-- The complete recursive DEX trees for the available `dex` branches were checked for `hac.smali`, `urb.smali`, and `vrb.smali`; none of those class bodies is present in the checked trees.
+- The earlier diagnostic extraction omitted these helper classes. A follow-up scan of the complete ascent-decompiled-output DEX tree recovered `hac.smali`, `urb.smali`, `vrb.smali` and `syo.smali`; their helper bodies are now ported and tested in Kotlin.
 
 Source-backed behavior now recorded in the Kotlin port:
 - The function clips its Rect to the Bitmap, rejects either side <2, and rejects area >3,000,000 pixels.
@@ -663,9 +663,9 @@ CSB call-site default masks:
 - Per-Rect vrb fallback call: default mask `0x68`; bit `0x80` is not set, so GBC uses `maximumStrokeShare=0.55`. The Rect is expanded by 4px on all sides before the call.
 
 Remaining source gaps and integration status:
-- The `hac` helper called by GBC for the `srb == null` branch is missing from the available DEX trees. `AscentGbcBackgroundHistogram` is retained as an experimental reconstruction only and is no longer invoked by `AscentGbcBackgroundRestorer`; the GBC fallback clustering branch is used instead. The hac-success behavior remains unported and this is a known parity gap.
-- `urb` and `vrb` class bodies are missing; their Kotlin predicates are provisional call-site reconstructions, not source-verified.
-- `qrb/rrb/srb` and the scanline helpers are available, but the actual CSB `zrb` state, data arrays, and per-region callback construction still need a concrete Kotlin adapter.
+- The `hac` histogram helper has since been recovered from the complete DEX and is now used by `AscentGbcBackgroundRestorer`; its RGB/luma, class selection and component decisions have focused regression coverage. Visual/device parity for the full `gbc.f` routine remains a separate acceptance gate.
+- `urb` and `vrb` source bodies have since been recovered; `AscentUrbFilter` and `AscentVrbFilter` mirror their half-open Rect containment semantics, including the optional Rect argument on `urb`.
+- `AscentZrb` now carries the source-proven typed parent/child `zrb.p` list and maps those fields into `AscentCsbBackgroundState`; batch restoration preserves the source GBC-then-deferred-cleanup order. The remaining gap is the live producer that attaches this state to OCR `AscentRenderRegion` objects.
 - `AscentGbcBackgroundRestorer` is not yet injected into a production `AscentImageRenderer` instance. Shinpo's current live OCR/render path still uses the old service/eraser route. Do not count this module as end-to-end connected.
 - The new GBC unit cases cover the qrb∩ebc mask direction, the strict 45/84 background thresholds, the <=120 letter-distance threshold, the strict comparison against the background, enclosed-fill mask direction, and the >36 antialias condition. The current workflow skips release unit-test execution; those tests are authored but not reported as executed.
 
@@ -698,8 +698,8 @@ Callback fields are now mapped from the source constructors:
 
 Important boundary:
 - The Kotlin `AscentCsbBackgroundState` is a typed carrier for the fields observed by `csb.l`; the producer that constructs the original `zrb` state from Ascent region/reader data has not yet been ported or connected. The new renderer field is therefore not evidence that production OCR regions currently carry this metadata.
-- This adapter handles only the non-empty scanline branch. The no-scanline `urb` path (mask `0xA8`, explicit color override) and per-Rect `vrb` path (mask `0x68`, ±4px Rect) remain excluded because their class bodies are missing from the diagnostic DEX tree.
-- The complete `gbc.f` path is not yet accepted as parity-complete: its `hac` helper branch remains unverified, and the GBC restorer is not injected into a production `AscentImageRenderer` / Reader pipeline.
+- The Kotlin restorer now has source-backed flat/Art and scanline branches, and the `urb`/`vrb` predicates are present. Those paths are still isolated from the live OCR-to-render callback because the Reader-side region producer has not been connected.
+- The `hac`, `urb` and `vrb` helper bodies are recovered. The full GBC path still needs end-to-end visual/device parity verification, and `AscentGbcCsbBackgroundRestorer` is not yet instantiated by the live Reader rendering path.
 
 Tests authored:
 - `AscentCsbBackgroundRestorationTest` checks the scanline absolute-y/page-offset mapping, strict column envelope, separate padded Rects, and the source requirement that run Rects originate from shifted source Rects.
@@ -712,7 +712,7 @@ Added `AscentA5pBitmapCodec.kt` from the exact `a5p.smali` method descriptors:
 - `h(Bitmap)[B` / JADX `m240h`: compresses JPEG at quality `0x5c = 92` using an initial `ByteArrayOutputStream(0x10000 = 65,536)` and returns its bytes. The source ignores the boolean result from `Bitmap.compress`, so the port does the same.
 - Added native-graphics unit cases for mutable ARGB_8888 output, invalid-data null handling, and successful JPEG round-trip dimensions.
 
-This completes these two helper bodies only. The wider a5p image/page batch coordinator, normal-page sampling/retry pipeline and long-page partial-slice orchestration remain incomplete and are not counted as a complete a5p port. Tests are authored; the current CI build gate compiles Preview Kotlin but intentionally skips the release JVM unit-test task for this isolated branch.
+This completes the mutable Bitmap and JPEG-92 helpers only. Additional A5P components have since been ported: PNG/JPEG/WebP dimensions, p4p region decoding, 20M-pixel sampling/retry, long-page slice priority/preview/progressive state, language-group cache trimming and the transparent-page alpha gate. The complete recursive a5p.o/r coordinator, all cross-page/memory-budget branches and live Reader dispatch remain incomplete. Tests are authored; no CI test/build result is claimed for this unpushed batch.
 
 ## Source recovery correction: GBC histogram and region predicates
 
@@ -784,3 +784,9 @@ Added `AscentTransparentImageFilter` plus tests using structurally valid PNG IHD
 Compared `AscentImageDimensions.readWebp` directly with the complete `nnj.e([B)` Smali body. The VP8L width field is byte 21 as the low eight bits plus byte 22's low six bits shifted left eight; the prior Kotlin formula reversed those positions. Corrected the bit assembly and changed the regression fixture to asymmetric packed values (expected 9525 × 3147), so an accidental byte-order reversal is visible.
 
 A direct instruction review of `a5p.n([B)` corrected the non-SOF JPEG cursor increment. The source reads the 16-bit segment length at markerOffset + 2 and then adds that length plus 2 to the marker cursor (not plus 4). Updated the parser constant and added an APP0-before-SOF fixture that only succeeds with the exact source cursor.
+
+## Latest source-audit status (2026-12-30)
+
+The full DEX review corrected several omissions in the earlier diagnostic-only extraction: nnj, hac, urb, vrb and syo are available in the complete source tree. Their Kotlin helpers are now present with focused regression cases. A5P JPEG/VP8L cursor and packed-field fixes, k2k Unicode-range correction, PageTranslation pipeline serialization, A5P alpha gating and CSB parent/child cleanup ordering are also recorded above.
+
+Remaining acceptance blockers are architectural rather than another isolated helper: AscentPageTranslationEngine and AscentShinpoTranslatorAdapter are not yet instantiated by ReaderViewModel; live OCR regions do not yet supply the complete source zrb state to the Ascent renderer; the full woh/a5p.o/r orchestration and GBC device parity are not complete. All new commits are still unpushed; no build or unit-test run has been executed for this accumulated batch.
