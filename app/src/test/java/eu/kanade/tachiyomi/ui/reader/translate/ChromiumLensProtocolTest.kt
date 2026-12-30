@@ -30,10 +30,12 @@ class ChromiumLensProtocolTest {
         val firstWord = message(
             2 to string("こんにちは"),
             3 to string(" "),
+            4 to geometry(0.5f, 0.5f, 0.12f, 0.06f, 0.1f),
         )
         val secondWord = message(
             2 to string("世界"),
             3 to string(""),
+            4 to geometry(0.55f, 0.5f, 0.08f, 0.06f, 0.1f),
         )
         val line = message(
             1 to firstWord,
@@ -58,6 +60,9 @@ class ChromiumLensProtocolTest {
         assertTrue(blocks.single().angle > 0f)
         assertEquals(8, blocks.single().corners.size)
         assertTrue(blocks.single().box.width() > 0 && blocks.single().box.height() > 0)
+        assertEquals(listOf("こんにちは", "世界"), blocks.single().wordBoxes.map { it.text })
+        assertEquals(2, blocks.single().wordBoxes.size)
+        assertTrue(blocks.single().wordBoxes.all { it.box.width() > 0 && it.box.height() > 0 })
         assertEquals(0, blocks.single().readingOrder)
     }
 

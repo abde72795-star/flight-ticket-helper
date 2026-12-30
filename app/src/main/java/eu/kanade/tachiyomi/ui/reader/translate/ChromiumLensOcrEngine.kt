@@ -104,22 +104,38 @@ internal class ChromiumLensOcrEngine(
         width: Int,
         height: Int,
     ): TextBlock? {
-        val left = floor(block.box.left * sx).toInt().coerceIn(0, width)
-        val top = floor(block.box.top * sy).toInt().coerceIn(0, height)
-        val right = ceil(block.box.right * sx).toInt().coerceIn(left, width)
-        val bottom = ceil(block.box.bottom * sy).toInt().coerceIn(top, height)
+        val box = scaleRect(block.box, sx, sy, width, height) ?: return null
+        val wordBoxes = block.wordBoxes.mapNotNull { word ->
+            val wordBox = scaleRect(word.box, sx, sy, width, height) ?: return@mapNotNull null
+            word.copy(
+                box = wordBox,
+                angle = TextGeometry.scaleAngle(word.angle, sx, sy),
+                corners = scaleCorners(word.corners, sx, sy),
+            )
+        }
+        return block.copy(
+            box = box,
+            angle = TextGeometry.scaleAngle(block.angle, sx, sy),
+            corners = scaleCorners(block.corners, sx, sy),
+            wordBoxes = wordBoxes,
+        )
+    }
+
+    private fun scaleRect(rect: Rect, sx: Float, sy: Float, width: Int, height: Int): Rect? {
+        val left = floor(rect.left * sx).toInt().coerceIn(0, width)
+        val top = floor(rect.top * sy).toInt().coerceIn(0, height)
+        val right = ceil(rect.right * sx).toInt().coerceIn(left, width)
+        val bottom = ceil(rect.bottom * sy).toInt().coerceIn(top, height)
         if (right <= left || bottom <= top) return null
-        val corners = if (block.corners.size == 8) {
-            block.corners.mapIndexed { index, value -> value * if (index % 2 == 0) sx else sy }
+        return Rect(left, top, right, bottom)
+    }
+
+    private fun scaleCorners(corners: List<Float>, sx: Float, sy: Float): List<Float> =
+        if (corners.size == 8) corners.mapIndexed { index, value ->
+            value * if (index % 2 == 0) sx else sy
         } else {
             emptyList()
         }
-        return block.copy(
-            box = Rect(left, top, right, bottom),
-            angle = TextGeometry.scaleAngle(block.angle, sx, sy),
-            corners = corners,
-        )
-    }
 
     private fun encodePage(bitmap: Bitmap): EncodedPage {
         val pixelScale = sqrt(MAX_IMAGE_PIXELS.toDouble() / (bitmap.width.toLong() * bitmap.height))
@@ -246,21 +262,25 @@ internal object ChromiumLensProtocol {
         if (lineFields.isEmpty()) return null
 
         val lines = lineFields.map { parseLine(it.bytes!!, imageWidth, imageHeight) }
-        val text = lines.map { it.first }.filter { it.isNotBlank() }.joinToString("\n").trim()
+        val text = lines.map { it.text }.filter { it.isNotBlank() }.joinToString("\n").trim()
         if (text.isBlank()) return null
 
         val direction = paragraph.firstVarint(4)?.toInt() ?: 0
         val paragraphGeometry = paragraph.firstBytes(3)?.let {
             parseGeometry(it, imageWidth, imageHeight)
         }
-        val fallback = lines.mapNotNull { it.second }
+        val wordBoxes = lines.flatMap { it.words }
+        val fallback = lines.mapNotNull { it.geometry }.ifEmpty {
+            wordBoxes.map { ParsedGeometry(it.box, it.angle, it.corners) }
+        }
         val geometry = paragraphGeometry ?: union(fallback) ?: return null
         return TextBlock(
             box = geometry.box,
             text = text,
-            verticalSource = direction == 2, // WRITING_DIRECTION_TOP_TO_BOTTOM
+            verticalSource = direction == 2,
             angle = geometry.angle,
             corners = geometry.corners,
+            wordBoxes = wordBoxes,
         )
     }
 
@@ -268,17 +288,23 @@ internal object ChromiumLensProtocol {
         bytes: ByteArray,
         imageWidth: Int,
         imageHeight: Int,
-    ): Pair<String, ParsedGeometry?> {
+    ): ParsedLine {
         val line = ProtoReader(bytes).readFields()
-        val words = line.filter { it.number == 1 && it.wireType == 2 }.map { wordField ->
+        val wordFields = line.filter { it.number == 1 && it.wireType == 2 }
+        val words = wordFields.mapNotNull { wordField ->
             val word = ProtoReader(wordField.bytes!!).readFields()
             val text = word.firstString(2).orEmpty()
             val separator = word.firstString(3).orEmpty()
-            text + separator
+            val geometry = word.firstBytes(4)?.let { parseGeometry(it, imageWidth, imageHeight) }
+                ?: return@mapNotNull null
+            OcrWordBox(text, separator, geometry.box, geometry.angle, geometry.corners)
         }
-        val lineText = words.joinToString("").trim()
+        val lineText = wordFields.joinToString("") { wordField ->
+            val word = ProtoReader(wordField.bytes!!).readFields()
+            word.firstString(2).orEmpty() + word.firstString(3).orEmpty()
+        }.trim()
         val geometry = line.firstBytes(2)?.let { parseGeometry(it, imageWidth, imageHeight) }
-        return lineText to geometry
+        return ParsedLine(lineText, geometry, words)
     }
 
     private fun union(geometries: List<ParsedGeometry>): ParsedGeometry? {
@@ -340,6 +366,12 @@ internal object ChromiumLensProtocol {
         val angle = if (abs(degrees) < TextGeometry.MIN_TILT || abs(degrees) > TextGeometry.MAX_TILT) 0f else degrees.toFloat()
         return ParsedGeometry(Rect(left, top, right, bottom), angle, corners)
     }
+
+    private data class ParsedLine(
+        val text: String,
+        val geometry: ParsedGeometry?,
+        val words: List<OcrWordBox>,
+    )
 
     private data class ParsedGeometry(
         val box: Rect,
