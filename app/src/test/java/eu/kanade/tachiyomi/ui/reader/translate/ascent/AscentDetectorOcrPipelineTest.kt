@@ -50,7 +50,6 @@ class AscentDetectorOcrPipelineTest {
     @Test
     fun testRejectsNonSingleChannelDetectorOutput() {
         val pipeline = AscentDetectorOcrPipeline(
-            session = unusedSession(),
             inputName = "detector_input",
             runner = AscentDetectorOcrPipeline.SessionRunner { _, _, _ ->
                 AscentDetectorOcrPipeline.TensorOutput(
@@ -70,7 +69,7 @@ class AscentDetectorOcrPipelineTest {
         val pipeline = AscentDetectorOcrPipeline(
             session = unusedSession(),
             inputName = "detector_input",
-            runner = AscentDetectorOcrPipeline.SessionRunner { _, _, _, _ ->
+            runner = AscentDetectorOcrPipeline.SessionRunner { _, _, _ ->
                 AscentDetectorOcrPipeline.TensorOutput(
                     shape = longArrayOf(1, 1, 2, 2),
                     probabilities = FloatArray(3),
