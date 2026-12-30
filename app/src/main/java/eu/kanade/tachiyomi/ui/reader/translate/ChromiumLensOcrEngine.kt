@@ -62,7 +62,7 @@ internal class ChromiumLensOcrEngine(
                         when (response.code) {
                             401, 403 -> "Chromium Lens رفض الطلب (HTTP ${response.code}). قد يكون مفتاح Chromium العام مقيّداً."
                             429 -> "Chromium Lens وضع حدّاً مؤقتاً للطلبات (HTTP 429). جرّب لاحقاً أو استخدم OCR المحلي."
-                            else -> "فشل Chromium Lens (HTTP ${response.code})${detail.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()}",
+                            else -> "فشل Chromium Lens (HTTP ${response.code})${detail.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()}"
                         },
                     )
                 }
