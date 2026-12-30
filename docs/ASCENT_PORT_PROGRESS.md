@@ -747,7 +747,7 @@ Added `AscentK2kTextValidator` and exact boundary/transition tests, then replace
 
 ## A5P JPEG cursor parity correction
 
-Inspected the complete `a5p.n([B)[I` Smali body instead of relying on generic JPEG marker parsing. Its cursor requires an FF marker exactly at the current offset, skips only repeated FF fill bytes, stops at SOI/EOI/SOS and restart/TEM markers according to the source, validates SOF length >=7, and advances non-SOF segments by the original `segmentLength + 4` cursor expression. The prior Kotlin parser searched forward for any later FF byte and therefore accepted malformed byte gaps the source rejects.
+Inspected the complete `a5p.n([B)[I` Smali body instead of relying on generic JPEG marker parsing. Its cursor requires an FF marker exactly at the current offset, skips only repeated FF fill bytes, stops at SOI/EOI/SOS and restart/TEM markers according to the source, validates SOF length >=7, and advances non-SOF segments by the original `segmentLength + 2` cursor expression. The prior Kotlin parser searched forward for any later FF byte and therefore accepted malformed byte gaps the source rejects.
 
 Updated `AscentImageDimensions.readJpeg` to follow that cursor behavior with bounds-safe arithmetic and added regression tests for arbitrary-byte gaps, repeated FF prefixes, and short SOF segments. The PNG and WebP dimension branches remain source-matched; the Android bounds decode remains the fallback.
 
@@ -782,3 +782,5 @@ Added `AscentTransparentImageFilter` plus tests using structurally valid PNG IHD
 ## nnj WebP VP8L packed-width correction
 
 Compared `AscentImageDimensions.readWebp` directly with the complete `nnj.e([B)` Smali body. The VP8L width field is byte 21 as the low eight bits plus byte 22's low six bits shifted left eight; the prior Kotlin formula reversed those positions. Corrected the bit assembly and changed the regression fixture to asymmetric packed values (expected 9525 × 3147), so an accidental byte-order reversal is visible.
+
+A direct instruction review of `a5p.n([B)` corrected the non-SOF JPEG cursor increment. The source reads the 16-bit segment length at markerOffset + 2 and then adds that length plus 2 to the marker cursor (not plus 4). Updated the parser constant and added an APP0-before-SOF fixture that only succeeds with the exact source cursor.

@@ -104,7 +104,7 @@ internal object AscentImageDimensions {
                 return dimensionsOrNull(width, height)
             }
 
-            // a5p.smali advances from the 0xFF marker cursor by segmentLength + 4.
+            // a5p.smali advances from the 0xFF marker cursor by segmentLength + 2.
             val nextOffset = markerOffset.toLong() + segmentLength.toLong() + JPEG_NON_SOF_ADVANCE_EXTRA
             if (nextOffset > Int.MAX_VALUE) return null
             markerOffset = nextOffset.toInt()
@@ -215,7 +215,7 @@ internal object AscentImageDimensions {
     private const val JPEG_MIN_SOF_LENGTH = 7
     private const val JPEG_SOF_HEIGHT_OFFSET = 5
     private const val JPEG_SOF_WIDTH_OFFSET = 7
-    private const val JPEG_NON_SOF_ADVANCE_EXTRA = 4L
+    private const val JPEG_NON_SOF_ADVANCE_EXTRA = 2L
     private const val JPEG_RESTART_FIRST = 0xd0
     private const val JPEG_RESTART_LAST = 0xd7
 
