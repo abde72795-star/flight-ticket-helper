@@ -19,9 +19,13 @@ data class TextBlock(
     val angle: Float = 0f,
     /** Exact text outline from OCR as 8 floats (TL, TR, BR, BL); empty means [box] itself. */
     val corners: List<Float> = emptyList(),
+    /** The boxes of the lines joined into this block; empty means [box] is the only one. */
+    val lines: List<Rect> = emptyList(),
     // KMK <--
 ) {
     // KMK -->
+    fun lineBoxes(): List<Rect> = lines.ifEmpty { listOf(box) }
+
     /** The OCR outline of the text, never re-measured from the image. */
     fun outline(): List<Float> = corners.takeIf { it.size == 8 } ?: TextGeometry.rectCorners(
         box.left.toFloat(),
@@ -34,6 +38,7 @@ data class TextBlock(
     fun offsetBy(dx: Int, dy: Int): TextBlock = copy(
         box = Rect(box).apply { offset(dx, dy) },
         corners = if (corners.size == 8) TextGeometry.offset(corners, dx.toFloat(), dy.toFloat()) else corners,
+        lines = lines.map { line -> Rect(line).apply { offset(dx, dy) } },
     )
     // KMK <--
 }
@@ -69,6 +74,7 @@ internal object PageTranslationMapping {
                 // KMK -->
                 block.angle,
                 block.outline(),
+                block.lines,
                 // KMK <--
             )
         }
@@ -88,6 +94,8 @@ class TranslatedBlock(
     val angle: Float = 0f,
     /** OCR outline of the source text (8 floats); the eraser follows it exactly. Empty means [box]. */
     val corners: List<Float> = emptyList(),
+    /** The boxes of the source lines; the eraser works line by line. Empty means [box]. */
+    val lines: List<Rect> = emptyList(),
     // KMK <--
 ) {
     // KMK -->

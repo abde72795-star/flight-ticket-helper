@@ -738,6 +738,40 @@ class PaddleOcrEngine(
         return out
     }
 
+    // KMK -->
+    private fun isCached(repo: String, name: String): Boolean {
+        val target = File(directory, "${repo.substringAfter('/')}/$name")
+        val pinned = if (profile == PaddleOcrModelProfile.MANGA_V6) null else AscentModelRegistry.find(repo, name)
+        val complete = if (pinned == null) target.length() > MIN_MODEL_BYTES else target.length() == pinned.size
+        return target.isFile && complete
+    }
+
+    /** The detector, recogniser and dictionary this profile needs for [language], as (repository, file). */
+    private fun modelFiles(language: String): List<Pair<String, String>> {
+        require(profile == PaddleOcrModelProfile.V6_TINY_QUICK || profile == PaddleOcrModelProfile.V6_TINY_DETECTOR)
+        val recogniser = if (profile == PaddleOcrModelProfile.V6_TINY_DETECTOR) {
+            PaddleOcrMath.DEFAULT_REC_REPO.replace("tiny", "small")
+        } else {
+            PaddleOcrMath.recognitionRepo(language, mobileV5 = false)
+        }
+        return listOf(
+            detectorRepository() to "inference.onnx",
+            recogniser to "inference.onnx",
+            recogniser to "inference.yml",
+        )
+    }
+
+    /** True when nothing has to be downloaded before reading [language]. */
+    fun modelsReady(language: String): Boolean = modelFiles(language).all { (repo, name) -> isCached(repo, name) }
+
+    /** Downloads what is missing for [language]. */
+    suspend fun downloadModels(language: String) {
+        lock.withLock {
+            withIOContext { modelFiles(language).forEach { (repo, name) -> file(repo, name) } }
+        }
+    }
+    // KMK <--
+
     /**
      * Parse and validate the model's CTC dictionary before caching it. A truncated YAML/text
      * dictionary otherwise creates a persistent false OCR failure even though the ONNX file
@@ -859,8 +893,7 @@ class PaddleOcrEngine(
         val target = File(directory, "${repo.substringAfter('/')}/$name")
         // The manga profile has its own repository and pin; every other file follows Ascent's registry.
         val pinned = if (profile == PaddleOcrModelProfile.MANGA_V6) null else AscentModelRegistry.find(repo, name)
-        val cached = if (pinned == null) target.length() > MIN_MODEL_BYTES else target.length() == pinned.size
-        if (target.isFile && cached) return target
+        if (isCached(repo, name)) return target
         check(target.parentFile?.exists() == true || target.parentFile?.mkdirs() == true) {
             "Could not create model directory for $repo"
         }

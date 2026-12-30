@@ -102,6 +102,7 @@ internal object AscentSpeechJoin {
                 confidence = parts.mapNotNull { it.confidence }.minOrNull(),
                 angle = angle,
                 corners = outline,
+                lines = parts.flatMap { it.lineBoxes() },
             )
             result[loose] = null
         }

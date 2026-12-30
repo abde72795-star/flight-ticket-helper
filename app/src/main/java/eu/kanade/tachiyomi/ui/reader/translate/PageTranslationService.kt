@@ -121,8 +121,18 @@ object PageTranslationService {
         // KMK -->
         val angle: Float = 0f,
         val corners: List<Float> = emptyList(),
+        /** Line boxes as left, top, right, bottom. */
+        val lines: List<List<Int>> = emptyList(),
         // KMK <--
-    )
+    ) {
+        // KMK -->
+        fun lineRects(): List<Rect> = lines.filter { it.size == 4 }.map { Rect(it[0], it[1], it[2], it[3]) }
+        // KMK <--
+    }
+
+    // KMK -->
+    private fun stored(lines: List<Rect>): List<List<Int>> = lines.map { listOf(it.left, it.top, it.right, it.bottom) }
+    // KMK <--
 
     /** Recognised text and its translation, kept apart from the drawn image so a new font needs no new request. */
     private val blocksCache: TranslatedPageCache by lazy {
@@ -212,7 +222,7 @@ object PageTranslationService {
     private fun withManual(blocks: List<TranslatedBlock>, manual: List<StoredBlock>): List<TranslatedBlock> {
         if (manual.isEmpty()) return blocks
         val added = manual.map {
-            TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.corners) // KMK
+            TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.corners, it.lineRects()) // KMK
         }
         return blocks.filterNot { block -> added.any { Rect.intersects(it.box, block.box) } } + added
     }
@@ -378,6 +388,16 @@ object PageTranslationService {
                 verticalSource = parts.any { it.verticalSource },
                 angle = blockAngle,
                 corners = pageOutline,
+                // KMK -->
+                lines = parts.flatMap { it.lineBoxes() }.map {
+                    Rect(
+                        (it.left / scale).toInt() + originX,
+                        (it.top / scale).toInt() + originY,
+                        (it.right / scale).toInt() + originX,
+                        (it.bottom / scale).toInt() + originY,
+                    )
+                },
+                // KMK <--
             )
 
             report(manualJob, Status.Working(running.value, Status.Stage.TRANSLATING)) // KMK
@@ -445,6 +465,7 @@ object PageTranslationService {
                     block.verticalSource,
                     block.angle,
                     block.corners,
+                    stored(block.lines),
                 )
                 manualCache.put(
                     manualKey(imageHash, target),
@@ -565,11 +586,36 @@ object PageTranslationService {
 
     // KMK -->
     private fun engineFor(mode: ReadingMode, language: String): OcrEngine = when (mode) {
-        ReadingMode.ML_KIT -> mlKitOcr
+        ReadingMode.ML_KIT -> ppInPlaceOfMlKit(language) ?: mlKitOcr
         ReadingMode.ML_PLUS_PP -> ascentAutoOcr
         ReadingMode.PP_TINY -> paddleTinyQuickOcr
         ReadingMode.PP_FAST -> if (OcrLanguageProfiles.prefersManga(language)) paddleMangaOcr else paddleOcr
         ReadingMode.PP_FULL -> if (OcrLanguageProfiles.prefersManga(language)) paddleMangaOcr else paddleSmallOcr
+    }
+
+    private val fetchingModels = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * As Ascent does (znh): once its models are on the phone, PP-OCR reads Japanese, Korean and Chinese pages
+     * instead of ML Kit even at the fastest level, which misses decorated lettering. Until then ML Kit reads
+     * and the models are fetched beside it.
+     */
+    private fun ppInPlaceOfMlKit(language: String): OcrEngine? {
+        val code = language.substringBefore('-').lowercase()
+        val reader = when (code) {
+            "zh", "ja" -> paddleTinyDetectorOcr
+            "ko" -> paddleTinyQuickOcr
+            else -> return null
+        }
+        if (reader.modelsReady(code)) return reader
+        if (fetchingModels.add(code)) {
+            analysisScope.launch {
+                runCatching { reader.downloadModels(code) }
+                    .onFailure { logcat(LogPriority.WARN, it) { "PP-OCR models for $code could not be fetched" } }
+                fetchingModels.remove(code)
+            }
+        }
+        return null
     }
     // KMK <--
 
@@ -1009,7 +1055,7 @@ object PageTranslationService {
                     var profileName = ""
                     if (stored != null) {
                         translatedBlocks = stored.map {
-                            TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.corners) // KMK
+                            TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.corners, it.lineRects()) // KMK
                         }
                         complete = translatedBlocks.all { it.translated.isNotBlank() }
                     } else {
@@ -1018,7 +1064,7 @@ object PageTranslationService {
                         // the full reading below still redraws everything, but the reader is not left waiting for it.
                         if (cachedPartial != null && publishStatus && !accurateRetranslate && !forceRetranslate) {
                             val saved = cachedPartial.filter { it.translated.isNotBlank() }.map {
-                                TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.corners)
+                                TranslatedBlock(Rect(it.left, it.top, it.right, it.bottom), it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.corners, it.lineRects())
                             }
                             if (saved.isNotEmpty()) {
                                 report(job, Status.Working(running.value, Status.Stage.RENDERING))
@@ -1495,7 +1541,7 @@ object PageTranslationService {
                                                 translatedTexts[index].ifBlank { fallbackTexts[index] },
                                                 block.id,
                                                 block.readingOrder,
-                                                block.verticalSource, block.angle, block.corners,
+                                                block.verticalSource, block.angle, block.corners, stored(block.lines),
                                             )
                                         }
                                         blocksCache.put(
@@ -1583,7 +1629,7 @@ object PageTranslationService {
                         }
                         val translatedBlocksResult = PageTranslationMapping.associate(blocks, translatedTexts)
                         val toStore = translatedBlocksResult.map {
-                            StoredBlock(it.box.left, it.box.top, it.box.right, it.box.bottom, it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.outline()) // KMK
+                            StoredBlock(it.box.left, it.box.top, it.box.right, it.box.bottom, it.original, it.translated, it.id, it.readingOrder, it.verticalSource, it.angle, it.outline(), stored(it.lines)) // KMK
                         }
                         // Cache only complete, script-validated pages; failed bubbles can be retried on this page.
                         if (complete) blocksCache.put(blocksKey, json.encodeToString(toStore).toByteArray(Charsets.UTF_8))
@@ -1958,6 +2004,7 @@ object PageTranslationService {
             confidence = PaddleOcrMath.aggregateConfidence(members),
             angle = angle,
             corners = outline,
+            lines = members.flatMap { it.lineBoxes() },
         )
         // KMK <--
     }
@@ -2463,6 +2510,9 @@ object PageTranslationService {
                                     box = Rect((b.left * sx).toInt(), (b.top * sy).toInt(), (b.right * sx).toInt(), (b.bottom * sy).toInt()),
                                     angle = TextGeometry.scaleAngle(block.angle, sx, sy),
                                     corners = block.corners.mapIndexed { i, v -> if (i % 2 == 0) v * sx else v * sy },
+                                    lines = block.lines.map {
+                                        Rect((it.left * sx).toInt(), (it.top * sy).toInt(), (it.right * sx).toInt(), (it.bottom * sy).toInt())
+                                    },
                                 )
                             },
                         )

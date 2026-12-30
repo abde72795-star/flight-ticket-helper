@@ -433,7 +433,14 @@ object PaddleOcrMath {
             // KMK -->
             val (box, angle, outline) = mergedGeometry(ordered)
             val text = ordered.joinToString(separator = "\n") { it.text.trim() }
-            TextBlock(box, text, confidence = aggregateConfidence(ordered), angle = angle, corners = outline)
+            TextBlock(
+                box,
+                text,
+                confidence = aggregateConfidence(ordered),
+                angle = angle,
+                corners = outline,
+                lines = ordered.flatMap { it.lineBoxes() },
+            )
             // KMK <--
         }
         return orderBlocks(merged + columns) // KMK
@@ -481,7 +488,14 @@ object PaddleOcrMath {
             }
             // KMK -->
             val (_, angle, outline) = mergedGeometry(ordered)
-            TextBlock(bounds, text.toString(), confidence = aggregateConfidence(ordered), angle = angle, corners = outline)
+            TextBlock(
+                bounds,
+                text.toString(),
+                confidence = aggregateConfidence(ordered),
+                angle = angle,
+                corners = outline,
+                lines = ordered.flatMap { it.lineBoxes() },
+            )
             // KMK <--
         }
     }

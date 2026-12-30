@@ -1,0 +1,100 @@
+package eu.kanade.tachiyomi.ui.reader.translate
+
+// KMK -->
+import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Test
+import kotlin.math.abs
+
+class AscentInpainterTest {
+
+    private class Page(override val width: Int, override val height: Int) : AscentInpainter.Canvas {
+        val pixels = IntArray(width * height) { gray(255) }
+        override fun pixel(x: Int, y: Int) = pixels[y * width + x]
+        override fun read(box: BalloonField.Box) = IntArray(box.width * box.height) {
+            pixel(box.left + it % box.width, box.top + it / box.width)
+        }
+
+        override fun write(box: BalloonField.Box, pixels: IntArray) {
+            for (i in pixels.indices) {
+                this.pixels[(box.top + i / box.width) * width + box.left + i % box.width] = pixels[i]
+            }
+        }
+
+        fun fill(left: Int, top: Int, right: Int, bottom: Int, colour: Int) {
+            for (y in top until bottom) for (x in left until right) pixels[y * width + x] = colour
+        }
+    }
+
+    @Test
+    fun `outlined characters in a balloon are removed with their insides and the outline stays`() {
+        val page = Page(900, 900)
+        page.fill(0, 0, 900, 900, gray(150))
+        for (y in 0 until 900) {
+            for (x in 0 until 900) {
+                val dx = (x - 300) / 180.0
+                val dy = (y - 300) / 220.0
+                val d = dx * dx + dy * dy
+                if (d <= 1.0) page.pixels[y * 900 + x] = gray(255) else if (d <= 1.07) page.pixels[y * 900 + x] = gray(0)
+            }
+        }
+        val columns = listOf(240, 290, 340)
+        for (left in columns) {
+            for (top in 170 until 420 step 44) {
+                page.fill(left, top, left + 30, top + 34, gray(0))
+                page.fill(left + 4, top + 4, left + 26, top + 30, PINK)
+            }
+        }
+        val outline = page.pixels.count { it == gray(0) }
+        val field = BalloonField.create(page.pixels.copyOf(), 900, 900, 1, false, BalloonField.Profile.SHINOBU)!!
+        val box = BalloonField.Box(240, 170, 370, 424)
+        val balloon = field.claim(box) ?: field.claim(BalloonField.Box(240, 170, 270, 424))!!
+
+        val erased = AscentErasePlan.erase(
+            page,
+            listOf(
+                AscentErasePlan.Block(
+                    box = box,
+                    lines = columns.map { BalloonField.Box(it, 170, it + 30, 424) },
+                    paper = balloon.ground,
+                    vertical = false,
+                    onArt = false,
+                    balloon = balloon.bounds,
+                    runs = balloon.runs(),
+                ),
+            ),
+        )
+
+        erased[0] shouldBe true
+        var left = 0
+        for (y in 150 until 450) for (x in 230 until 380) if ((page.pixel(x, y) and 255) < 245) left++
+        left shouldBe 0
+        // Only the lettering's black is gone.
+        (page.pixels.count { it == gray(0) } < outline) shouldBe true
+        (page.pixel(117, 300) and 255) shouldBe 0
+    }
+
+    @Test
+    fun `lettering on artwork is rebuilt from the artwork around it`() {
+        val page = Page(500, 300)
+        for (y in 0 until 300) for (x in 0 until 500) page.pixels[y * 500 + x] = gray(60 + x / 5)
+        for (left in 150 until 340 step 40) {
+            page.fill(left - 3, 117, left + 9, 163, gray(255))
+            page.fill(left - 3, 117, left + 27, 129, gray(255))
+            page.fill(left, 120, left + 6, 160, gray(0))
+            page.fill(left, 120, left + 24, 126, gray(0))
+        }
+        val block = AscentErasePlan.Block(BalloonField.Box(147, 117, 337, 163), emptyList(), gray(110), false, true)
+
+        AscentErasePlan.erase(page, listOf(block))[0] shouldBe true
+
+        var far = 0
+        for (y in 117 until 163) for (x in 147 until 337) if (abs((page.pixel(x, y) and 255) - (60 + x / 5)) > 25) far++
+        far shouldBe 0
+    }
+
+    private companion object {
+        val PINK = 0xFFFFD0D0.toInt()
+        fun gray(value: Int) = (0xFF shl 24) or (value shl 16) or (value shl 8) or value
+    }
+}
+// KMK <--

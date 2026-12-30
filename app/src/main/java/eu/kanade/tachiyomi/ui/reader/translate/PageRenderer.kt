@@ -51,10 +51,11 @@ object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
     // KMK -->
-    const val VERSION = 38 // Ascent eraser: a known balloon ground takes faint leftovers from 45, not 84.
+    const val VERSION = 39 // Ascent inpainter, ported: line by line, balloon aware, with its speck pass.
     // KMK <--
 
     private const val PADDING_PX = 4
+    private const val LINE_SLACK = 6 // KMK
     private const val MIN_TEXT_PX = 9f
     private const val MIN_READABLE_SHARE = 0.024f // KMK
     private const val ARABIC_READABLE_SHARE = 0.032f // KMK
@@ -154,10 +155,14 @@ object PageRenderer {
         val sizes = written.indices.associate { written[it] to unifiedTextSize(fitted[it], common) * scale }
         val restored = HashSet<Prepared>()
         // KMK <--
+        // KMK -->
+        val cleared = if (style.restoreBackground && page != null) ascentErase(out, page, written, restored) else emptySet()
+        // KMK <--
         for (p in prepared) {
             // Empty translations stay untouched; every recognized text category is eligible for translation.
             if (p.block.translated.isBlank()) continue
             // KMK -->
+            if (p in cleared) continue
             if (style.restoreBackground && !TextEraser.isFlat(out, p.area, p.background)) {
                 // Restoration always receives original OCR glyph boxes. The fitted translation
                 // rectangles are a separate coordinate space and must never drive the inpaint mask.
@@ -211,6 +216,57 @@ object PageRenderer {
         }
         return out
     }
+
+    // KMK -->
+    /** Ascent's own removal of the lettering. Returns the texts it cleared; those on artwork join [onArt]. */
+    private fun ascentErase(
+        out: Bitmap,
+        page: CaptionRegion.Page,
+        texts: List<Prepared>,
+        onArt: MutableSet<Prepared>,
+    ): Set<Prepared> {
+        val blocks = texts.map { p ->
+            val box = p.block.box
+            val balloon = CaptionRegion.balloonAt(page, box.toArea())
+            // Lines that no longer lie in their block (moved or rescaled on the way) are not trusted.
+            val lines = p.block.lines.filter { line ->
+                line.left >= box.left - LINE_SLACK && line.top >= box.top - LINE_SLACK &&
+                    line.right <= box.right + LINE_SLACK && line.bottom <= box.bottom + LINE_SLACK
+            }
+            AscentErasePlan.Block(
+                box = box.toEraseBox(),
+                lines = lines.map { it.toEraseBox() },
+                paper = balloon?.ground ?: p.background,
+                vertical = p.block.verticalSource,
+                onArt = balloon == null && !TextEraser.isFlat(out, p.area, p.background),
+                balloon = balloon?.bounds,
+                runs = balloon?.runs().orEmpty(),
+            )
+        }
+        val erased = AscentErasePlan.erase(BitmapCanvas(out), blocks)
+        return texts.indices.filter { erased[it] }.mapTo(HashSet()) { index ->
+            texts[index].also { if (blocks[index].onArt) onArt.add(it) }
+        }
+    }
+
+    private fun Rect.toEraseBox() = BalloonField.Box(left, top, right, bottom)
+
+    private class BitmapCanvas(private val bitmap: Bitmap) : AscentInpainter.Canvas {
+        override val width: Int get() = bitmap.width
+        override val height: Int get() = bitmap.height
+        override fun pixel(x: Int, y: Int): Int = bitmap.getPixel(x, y)
+
+        override fun read(box: BalloonField.Box): IntArray {
+            val pixels = IntArray(box.width * box.height)
+            bitmap.getPixels(pixels, 0, box.width, box.left, box.top, box.width, box.height)
+            return pixels
+        }
+
+        override fun write(box: BalloonField.Box, pixels: IntArray) {
+            bitmap.setPixels(pixels, 0, box.width, box.left, box.top, box.width, box.height)
+        }
+    }
+    // KMK <--
 
     /** Original OCR geometry for inpainting; deliberately independent of fitted translation boxes. */
     internal fun restorationTextBoxes(blocks: List<TranslatedBlock>): List<Rect> =

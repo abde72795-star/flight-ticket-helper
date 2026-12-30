@@ -382,7 +382,14 @@ internal class CloserLook(
                             val union = Rect(read.first().box).apply { read.forEach { union(it.box) } }
                             val longer = !turned && text.filter { it.isLetterOrDigit() }.length > line.text.filter { it.isLetterOrDigit() }.length
                             result[at] = if (longer) {
-                                line.copy(text = text, confidence = confidence, box = union, angle = read.first().angle, corners = read.first().corners)
+                                line.copy(
+                                    text = text,
+                                    confidence = confidence,
+                                    box = union,
+                                    angle = read.first().angle,
+                                    corners = read.first().corners,
+                                    lines = read.flatMap { it.lineBoxes() },
+                                )
                             } else {
                                 line.copy(text = text, confidence = confidence)
                             }
