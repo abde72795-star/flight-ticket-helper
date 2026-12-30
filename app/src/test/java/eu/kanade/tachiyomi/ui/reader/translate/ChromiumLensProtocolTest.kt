@@ -30,8 +30,9 @@ class ChromiumLensProtocolTest {
 
     @Test
     fun `surfaces a nonzero Lens server error instead of treating it as a blank page`() {
-        val error = message(1 to varint(1))
-        val response = message(1 to error)
+        // LensOverlayServerResponse.error is a message; error_type inside it is enum/varint.
+        val error = message(varintField(1, 1))
+        val response = message(messageField(1, error))
 
         val thrown = runCatching {
             ChromiumLensProtocol.parseResponse(response, 800, 1200)
@@ -43,31 +44,31 @@ class ChromiumLensProtocolTest {
 
     @Test
     fun `parses paragraph text word separators vertical direction and rotated geometry`() {
-        val geometry = geometry(0.5f, 0.5f, 0.4f, 0.2f, 0.1f)
+        val paragraphGeometry = geometry(0.5f, 0.5f, 0.4f, 0.2f, 0.1f)
         val firstWord = message(
-            2 to string("こんにちは"),
-            3 to string(" "),
-            4 to geometry(0.5f, 0.5f, 0.12f, 0.06f, 0.1f),
+            stringField(2, "こんにちは"),
+            stringField(3, " "),
+            messageField(4, geometry(0.5f, 0.5f, 0.12f, 0.06f, 0.1f)),
         )
         val secondWord = message(
-            2 to string("世界"),
-            3 to string(""),
-            4 to geometry(0.55f, 0.5f, 0.08f, 0.06f, 0.1f),
+            stringField(2, "世界"),
+            stringField(3, ""),
+            messageField(4, geometry(0.55f, 0.5f, 0.08f, 0.06f, 0.1f)),
         )
         val line = message(
-            1 to firstWord,
-            1 to secondWord,
-            2 to geometry,
+            messageField(1, firstWord),
+            messageField(1, secondWord),
+            messageField(2, paragraphGeometry),
         )
         val paragraph = message(
-            2 to line,
-            3 to geometry,
-            4 to varint(2),
+            messageField(2, line),
+            messageField(3, paragraphGeometry),
+            varintField(4, 2),
         )
-        val layout = message(1 to paragraph)
-        val text = message(1 to layout)
-        val objects = message(3 to text)
-        val response = message(2 to objects)
+        val layout = message(messageField(1, paragraph))
+        val text = message(messageField(1, layout))
+        val objects = message(messageField(3, text))
+        val response = message(messageField(2, objects))
 
         val blocks = ChromiumLensProtocol.parseResponse(response, 1000, 1000)
 
@@ -86,43 +87,71 @@ class ChromiumLensProtocolTest {
         assertEquals(0, blocks.single().readingOrder)
     }
 
-    private fun geometry(cx: Float, cy: Float, width: Float, height: Float, radians: Float): ByteArray {
-        val rotated = message(
-            1 to fixed32(cx),
-            2 to fixed32(cy),
-            3 to fixed32(width),
-            4 to fixed32(height),
-            5 to fixed32(radians),
-            6 to varint(1),
+    private data class WireField(
+        val number: Int,
+        val wireType: Int,
+        val bytes: ByteArray,
+    )
+
+    private fun stringField(number: Int, value: String): WireField =
+        WireField(number, WIRE_LENGTH_DELIMITED, value.toByteArray(Charsets.UTF_8))
+
+    private fun messageField(number: Int, value: ByteArray): WireField =
+        WireField(number, WIRE_LENGTH_DELIMITED, value)
+
+    private fun varintField(number: Int, value: Int): WireField =
+        WireField(number, WIRE_VARINT, encodeVarint(value.toLong()))
+
+    private fun fixed32Field(number: Int, value: Float): WireField {
+        val bits = value.toBits()
+        return WireField(
+            number,
+            WIRE_FIXED32,
+            byteArrayOf(
+                (bits and 0xFF).toByte(),
+                ((bits ushr 8) and 0xFF).toByte(),
+                ((bits ushr 16) and 0xFF).toByte(),
+                ((bits ushr 24) and 0xFF).toByte(),
+            ),
         )
-        return message(1 to rotated)
     }
 
-    private fun message(vararg fields: Pair<Int, ByteArray>): ByteArray {
+    private fun geometry(cx: Float, cy: Float, width: Float, height: Float, radians: Float): ByteArray {
+        // Geometry.bounding_box is field 1; CenterRotatedBox then stores six scalar fields directly.
+        val centerRotatedBox = message(
+            fixed32Field(1, cx),
+            fixed32Field(2, cy),
+            fixed32Field(3, width),
+            fixed32Field(4, height),
+            fixed32Field(5, radians),
+            varintField(6, 1), // NORMALIZED coordinate type
+        )
+        return message(messageField(1, centerRotatedBox))
+    }
+
+    private fun message(vararg fields: WireField): ByteArray {
         val output = ByteArrayOutputStream()
-        fields.forEach { (number, data) ->
-            writeVarint(output, ((number shl 3) or 2).toLong())
-            writeVarint(output, data.size.toLong())
-            output.write(data)
+        fields.forEach { field ->
+            writeVarint(output, ((field.number shl 3) or field.wireType).toLong())
+            when (field.wireType) {
+                WIRE_VARINT -> output.write(field.bytes)
+                WIRE_LENGTH_DELIMITED -> {
+                    writeVarint(output, field.bytes.size.toLong())
+                    output.write(field.bytes)
+                }
+                WIRE_FIXED32 -> {
+                    require(field.bytes.size == 4)
+                    output.write(field.bytes)
+                }
+                else -> error("Unsupported test wire type ${field.wireType}")
+            }
         }
         return output.toByteArray()
     }
 
-    private fun string(value: String): ByteArray = value.toByteArray(Charsets.UTF_8)
-
-    private fun fixed32(value: Float): ByteArray {
-        val bits = value.toBits()
-        return byteArrayOf(
-            (bits and 0xFF).toByte(),
-            ((bits ushr 8) and 0xFF).toByte(),
-            ((bits ushr 16) and 0xFF).toByte(),
-            ((bits ushr 24) and 0xFF).toByte(),
-        )
-    }
-
-    private fun varint(value: Int): ByteArray {
+    private fun encodeVarint(value: Long): ByteArray {
         val output = ByteArrayOutputStream()
-        writeVarint(output, value.toLong())
+        writeVarint(output, value)
         return output.toByteArray()
     }
 
@@ -146,13 +175,13 @@ class ChromiumLensProtocolTest {
                 val wire = tag.toInt() and 7
                 result[number] = wire
                 when (wire) {
-                    0 -> offset = readVarint(bytes, offset).second
-                    1 -> offset += 8
-                    2 -> {
+                    WIRE_VARINT -> offset = readVarint(bytes, offset).second
+                    WIRE_FIXED64 -> offset += 8
+                    WIRE_LENGTH_DELIMITED -> {
                         val (length, afterLength) = readVarint(bytes, offset)
                         offset = afterLength + length.toInt()
                     }
-                    5 -> offset += 4
+                    WIRE_FIXED32 -> offset += 4
                     else -> error("Unsupported wire type $wire in test fixture")
                 }
                 require(offset <= bytes.size)
@@ -166,15 +195,15 @@ class ChromiumLensProtocolTest {
             while (offset < bytes.size) {
                 val (tag, afterTag) = readVarint(bytes, offset)
                 offset = afterTag
-                val number = (tag.toInt() ushr 3)
+                val number = tag.toInt() ushr 3
                 val wire = tag.toInt() and 7
                 when (wire) {
-                    0 -> {
+                    WIRE_VARINT -> {
                         val (_, afterValue) = readVarint(bytes, offset)
                         offset = afterValue
                         result += number to byteArrayOf()
                     }
-                    2 -> {
+                    WIRE_LENGTH_DELIMITED -> {
                         val (length, afterLength) = readVarint(bytes, offset)
                         offset = afterLength
                         val end = offset + length.toInt()
@@ -182,7 +211,7 @@ class ChromiumLensProtocolTest {
                         result += number to bytes.copyOfRange(offset, end)
                         offset = end
                     }
-                    else -> error("Unexpected wire type $wire in test fixture")
+                    else -> error("Unexpected wire type $wire in request fixture")
                 }
             }
             return result
@@ -193,6 +222,7 @@ class ChromiumLensProtocolTest {
             var shift = 0
             var index = start
             while (shift < 64) {
+                require(index < bytes.size) { "Truncated test varint" }
                 val value = bytes[index++].toInt() and 0xFF
                 result = result or ((value and 0x7F).toLong() shl shift)
                 if (value and 0x80 == 0) return result to index
@@ -200,5 +230,12 @@ class ChromiumLensProtocolTest {
             }
             error("Invalid varint")
         }
+    }
+
+    private companion object {
+        const val WIRE_VARINT = 0
+        const val WIRE_FIXED64 = 1
+        const val WIRE_LENGTH_DELIMITED = 2
+        const val WIRE_FIXED32 = 5
     }
 }
