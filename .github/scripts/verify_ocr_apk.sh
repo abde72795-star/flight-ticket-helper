@@ -19,6 +19,30 @@ for apk in "${APKS[@]}"; do
     exit 1
   fi
 
+  # Assert the replacement local OCR stack is actually packaged. A successful APK
+  # assembly alone does not prove that ML Kit and ONNX JNI runtimes survived packaging.
+  required_native=(
+    "lib/arm64-v8a/libonnxruntime.so"
+    "lib/arm64-v8a/libonnxruntime4j_jni.so"
+    "lib/arm64-v8a/libmlkit_google_ocr_pipeline.so"
+    "lib/arm64-v8a/liblanguage_id_l2c_jni.so"
+  )
+  for native_library in "${required_native[@]}"; do
+    if ! grep -Fxq "$native_library" <<<"$listing"; then
+      echo "Required local OCR runtime is missing from $apk: $native_library" >&2
+      exit 1
+    fi
+  done
+
+  if ! grep -Fxq 'assets/ocr-model-manifest.json' <<<"$listing"; then
+    echo "The OCR model manifest is missing from $apk" >&2
+    exit 1
+  fi
+  if ! grep -q '^assets/mlkit-google-ocr-models/' <<<"$listing"; then
+    echo "Bundled ML Kit OCR model assets are missing from $apk" >&2
+    exit 1
+  fi
+
   unexpected_abi="$(grep -E '^lib/(armeabi-v7a|x86|x86_64|riscv64)/' <<<"$listing" || true)"
   if [[ -n "$unexpected_abi" ]]; then
     echo "Non-arm64 native libraries were found in $apk:" >&2

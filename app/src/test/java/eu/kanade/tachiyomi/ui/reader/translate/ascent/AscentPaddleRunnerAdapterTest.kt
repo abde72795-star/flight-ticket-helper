@@ -137,13 +137,10 @@ class AscentPaddleRunnerAdapterTest {
 
     @Test
     fun testAdapterReturnsNullWhenLanguageRecognizerIsUnavailable() = runTest {
-        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(Color.WHITE)
-        }
         val adapter = AscentPaddleRunnerAdapter(
             imageCodec = object : AscentTranslationImageCodec {
-                override fun decode(image: ByteArray): Bitmap = bitmap
-                override fun encode(bitmap: Bitmap): ByteArray = error("Must not encode")
+                override fun decode(image: ByteArray): Bitmap? = error("Must not decode")
+                override fun encode(bitmap: Bitmap): ByteArray? = error("Must not encode")
             },
             recognizerForLanguage = { null },
             renderRegionFactory = AscentOcrRenderRegionFactory { error("No region expected") },
@@ -153,6 +150,5 @@ class AscentPaddleRunnerAdapterTest {
             image = byteArrayOf(1),
             language = AscentOcrModelRegistry.Language.LATIN,
         ) shouldBe null
-        bitmap.isRecycled shouldBe true
     }
 }
