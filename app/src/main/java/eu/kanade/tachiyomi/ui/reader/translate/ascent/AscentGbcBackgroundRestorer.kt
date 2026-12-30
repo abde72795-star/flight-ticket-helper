@@ -480,9 +480,11 @@ internal object AscentGbcBackgroundRestorer {
             if (samples.size < MIN_BORDER_SAMPLES) {
                 samples.clear()
                 sampleGrid(bitmap, bounds, ebc, null, stepX, stepY, samples)
+                if (samples.size < MIN_BORDER_SAMPLES) samples.clear()
             }
         } else {
             sampleGrid(bitmap, bounds, ebc, null, stepX, stepY, samples)
+            if (samples.size < MIN_BORDER_SAMPLES) samples.clear()
         }
         return samples
     }

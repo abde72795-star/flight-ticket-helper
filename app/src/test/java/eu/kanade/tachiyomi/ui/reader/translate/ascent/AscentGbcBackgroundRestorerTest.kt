@@ -5,6 +5,7 @@ import android.graphics.Rect
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -163,6 +164,20 @@ class AscentGbcBackgroundRestorerTest {
         // 3 columns × 4 rows = 12 samples. The old reversed pass would return zero here.
         assertEquals(12, samples.size)
         assertTrue(samples.all { (it % 20) >= 2 })
+    }
+
+    @Test
+    fun fallbackGridRejectsTheSecondPassWhenItStillHasFewerThanTwelveSamples() {
+        val bitmap = sampledBitmap(width = 20, height = 20)
+        val samples = AscentGbcBackgroundRestorer.collectFallbackGridSamples(
+            bitmap = bitmap,
+            bounds = Rect(1, 1, 3, 3),
+            ebc = AscentGbcRegionFilter { _, _ -> true },
+            secondaryFilter = null,
+        )
+
+        // The source clears an undersized EBC-only pass before clustering the border palette.
+        assertTrue(samples.isEmpty())
     }
 
     private fun sampledBitmap(width: Int, height: Int): Bitmap {
