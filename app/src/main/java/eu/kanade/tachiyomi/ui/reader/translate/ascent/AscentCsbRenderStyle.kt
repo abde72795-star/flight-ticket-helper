@@ -88,6 +88,34 @@ internal object AscentCsbRenderStyle {
     fun isTooNarrow(widthPx: Float, textSizePx: Float): Boolean =
         widthPx < textSizePx * 4.5f
 
+    /**
+     * csb.o: nine-step binary search for the largest text size that fits the source rectangle.
+     * The source uses the same lower/upper midpoint update and returns null when no candidate fit.
+     */
+    fun largestFittingTextSize(
+        minimumTextSizePx: Float,
+        maximumTextSizePx: Float,
+        fits: (Float) -> Boolean,
+    ): Float? {
+        require(minimumTextSizePx.isFinite() && minimumTextSizePx > 0f)
+        require(maximumTextSizePx.isFinite() && maximumTextSizePx > 0f)
+        if (maximumTextSizePx < minimumTextSizePx) return null
+
+        var lower = minimumTextSizePx
+        var upper = maximumTextSizePx
+        var best: Float? = null
+        repeat(TEXT_SIZE_SEARCH_ITERATIONS) {
+            val candidate = (lower + upper) / 2f
+            if (fits(candidate)) {
+                best = candidate
+                lower = candidate
+            } else {
+                upper = candidate
+            }
+        }
+        return best
+    }
+
     /** csb.m17404G: max StaticLayout line width. */
     fun widestLineWidth(lineWidths: Iterable<Float>): Float =
         lineWidths.maxOfOrNull { it.coerceAtLeast(0f) } ?: 0f
@@ -105,6 +133,8 @@ internal object AscentCsbRenderStyle {
     private fun red(color: Int): Int = (color ushr 16) and 0xff
     private fun green(color: Int): Int = (color ushr 8) and 0xff
     private fun blue(color: Int): Int = color and 0xff
+
+    const val TEXT_SIZE_SEARCH_ITERATIONS = 9
 
     private const val BLACK = -0x1000000
     private const val WHITE = -1
