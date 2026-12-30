@@ -578,3 +578,25 @@ Added `AscentCsbRenderStyle` from the original csb/gld helpers:
 - Ports the line-width maximum helper and three outline-width formulas (Art 22%, small 16%, standard 10%, with original minimums).
 
 The current Canvas renderer now consumes these color/outline rules and can derive its text-size ceiling from the original OCR region font size and vertical flag. The exact csb bubble/Art/flat layout selection and neighbour collision recovery still need their complete region records and lifecycle wiring.
+
+## Source-faithful ports added after the 58% baseline
+
+### PageTranslation RetryAllowance
+
+Added `AscentRetryAllowance.kt` from the original `RetryAllowance.smali` and its nested `Failing` class:
+- Keeps the page-failure map (`since`, `times`, `wantAt`) separate from the unsettled-page set.
+- Preserves the linear per-page delay `min(firstDelayMs * times, maxDelayMs)`.
+- Preserves the single pending timer, earliest-deadline rescheduling, finite allowance, `due`, `answered`, `worthWaiting`, `afresh`, `settled`, `restart` and `clear` semantics.
+- This is distinct from the separate loader `PageRetries` schedule (2s / 6s / 15s); the PageTranslation instance uses 12 / 5s / 30s / 20s.
+
+Focused source-behavior tests were added. They are not the Android runtime acceptance gate.
+
+### CSB predicates passed into gbc
+
+Added `AscentGbcFilters.kt` from the source callbacks `qrb`, `rrb`, `srb`, `urb` and `vrb`, including the exact scanline helpers `csb.m17417m` and `csb.m17418n`:
+- Preserves the source's half-open Android `Rect` checks and inclusive x-span checks.
+- Preserves the `y + pageOffset` row-map lookup used by `m17417m`.
+- Preserves the column edge arrays and strict row min/max comparisons used by `m17418n`.
+- Keeps the two qrb rectangle lists, rrb fallback branch, srb exclusions, and the distinct urb/vrb region predicates as separate callbacks.
+
+Boundary: these callback implementations do not yet construct the source `zrb`/CSB region state, invoke the complete `gbc.m21274f` body, or replace the renderer's injected `AscentBackgroundRestorer`. Full background restoration is still pending.
