@@ -43,7 +43,9 @@ gradle.afterProject { project, state ->
                 task.name == "compilePreviewJavaWithJavac" ||
                 task.name == "compilePreviewUnitTestJavaWithJavac"
             ) {
-                task.setSource([])
+                // Ascent sources and tests are Kotlin-only. AGP's generated app bindings
+                // belong to unrelated screens and must not be compiled in this isolated job.
+                task.enabled = false
             } else if (task.name == "downloadBundledTranslationFonts") {
                 task.enabled = false
             } else if (task.name == "testPreviewUnitTest") {
