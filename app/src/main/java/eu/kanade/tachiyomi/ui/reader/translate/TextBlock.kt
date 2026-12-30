@@ -11,7 +11,7 @@ data class OcrWordBox(
     val corners: List<Float> = emptyList(),
 ) {
     fun offsetBy(dx: Int, dy: Int): OcrWordBox = copy(
-        box = Rect(box).apply { offset(dx, dy) },
+        box = Rect(box.left + dx, box.top + dy, box.right + dx, box.bottom + dy),
         corners = if (corners.size == 8) TextGeometry.offset(corners, dx.toFloat(), dy.toFloat()) else corners,
     )
 }
@@ -48,7 +48,7 @@ data class TextBlock(
 
     /** Moved by ([dx], [dy]) with its outline, for strips read separately. */
     fun offsetBy(dx: Int, dy: Int): TextBlock = copy(
-        box = Rect(box).apply { offset(dx, dy) },
+        box = Rect(box.left + dx, box.top + dy, box.right + dx, box.bottom + dy),
         corners = if (corners.size == 8) TextGeometry.offset(corners, dx.toFloat(), dy.toFloat()) else corners,
         wordBoxes = wordBoxes.map { it.offsetBy(dx, dy) },
     )
