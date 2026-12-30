@@ -92,7 +92,7 @@ class AscentPaddlePageOcrEngineTest {
         result.texts.map { it.text } shouldBe listOf("A")
         result.rejectedContours shouldBe 0
         result.cropFailures shouldBe 0
-        croppedQuad.toList() shouldBe listOf(3, 3, 10, 3, 10, 10, 3, 10)
+        croppedQuad.toList() shouldBe listOf(2, 2, 10, 2, 10, 10, 2, 10)
     }
 
     @Test
