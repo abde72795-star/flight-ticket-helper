@@ -29,12 +29,12 @@ internal data class AscentCsbBackgroundState(
  * csb.m17416l adapter for all three original GBC routes:
  * scanline/balloon (qrb+rrb+srb), flat (urb + fixed background) and Art (vrb per region).
  *
- * The optional speck cleanup is the original trb closure. It requires the original syo.c color
- * selector; until that helper is source-recovered, the constructor must not silently invent one.
+ * The default speck cleanup is the original trb closure with syo.c's recovered RGB-mean selector.
+ * Callers can explicitly pass null only when reproducing a source path that omits trb.
  */
 internal class AscentGbcCsbBackgroundRestorer(
     private val gbc: AscentGbcBackgroundRestorer = AscentGbcBackgroundRestorer,
-    private val speckCleanup: AscentCsbSpeckCleanup? = null,
+    private val speckCleanup: AscentCsbSpeckCleanup? = AscentCsbSpeckCleanup(),
 ) : AscentBackgroundRestorer {
 
     override fun restore(bitmap: Bitmap, region: AscentRenderRegion): Boolean {

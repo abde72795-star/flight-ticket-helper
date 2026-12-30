@@ -9,15 +9,13 @@ import kotlin.math.min
  * Source-faithful port of trb.invoke(), run by csb.z before Canvas text drawing.
  *
  * The pixel selection, 8-connected components, edge rejection, source size thresholds,
- * wrb/xrb geometry checks, second-ring sampling and alpha-preserving writes follow trb.smali
- * (chromium-ChromePublic.aab-stable-805903978).
- *
- * syo.c(int[], List<Integer>) is not present in either committed DEX extraction. The exact
- * source color-selector is therefore a required dependency; this class never substitutes an
- * invented mean/median/mode implementation.
+ * wrb/xrb geometry checks, second-ring sampling and alpha-preserving writes follow trb.smali.
+ * The default colour selector is the recovered syo.c integer RGB mean; callers may inject one
+ * only when reproducing a distinct source/test context.
  */
 internal class AscentCsbSpeckCleanup(
-    private val selectSourceColor: (pixels: IntArray, candidates: List<Int>) -> Int?,
+    private val selectSourceColor: (pixels: IntArray, candidates: List<Int>) -> Int? =
+        AscentSyoColorSelector::averageCandidateColor,
 ) {
 
     data class Request(
@@ -61,7 +59,7 @@ internal class AscentCsbSpeckCleanup(
         var candidateCount = 0
 
         for (index in pixels.indices) {
-            if (AscentGbcMaskOps.rgbDistance(pixels[index], request.backgroundColor) > BACKGROUND_CANDIDATE_DISTANCE) {
+            if (AscentSyoColorSelector.rgbDistance(pixels[index], request.backgroundColor) > BACKGROUND_CANDIDATE_DISTANCE) {
                 status[index] = CANDIDATE
                 candidateCount++
             }
@@ -130,7 +128,7 @@ internal class AscentCsbSpeckCleanup(
             if (!scanlineSafe) continue
 
             val hasStrongInkPixel = component.indexes.any { index ->
-                AscentGbcMaskOps.rgbDistance(pixels[index], request.backgroundColor) > STRONG_INK_DISTANCE
+                AscentSyoColorSelector.rgbDistance(pixels[index], request.backgroundColor) > STRONG_INK_DISTANCE
             }
             if (!hasStrongInkPixel) continue
 
@@ -153,7 +151,7 @@ internal class AscentCsbSpeckCleanup(
 
             component.indexes.forEach { replacements += it to fillColor }
             for (index in firstRing) {
-                if (AscentGbcMaskOps.rgbDistance(pixels[index], fillColor) > NEIGHBOR_REPLACE_DISTANCE) {
+                if (AscentSyoColorSelector.rgbDistance(pixels[index], fillColor) > NEIGHBOR_REPLACE_DISTANCE) {
                     replacements += index to fillColor
                 }
             }

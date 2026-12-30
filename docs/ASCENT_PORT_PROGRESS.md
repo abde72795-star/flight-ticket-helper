@@ -723,3 +723,11 @@ A follow-up inspection of the complete `ascent-decompiled-output` DEX tree found
 
 Added direct regression coverage for the histogram's RGB/luma helpers, minority-letter/background ordering, ambiguous equal classes, minimum sample count, invalid dimensions, and strict palette membership. This closes the source-recovery/test gap for these helpers; it does not by itself prove on-device visual parity or complete Reader lifecycle integration.
 
+## Source recovery correction: CSB speck colour selection
+
+Recovered `syo.smali` from the complete DEX tree. `syo.c([I,List<Integer>)` returns the integer-truncated RGB mean of the listed pixel indexes, forces opaque alpha, and returns null for an empty list. `syo.b(II)` is RGB Manhattan distance and `syo.a(III)` enumerates the eight in-bounds neighbours in row-major order.
+
+Added `AscentSyoColorSelector` with direct regression coverage and made it the default `AscentCsbSpeckCleanup` selector. The default `AscentGbcCsbBackgroundRestorer` now enables the source `trb` cleanup on the scanline path instead of silently omitting it. Explicitly passing null still disables that optional route for callers reproducing a source path without `trb`.
+
+This closes the missing colour-selection dependency; it does not prove the full ReaderViewModel bridge or device-level background parity.
+
