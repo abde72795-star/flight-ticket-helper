@@ -704,3 +704,12 @@ Important boundary:
 Tests authored:
 - `AscentCsbBackgroundRestorationTest` checks the scanline absolute-y/page-offset mapping, strict column envelope, separate padded Rects, and the source requirement that run Rects originate from shifted source Rects.
 - Workflow status is reported separately; these tests are source-focused unit tests and have not been reported as executed by the current Preview Kotlin workflow.
+
+## Thirty-sixth faithful a5p port: mutable Bitmap decode and JPEG encoding
+
+Added `AscentA5pBitmapCodec.kt` from the exact `a5p.smali` method descriptors:
+- `e([B)Bitmap` / JADX `m239e`: creates `BitmapFactory.Options`, sets `inMutable=true` and `inPreferredConfig=ARGB_8888`, decodes the encoded byte array, and returns null on any thrown failure.
+- `h(Bitmap)[B` / JADX `m240h`: compresses JPEG at quality `0x5c = 92` using an initial `ByteArrayOutputStream(0x10000 = 65,536)` and returns its bytes. The source ignores the boolean result from `Bitmap.compress`, so the port does the same.
+- Added native-graphics unit cases for mutable ARGB_8888 output, invalid-data null handling, and successful JPEG round-trip dimensions.
+
+This completes these two helper bodies only. The wider a5p image/page batch coordinator, normal-page sampling/retry pipeline and long-page partial-slice orchestration remain incomplete and are not counted as a complete a5p port. Tests are authored; the current CI build gate compiles Preview Kotlin but intentionally skips the release JVM unit-test task for this isolated branch.
