@@ -102,15 +102,9 @@ jobs:
         shell: bash
         run: bash .github/scripts/gradle_retry.sh :app:compilePreviewKotlin --stacktrace --console=plain
 
-      - name: Run release unit tests
-        if: github.ref_name != 'codex/ascent-faithful-port-2026-12-30'
+      - name: Run Preview unit tests (Ascent component verification)
         shell: bash
-        run: bash .github/scripts/gradle_retry.sh :app:testReleaseUnitTest --console=plain
-
-      - name: GPT-6 scope note — JVM tests are not the Ascent acceptance gate
-        if: github.ref_name == 'codex/ascent-faithful-port-2026-12-30'
-        shell: bash
-        run: echo "Skipping JVM/Robolectric unit tests for the isolated Ascent port; Android compile, APK packaging, ABI checks and device runtime remain the relevant gates."
+        run: bash .github/scripts/gradle_retry.sh :app:testPreviewUnitTest --stacktrace --console=plain
 
       - name: Verify SQLDelight migrations
         shell: bash
