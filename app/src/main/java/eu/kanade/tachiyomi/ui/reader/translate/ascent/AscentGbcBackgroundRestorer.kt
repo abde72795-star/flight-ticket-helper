@@ -258,12 +258,17 @@ internal object AscentGbcBackgroundRestorer {
             val stepX = max(1, bounds.width() / FALLBACK_GRID_DIVISOR)
             val stepY = max(1, bounds.height() / FALLBACK_GRID_DIVISOR)
 
-            // The first grid pass is unfiltered. The second pass is only available when CSB
-            // supplied the source srb predicate.
-            sampleGrid(bitmap, bounds, qrb, null, stepX, stepY, borderSamples)
-            if (borderSamples.size < MIN_BORDER_SAMPLES && secondaryFilter != null) {
-                borderSamples.clear()
+            // Source order: when srb exists, sample its filtered grid first; if it still
+            // yields too few points, retry unfiltered. With no srb, the source skips pass 0
+            // and executes only the unfiltered pass 1.
+            if (secondaryFilter != null) {
                 sampleGrid(bitmap, bounds, qrb, secondaryFilter, stepX, stepY, borderSamples)
+                if (borderSamples.size < MIN_BORDER_SAMPLES) {
+                    borderSamples.clear()
+                    sampleGrid(bitmap, bounds, qrb, null, stepX, stepY, borderSamples)
+                }
+            } else {
+                sampleGrid(bitmap, bounds, qrb, null, stepX, stepY, borderSamples)
             }
         }
 
