@@ -713,3 +713,13 @@ Added `AscentA5pBitmapCodec.kt` from the exact `a5p.smali` method descriptors:
 - Added native-graphics unit cases for mutable ARGB_8888 output, invalid-data null handling, and successful JPEG round-trip dimensions.
 
 This completes these two helper bodies only. The wider a5p image/page batch coordinator, normal-page sampling/retry pipeline and long-page partial-slice orchestration remain incomplete and are not counted as a complete a5p port. Tests are authored; the current CI build gate compiles Preview Kotlin but intentionally skips the release JVM unit-test task for this isolated branch.
+
+## Source recovery correction: GBC histogram and region predicates
+
+A follow-up inspection of the complete `ascent-decompiled-output` DEX tree found the original `hac.smali`, `urb.smali`, and `vrb.smali` bodies that were absent from the earlier diagnostic-only extraction. The current Kotlin implementation already contains the recovered logic:
+- `AscentGbcBackgroundHistogram` ports `hac` RGB distance, strict palette membership, integer luma, Otsu thresholding, class means, four-connected component shares, and the 75% / 15% / 35% orientation decisions.
+- `AscentUrbFilter` and `AscentVrbFilter` match the source half-open Rect containment semantics, including the optional Rect accepted by `urb`.
+- `AscentCsbBackgroundRestorer` wires these predicates into flat and Art GBC routes. This corrects the older note that these two predicates and the histogram helper were still unrecovered.
+
+Added direct regression coverage for the histogram's RGB/luma helpers, minority-letter/background ordering, ambiguous equal classes, minimum sample count, invalid dimensions, and strict palette membership. This closes the source-recovery/test gap for these helpers; it does not by itself prove on-device visual parity or complete Reader lifecycle integration.
+
