@@ -490,3 +490,16 @@ Added `AscentOcrDictionaryParser` as a literal line-oriented port of t1k.m35686a
 - missing header or empty section returns null, matching the source helper.
 
 Added `AscentOcrCacheKey` from pxh.m33565r(): the key is exactly the concatenation of model name, the caller-selected quick suffix and raw Ascent options, with no inserted separators. The session manager now has this source implementation as its default while retaining injectable keys for isolated tests.
+
+
+## Twenty-ninth faithful integration component: n9i resource repository
+
+Added `AscentPaddleResourceRepository`, joining the source components into a language-scoped runtime:
+- Uses the Android private model directory, active `ConnectivityManager.activeNetwork` identity, and existing u9i/iqi downloader.
+- Waits until the detector, recognizer model and dictionary are all ready; then parses the original `t1k` dictionary and prepares CTC blank/trailing-space tokens.
+- Requests Quick model/dictionary independently and treats them as optional; eligibility is restricted to the source's Latin enum case.
+- Reads `quick`, `threads`, `max`, `block`, `spin`, `lines` and `sure` from the raw comma-delimited Ascent options string.
+- Opens and caches source-configured ONNX sessions via n9i manager; one page run now sends the same language session to both detector and recognizer.
+- Uses the Android memory/64-bit device profile and the same source options for memory and worker settings.
+
+The repository exposes a concrete Paddle page-recognizer adapter but does not yet replace Shinpo's OCR route; ML Kit routing, the original woh orchestration, csb/gbc rendering, and ReaderViewModel integration remain the next stage.

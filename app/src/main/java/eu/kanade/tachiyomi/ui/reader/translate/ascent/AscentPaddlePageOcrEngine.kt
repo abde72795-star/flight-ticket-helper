@@ -37,8 +37,7 @@ internal data class AscentPaddleLanguageResources(
  * Compose the source-backed detector, polygon filter, perspective-region crop adapter,
  * n9i session resources and b2k recognizer.
  *
- * The h2k contour and corner ordering use direct source ports. The b2k.f perspective cropper
- * remains injected until its full sampling/rotation implementation is connected.
+ * The h2k contour, corner ordering and b2k.f perspective cropper use direct source ports.
  */
 internal class AscentPaddlePageOcrEngine(
     private val detect: (
@@ -46,6 +45,7 @@ internal class AscentPaddlePageOcrEngine(
         width: Int,
         height: Int,
         maxPixels: Int,
+        sessions: AscentOnnxSessionFactory.Sessions,
     ) -> AscentDetectorOcrPipeline.Detection,
     private val contourExtractor: AscentDetectorContourExtractor = AscentH2kContourExtractor,
     private val normalizeCorners: (DoubleArray) -> DoubleArray = AscentMinimumAreaRectangle::orderCorners,
@@ -81,6 +81,7 @@ internal class AscentPaddlePageOcrEngine(
             width,
             height,
             resources.deviceProfile.maxPixels,
+            resources.sessions,
         )
         val contours = contourExtractor.extract(detection)
         val recognized = ArrayList<DetectedText>(contours.size)

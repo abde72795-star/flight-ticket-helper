@@ -66,7 +66,7 @@ class AscentPaddlePageOcrEngineTest {
         )
         var croppedQuad = intArrayOf()
         val engine = AscentPaddlePageOcrEngine(
-            detect = { _, _, _, _ -> detector },
+            detect = { _, _, _, _, _ -> detector },
             contourExtractor = AscentDetectorContourExtractor {
                 listOf(
                     AscentDetectorContour(
@@ -115,7 +115,7 @@ class AscentPaddlePageOcrEngineTest {
     fun testMissingLanguageResourcesReturnsUnavailableWithoutRunningDetector() = runTest {
         var detectorCalls = 0
         val engine = AscentPaddlePageOcrEngine(
-            detect = { _, _, _, _ ->
+            detect = { _, _, _, _, _ ->
                 detectorCalls++
                 error("Detector must not run without language resources")
             },
@@ -152,7 +152,7 @@ class AscentPaddlePageOcrEngineTest {
         )
         var cropCalls = 0
         val engine = AscentPaddlePageOcrEngine(
-            detect = { _, _, _, _ -> detector },
+            detect = { _, _, _, _, _ -> detector },
             contourExtractor = AscentDetectorContourExtractor {
                 listOf(
                     AscentDetectorContour(
