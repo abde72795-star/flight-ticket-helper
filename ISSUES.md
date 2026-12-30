@@ -34,15 +34,6 @@ Severity: **race** = only under a thread-timing window, **minor** = small user i
 - **Fix:** read the windows around an edge together, as Ascent's `woh` does.
 - **Upstream:** n/a.
 
-## PP-OCR does not stand in for ML Kit while the source language is automatic
-
-- **Where:** `ppInPlaceOfMlKit` in `PageTranslationService.kt`.
-- **How to hit it:** leave the source and recognition languages on automatic, pick the fastest reading level and
-  open a Chinese page with decorated lettering. ML Kit reads it and can miss characters.
-- **Fix:** set the source language to Chinese, Japanese or Korean. A lasting fix needs the script to be known before
-  the page is read.
-- **Upstream:** not applicable (Komikku-only).
-
 ## The WebView screen never destroys the WebViews of popup windows
 
 - **Severity:** leak (pre-existing, from mihon)

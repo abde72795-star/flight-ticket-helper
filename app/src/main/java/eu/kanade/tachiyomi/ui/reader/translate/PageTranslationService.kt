@@ -53,6 +53,8 @@ import okio.BufferedSource
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.manga.interactor.GetManga
+import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
@@ -586,11 +588,25 @@ object PageTranslationService {
 
     // KMK -->
     private fun engineFor(mode: ReadingMode, language: String): OcrEngine = when (mode) {
-        ReadingMode.ML_KIT -> ppInPlaceOfMlKit(language) ?: mlKitOcr
+        ReadingMode.ML_KIT -> scriptReadOcr
         ReadingMode.ML_PLUS_PP -> ascentAutoOcr
         ReadingMode.PP_TINY -> paddleTinyQuickOcr
         ReadingMode.PP_FAST -> if (OcrLanguageProfiles.prefersManga(language)) paddleMangaOcr else paddleOcr
         ReadingMode.PP_FULL -> if (OcrLanguageProfiles.prefersManga(language)) paddleMangaOcr else paddleSmallOcr
+    }
+
+    private val scriptReadOcr by lazy { AscentScriptReadEngine(mlKitOcr, ::ppInPlaceOfMlKit, ::sourceLanguageOf) }
+
+    private val sourceLanguages = ConcurrentHashMap<Long, String>()
+
+    /** The language the manga's source declares, which Ascent tries before holding a vote. */
+    private suspend fun sourceLanguageOf(seriesId: Long): String? {
+        sourceLanguages[seriesId]?.let { return it }
+        val language = runCatching {
+            Injekt.get<GetManga>().await(seriesId)?.let { Injekt.get<SourceManager>().getOrStub(it.source).lang }
+        }.getOrNull()
+        if (language != null) sourceLanguages[seriesId] = language
+        return language
     }
 
     private val fetchingModels = ConcurrentHashMap.newKeySet<String>()
