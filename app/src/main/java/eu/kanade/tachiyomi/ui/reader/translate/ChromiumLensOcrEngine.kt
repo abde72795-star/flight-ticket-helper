@@ -6,6 +6,7 @@ import android.os.SystemClock
 import eu.kanade.tachiyomi.network.await
 import kotlinx.coroutines.CancellationException
 import logcat.LogPriority
+import okhttp3.CookieJar
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -33,8 +34,14 @@ import kotlin.math.sqrt
  * and can stop working if Google changes or restricts the private Chromium endpoint.
  */
 internal class ChromiumLensOcrEngine(
-    private val client: OkHttpClient,
+    client: OkHttpClient,
 ) : OcrEngine {
+    // The Lens endpoint works anonymously with the published Chromium client key.
+    // Never forward source-site or Google account cookies from Shinpo's shared network client.
+    private val client = client.newBuilder()
+        .cookieJar(CookieJar.NO_COOKIES)
+        .build()
+
     override val id = "chromium-lens-crupload-protobuf-full-page-v1"
 
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
