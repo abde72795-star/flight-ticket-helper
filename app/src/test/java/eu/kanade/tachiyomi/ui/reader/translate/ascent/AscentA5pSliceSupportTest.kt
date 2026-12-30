@@ -31,12 +31,12 @@ class AscentA5pSliceSupportTest {
     }
 
     @Test
-    fun estimatedWorkingBytesUsesTheSelectedSliceHeight() {
+    fun estimatedWorkingPixelsUsesTheSelectedSliceHeight() {
         val dimensions = AscentImageDimensions.Dimensions(80, 600)
         val geometry = AscentSliceGeometry.slice(80, 600, "p", 1, 3)
 
         AscentA5pSliceSupport.estimatedWorkingPixels(dimensions, null) shouldBe 48_000L
-        AscentA5pSliceSupport.estimatedWorkingBytes(dimensions, geometry) shouldBe
+        AscentA5pSliceSupport.estimatedWorkingPixels(dimensions, geometry) shouldBe
             80L * geometry.height.toLong()
     }
 
