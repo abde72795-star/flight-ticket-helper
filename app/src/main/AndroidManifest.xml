@@ -632,6 +632,10 @@
             android:exported="false"/>
 
         <service
+            android:name=".ui.reader.translate.ascent.AscentDecodeService"
+            android:exported="false" />
+
+        <service
             android:name=".data.connections.discord.DiscordRPCService"
             android:enabled="true"
             android:exported="false"

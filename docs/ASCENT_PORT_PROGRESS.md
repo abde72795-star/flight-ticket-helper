@@ -175,3 +175,14 @@ The core keeps status codes 0..4 aligned with the Binder protocol. SharedMemory 
 ## DecodeService response-code parity correction
 
 Separated invalid/out-of-bounds regions and unavailable region decoders (wire status 3) from valid-region decode failures (wire status 1), and preserved decoder-state failure as status 2. The region status test now asserts the original status value.
+
+
+## Tenth faithful Kotlin port: DecodeService Binder and SharedMemory IPC
+
+Added:
+- \`AscentDecodeService\`: non-exported Android Service implementing the source Binder transaction IDs (1=store, 2=decode, 3=release).
+- \`AscentDecodeBinderClient\`: SharedMemory input/output mapping, protected read-only descriptors, exact TX1/TX2/TX3 parcel field order, and ARGB_8888 reconstruction.
+- Manifest registration as an internal service.
+- Robolectric tests covering full-image and region transactions, output pixels, release and missing-id status.
+
+The service uses the already ported DecodeService image store; p4p remains a separate decoder. The client is a synchronous Binder transport and must be called from an IO dispatcher. Reader lifecycle binding and replacement of the original Ascent-side \`opc/adi\` call sites are not yet wired.
