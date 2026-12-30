@@ -16,11 +16,16 @@ import org.robolectric.junit5.RobolectricExtension
 class AscentShinpoTranslatorAdapterTest {
 
     @Test
-    fun testSinglePageTranslationDelegatesTextAndRendersAscentRegion() = runTest {
+    fun testSingleTranslateUsesOnePageStripContractAndAscentRenderer() = runTest {
+        var ocrCalls = 0
         var translatedText = ""
         var renderedCount = 0
         val adapter = adapter(
-            recognize = { _, _ -> listOf(recognized("Hello")) },
+            recognize = { request ->
+                ocrCalls++
+                request.keys shouldBe listOf("page-key")
+                listOf(pageRegions("page-key", "Hello"))
+            },
             translate = { text, _, _ -> translatedText = text; "مرحبا" },
             render = { _, regions ->
                 renderedCount = regions.size
@@ -29,25 +34,24 @@ class AscentShinpoTranslatorAdapterTest {
             },
         )
 
-        val result = adapter.translate(
-            image = byteArrayOf(1, 2, 3),
-            key = "page-key",
-            sourceLanguage = "en",
-        )
+        val result = adapter.translate(byteArrayOf(1, 2, 3), "page-key", "en")
 
+        ocrCalls shouldBe 1
         translatedText shouldBe "Hello"
         renderedCount shouldBe 1
         result?.toList() shouldBe listOf(9, 8, 7)
     }
 
     @Test
-    fun testStripPreservesContextCoreBoundsAndProgress() = runTest {
-        val contexts = mutableListOf<AscentPageOcr.Context>()
+    fun testTranslateStripMakesOneOcrCallForWholeGroupAndPreservesMetadata() = runTest {
+        var ocrCalls = 0
+        var captured: AscentPageOcr.StripRequest? = null
         val progressKeys = mutableListOf<String>()
         val adapter = adapter(
-            recognize = { image, context ->
-                contexts += context
-                listOf(recognized("page-" + image[0]))
+            recognize = { request ->
+                ocrCalls++
+                captured = request
+                request.keys.map { key -> pageRegions(key, "text:$key") }
             },
             translate = { text, _, _ -> "T:$text" },
             render = { _, _ -> true },
@@ -75,14 +79,15 @@ class AscentShinpoTranslatorAdapterTest {
             nextImages = listOf(byteArrayOf(2)),
         )
 
-        contexts.size shouldBe 2
-        contexts[1].previousImage?.contentEquals(byteArrayOf(0)) shouldBe true
-        contexts[1].followingImage?.contentEquals(byteArrayOf(2)) shouldBe true
-        contexts[1].want shouldBe 1
-        contexts[1].coreFrom shouldBe 1
-        contexts[1].coreTo shouldBe 1
-        contexts[1].moreAbove shouldBe true
-        contexts[1].moreBelow shouldBe true
+        ocrCalls shouldBe 1
+        captured?.keys shouldBe listOf("p0", "p1")
+        captured?.want shouldBe 1
+        captured?.coreFrom shouldBe 1
+        captured?.coreTo shouldBe 1
+        captured?.moreAbove shouldBe true
+        captured?.moreBelow shouldBe false
+        captured?.nextKeys shouldBe listOf("p2")
+        captured?.nextImages?.single()?.toList() shouldBe listOf(2)
         progressKeys shouldBe listOf("p0", "p1")
         result?.keys?.toList() shouldBe listOf("p0", "p1")
     }
@@ -90,41 +95,34 @@ class AscentShinpoTranslatorAdapterTest {
     @Test
     fun testEmptyOcrResultUsesAscentEmptyImageSentinel() = runTest {
         val adapter = adapter(
-            recognize = { _, _ -> emptyList() },
+            recognize = { emptyList() },
             translate = { _, _, _ -> error("No OCR text should be translated") },
             render = { _, _ -> error("No empty region should be rendered") },
         )
-
-        val result = adapter.translate(byteArrayOf(1), "k", "en")
-        result?.isEmpty() shouldBe true
+        adapter.translate(byteArrayOf(1), "k", "en")?.isEmpty() shouldBe true
     }
 
     @Test
-    fun testTranslationFailureDoesNotRenderOrReturnPartialPage() = runTest {
+    fun testTranslationFailureDoesNotRenderPartialPage() = runTest {
         var renderCalls = 0
         val adapter = adapter(
-            recognize = { _, _ -> listOf(recognized("text")) },
+            recognize = { listOf(pageRegions("k", "text")) },
             translate = { _, _, _ -> null },
-            render = { _, _ ->
-                renderCalls++
-                true
-            },
+            render = { _, _ -> renderCalls++; true },
         )
-
         adapter.translate(byteArrayOf(1), "k", "en") shouldBe null
         renderCalls shouldBe 0
     }
 
     private fun adapter(
-        recognize: suspend (ByteArray, AscentPageOcr.Context) -> List<AscentPageOcr.Region>,
+        recognize: suspend (AscentPageOcr.StripRequest) -> List<AscentPageOcr.PageRegions>,
         translate: suspend (String, String, String) -> String?,
         render: (Bitmap, List<AscentRenderRegion>) -> Boolean,
     ) = AscentShinpoTranslatorAdapter(
         ocr = object : AscentPageOcr {
-            override suspend fun recognize(
-                image: ByteArray,
-                context: AscentPageOcr.Context,
-            ): List<AscentPageOcr.Region> = recognize(image, context)
+            override suspend fun recognizeStrip(
+                request: AscentPageOcr.StripRequest,
+            ): List<AscentPageOcr.PageRegions> = recognize(request)
         },
         imageCodec = object : AscentTranslationImageCodec {
             override fun decode(image: ByteArray): Bitmap =
@@ -137,18 +135,23 @@ class AscentShinpoTranslatorAdapterTest {
         currentTargetLanguage = { "ar" },
     )
 
-    private fun recognized(text: String) = AscentPageOcr.Region(
-        sourceText = text,
-        renderRegion = AscentRenderRegion(
-            bounds = RectF(0f, 0f, 18f, 18f),
-            translatedText = text,
-            rotationDegrees = 0f,
-            maximumTextSizePx = 16f,
-            minimumTextSizePx = 8f,
-            textColor = Color.WHITE,
-            outlineColor = Color.BLACK,
-            outlineWidthPx = 1f,
-            typeface = Typeface.DEFAULT,
+    private fun pageRegions(key: String, text: String) = AscentPageOcr.PageRegions(
+        key = key,
+        regions = listOf(
+            AscentPageOcr.Region(
+                sourceText = text,
+                renderRegion = AscentRenderRegion(
+                    bounds = RectF(0f, 0f, 18f, 18f),
+                    translatedText = text,
+                    rotationDegrees = 0f,
+                    maximumTextSizePx = 16f,
+                    minimumTextSizePx = 8f,
+                    textColor = Color.WHITE,
+                    outlineColor = Color.BLACK,
+                    outlineWidthPx = 1f,
+                    typeface = Typeface.DEFAULT,
+                ),
+            ),
         ),
     )
 }

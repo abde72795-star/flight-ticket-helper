@@ -3,21 +3,26 @@ package eu.kanade.tachiyomi.ui.reader.translate.ascent
 import android.graphics.Bitmap
 
 /**
- * The OCR adapter uses Ascent's woh/znh/n9i/b2k implementation. It receives adjacent page
- * context so the recognizer can apply the same cross-page/script reasoning as Ascent.
+ * Batch OCR contract for Ascent's PageTranslator.translateStrip operation.
+ *
+ * The implementation receives the complete strip once; the caller must preserve key/image
+ * ordering, core bounds, want count, context flags, progress and follow-up pages.
  */
 internal interface AscentPageOcr {
-    data class Context(
-        val pageKey: String,
-        val sourceLanguage: String,
-        val targetLanguage: String,
-        val previousImage: ByteArray?,
-        val followingImage: ByteArray?,
+
+    data class StripRequest(
+        val keys: List<String>,
+        val images: List<ByteArray>,
+        val want: Int,
         val coreFrom: Int,
         val coreTo: Int,
-        val want: Int,
+        val sourceLanguage: String,
+        val targetLanguage: String,
         val moreAbove: Boolean,
         val moreBelow: Boolean,
+        val nextKeys: List<String>,
+        val nextImages: List<ByteArray>,
+        val progress: AscentPageTranslator.Progress,
     )
 
     data class Region(
@@ -25,7 +30,12 @@ internal interface AscentPageOcr {
         val renderRegion: AscentRenderRegion,
     )
 
-    suspend fun recognize(image: ByteArray, context: Context): List<Region>
+    data class PageRegions(
+        val key: String,
+        val regions: List<Region>,
+    )
+
+    suspend fun recognizeStrip(request: StripRequest): List<PageRegions>
 }
 
 /** Image decode/encode is injected to preserve the page format/quality policy of the host. */
@@ -36,15 +46,18 @@ internal interface AscentTranslationImageCodec {
 
 /** This callback is wired to Shinpo's existing TextTranslator; it does not own providers. */
 internal fun interface ShinpoTextTranslation {
-    suspend fun translate(text: String, sourceLanguage: String, targetLanguage: String): String?
+    suspend fun translate(
+        text: String,
+        sourceLanguage: String,
+        targetLanguage: String,
+    ): String?
 }
 
 /**
- * Adapter between PageTranslation and Shinpo's text translation function.
+ * Adapter between Ascent PageTranslator and Shinpo's existing text translation function.
  *
- * It preserves the original Ascent translate/translateStrip method contract. OCR regions
- * and rendering are provided by Ascent; only the text-translation operation is delegated
- * to the existing Shinpo TextTranslator callback.
+ * translateStrip invokes the Ascent OCR adapter exactly once for the whole strip, preserving
+ * page grouping and context. Only recognized text is sent to Shinpo's current translator.
  */
 internal class AscentShinpoTranslatorAdapter(
     private val ocr: AscentPageOcr,
@@ -59,21 +72,29 @@ internal class AscentShinpoTranslatorAdapter(
         key: String,
         sourceLanguage: String,
     ): ByteArray? {
-        return translateImage(
-            image = image,
-            context = AscentPageOcr.Context(
-                pageKey = key,
-                sourceLanguage = sourceLanguage,
-                targetLanguage = currentTargetLanguage(),
-                previousImage = null,
-                followingImage = null,
-                coreFrom = 0,
-                coreTo = 0,
-                want = 0,
-                moreAbove = false,
-                moreBelow = false,
-            ),
+        val progress = object : AscentPageTranslator.Progress {
+            override fun readingAt(): Float = 0f
+            override fun wanted(part: Float): Boolean = true
+            override fun soFar(key: String, image: ByteArray) = Unit
+        }
+        val request = AscentPageOcr.StripRequest(
+            keys = listOf(key),
+            images = listOf(image),
+            want = 1,
+            coreFrom = 0,
+            coreTo = 0,
+            sourceLanguage = sourceLanguage,
+            targetLanguage = currentTargetLanguage(),
+            moreAbove = false,
+            moreBelow = false,
+            nextKeys = emptyList(),
+            nextImages = emptyList(),
+            progress = progress,
         )
+        val recognized = ocr.recognizeStrip(request)
+        val regions = recognized.firstOrNull { it.key == key }?.regions.orEmpty()
+        if (regions.isEmpty()) return ByteArray(0)
+        return translateAndRender(image, regions, sourceLanguage, currentTargetLanguage())
     }
 
     override suspend fun translateStrip(
@@ -90,58 +111,72 @@ internal class AscentShinpoTranslatorAdapter(
         nextKeys: List<String>,
         nextImages: List<ByteArray>,
     ): Map<String, ByteArray>? {
-        require(keys.size == images.size) { "Strip keys and images must have the same size" }
-        require(nextKeys.size == nextImages.size) { "Follow-up keys and images must have the same size" }
+        require(keys.size == images.size) {
+            "Strip keys and images must have the same size"
+        }
+        require(nextKeys.size == nextImages.size) {
+            "Follow-up keys and images must have the same size"
+        }
         if (keys.isEmpty()) return emptyMap()
 
-        val output = LinkedHashMap<String, ByteArray>()
-        val total = keys.size
-        for (index in keys.indices) {
-            if (!progress.wanted((index + 1).toFloat() / total.toFloat())) break
-
-            val previousImage = images.getOrNull(index - 1)
-            val followingImage = images.getOrNull(index + 1)
-                ?: nextImages.firstOrNull()
-
-            val context = AscentPageOcr.Context(
-                pageKey = keys[index],
-                sourceLanguage = sourceLanguage,
-                targetLanguage = targetLanguage,
-                previousImage = previousImage,
-                followingImage = followingImage,
+        // One Ascent OCR call for the entire strip, not one call per page.
+        val recognizedPages = ocr.recognizeStrip(
+            AscentPageOcr.StripRequest(
+                keys = keys,
+                images = images,
+                want = want,
                 coreFrom = coreFrom,
                 coreTo = coreTo,
-                want = want,
-                moreAbove = moreAbove || index > 0,
-                moreBelow = moreBelow || index < keys.lastIndex || nextImages.isNotEmpty(),
-            )
+                sourceLanguage = sourceLanguage,
+                targetLanguage = targetLanguage,
+                moreAbove = moreAbove,
+                moreBelow = moreBelow,
+                nextKeys = nextKeys,
+                nextImages = nextImages,
+                progress = progress,
+            ),
+        )
+        val recognizedByKey = recognizedPages.associateBy(AscentPageOcr.PageRegions::key)
+        val result = LinkedHashMap<String, ByteArray>()
 
-            val translated = translateImage(images[index], context) ?: continue
-            output[keys[index]] = translated
-            progress.soFar(keys[index], translated)
+        for (index in keys.indices) {
+            val key = keys[index]
+            val recognized = recognizedByKey[key] ?: continue
+            if (!progress.wanted((index + 1).toFloat() / keys.size.toFloat())) break
+            if (recognized.regions.isEmpty()) {
+                result[key] = ByteArray(0)
+                continue
+            }
+
+            val translated = translateAndRender(
+                image = images[index],
+                regions = recognized.regions,
+                sourceLanguage = sourceLanguage,
+                targetLanguage = targetLanguage,
+            ) ?: continue
+            result[key] = translated
+            progress.soFar(key, translated)
         }
-        return output
+        return result
     }
 
-    private suspend fun translateImage(
+    private suspend fun translateAndRender(
         image: ByteArray,
-        context: AscentPageOcr.Context,
+        regions: List<AscentPageOcr.Region>,
+        sourceLanguage: String,
+        targetLanguage: String,
     ): ByteArray? {
         val bitmap = imageCodec.decode(image) ?: return null
         try {
-            val recognized = ocr.recognize(image, context)
-            if (recognized.isEmpty()) return ByteArray(0)
-
-            val translatedRegions = ArrayList<AscentRenderRegion>(recognized.size)
-            for (region in recognized) {
+            val translatedRegions = ArrayList<AscentRenderRegion>(regions.size)
+            for (region in regions) {
                 val translatedText = textTranslation.translate(
                     text = region.sourceText,
-                    sourceLanguage = context.sourceLanguage,
-                    targetLanguage = context.targetLanguage,
+                    sourceLanguage = sourceLanguage,
+                    targetLanguage = targetLanguage,
                 ) ?: return null
                 translatedRegions += region.renderRegion.copy(translatedText = translatedText)
             }
-
             if (!renderPage(bitmap, translatedRegions)) return null
             return imageCodec.encode(bitmap)
         } finally {

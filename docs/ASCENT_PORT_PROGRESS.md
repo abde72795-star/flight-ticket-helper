@@ -421,3 +421,8 @@ Changed ahead-fetch and readiness-watch jobs to \`CoroutineStart.LAZY\`, registe
 - a job cannot complete before its registry entry exists;
 - an old job cannot remove a newer job registered under the same page ID;
 - cancelling stale-window entries remains idempotent.
+
+
+## Translation adapter: preserve Ascent strip as one OCR operation
+
+Refactored \`AscentPageOcr\` to expose \`recognizeStrip(request)\`, returning OCR regions keyed by page. \`translateStrip\` now invokes OCR once for the entire group and passes through every original strip parameter (core bounds, want, context flags, follow-up page images/keys and Progress). Text translation remains a per-recognized-string callback into Shinpo's existing translator, and output regions are sent to the Ascent renderer. This avoids degrading the Ascent strip method into repeated per-page OCR calls.
