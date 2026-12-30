@@ -48,6 +48,21 @@ internal object AscentOcrModePolicy {
             else -> false
         }
 
+
+    /** rkh.a(): the original enum marks ordinal >= 5 as a dedicated Paddle script. */
+    fun hasDedicatedPaddleLanguage(language: AscentOcrModelRegistry.Language): Boolean =
+        when (language) {
+            AscentOcrModelRegistry.Language.CYRILLIC,
+            AscentOcrModelRegistry.Language.GREEK,
+            AscentOcrModelRegistry.Language.ARABIC,
+            AscentOcrModelRegistry.Language.DEVANAGARI,
+            AscentOcrModelRegistry.Language.THAI,
+            AscentOcrModelRegistry.Language.TAMIL,
+            AscentOcrModelRegistry.Language.TELUGU,
+            -> true
+            else -> false
+        }
+
     /**
      * woh.m38384T0(): the a9i registry must contain the script. Latin is excluded for
      * Vietnamese pages (source string starts with "vi").
