@@ -196,10 +196,16 @@ internal object AscentGbcBackgroundRestorer {
         val restorationMask = BooleanArray(area)
         var restorationCount = 0
         for (index in 0 until area) {
-            if (allowed[index] || outerDilation[index]) continue
             val toLetter = nearestDistance(pixels[index], letterPalette)
             val toBackground = nearestDistance(pixels[index], backgrounds)
-            if (toLetter > LETTER_DISTANCE || toLetter >= toBackground) {
+            if (
+                isSourceBackgroundRepairPixel(
+                    inRegion = allowed[index],
+                    inOuterDilation = outerDilation[index],
+                    letterDistance = toLetter,
+                    backgroundDistance = toBackground,
+                )
+            ) {
                 restorationMask[index] = true
                 restorationCount++
             }
@@ -237,8 +243,8 @@ internal object AscentGbcBackgroundRestorer {
     }
 
     /**
-     * Counts the source's still-unfilled exterior-reachable pixels: inside zArr2, marked
-     * exterior by the flood fill, and not already part of the stroke mask.
+     * Counts the source's still-unfilled enclosed pixels: inside zArr2, not reached by the
+     * exterior flood fill, and not already part of the stroke mask.
      */
     internal fun sourceEnclosedLetterPixelCount(
         strokes: BooleanArray,
@@ -248,7 +254,9 @@ internal object AscentGbcBackgroundRestorer {
         require(strokes.size == letteringZone.size && letteringZone.size == exterior.size)
         var count = 0
         for (index in strokes.indices) {
-            if (letteringZone[index] && exterior[index] && !strokes[index]) count++
+            // The queue marks exterior-reachable pixels. The source count is the inverse:
+            // unfilled, non-exterior pixels still enclosed inside zArr2.
+            if (letteringZone[index] && !exterior[index] && !strokes[index]) count++
         }
         return count
     }
@@ -272,6 +280,21 @@ internal object AscentGbcBackgroundRestorer {
         }
         return enclosed
     }
+
+    /**
+     * Source gbc.f builds the push-pull repair mask only where QRB is true and the
+     * second (outer) dilation covers the pixel. Inside that intersection, pixels are
+     * repair targets when they are not classified as a letter stroke.
+     */
+    internal fun isSourceBackgroundRepairPixel(
+        inRegion: Boolean,
+        inOuterDilation: Boolean,
+        letterDistance: Int,
+        backgroundDistance: Int,
+    ): Boolean =
+        inRegion &&
+            inOuterDilation &&
+            (letterDistance > LETTER_DISTANCE || letterDistance >= backgroundDistance)
 
     /**
      * The source only expands the original stroke mask inside the first dilation result,

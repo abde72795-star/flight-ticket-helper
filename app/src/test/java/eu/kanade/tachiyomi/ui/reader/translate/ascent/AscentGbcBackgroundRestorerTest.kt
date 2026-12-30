@@ -75,7 +75,67 @@ class AscentGbcBackgroundRestorerTest {
             exterior = exterior,
         )
 
-        org.junit.jupiter.api.Assertions.assertEquals(1, enclosed)
+        assertEquals(2, enclosed)
+    }
+
+    @Test
+    fun enclosedCountExcludesExteriorReachableUnfilledPixels() {
+        val strokes = booleanArrayOf(false, false, true, false, false)
+        val letteringZone = booleanArrayOf(true, true, true, true, false)
+        val exterior = booleanArrayOf(true, false, true, false, false)
+
+        assertEquals(
+            2,
+            AscentGbcBackgroundRestorer.sourceEnclosedLetterPixelCount(
+                strokes = strokes,
+                letteringZone = letteringZone,
+                exterior = exterior,
+            ),
+        )
+    }
+
+    @Test
+    fun restorationMaskRequiresBothQrbAndOuterDilationBeforeColorClassification() {
+        assertTrue(
+            AscentGbcBackgroundRestorer.isSourceBackgroundRepairPixel(
+                inRegion = true,
+                inOuterDilation = true,
+                letterDistance = 121,
+                backgroundDistance = 200,
+            ),
+        )
+        assertTrue(
+            AscentGbcBackgroundRestorer.isSourceBackgroundRepairPixel(
+                inRegion = true,
+                inOuterDilation = true,
+                letterDistance = 120,
+                backgroundDistance = 120,
+            ),
+        )
+        assertFalse(
+            AscentGbcBackgroundRestorer.isSourceBackgroundRepairPixel(
+                inRegion = false,
+                inOuterDilation = true,
+                letterDistance = 200,
+                backgroundDistance = 10,
+            ),
+        )
+        assertFalse(
+            AscentGbcBackgroundRestorer.isSourceBackgroundRepairPixel(
+                inRegion = true,
+                inOuterDilation = false,
+                letterDistance = 200,
+                backgroundDistance = 10,
+            ),
+        )
+        assertFalse(
+            AscentGbcBackgroundRestorer.isSourceBackgroundRepairPixel(
+                inRegion = true,
+                inOuterDilation = true,
+                letterDistance = 120,
+                backgroundDistance = 121,
+            ),
+        )
     }
 
     @Test
