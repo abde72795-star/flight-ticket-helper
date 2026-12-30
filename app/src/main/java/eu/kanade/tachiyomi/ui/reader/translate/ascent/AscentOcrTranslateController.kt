@@ -108,7 +108,7 @@ internal class AscentOcrTranslateController(
         }
 
         if (
-            !AscentOcrRoutingPolicy.requiresPaddleAttempt(request.paddleStatusOrdinal)
+            !AscentOcrRoutingPolicy.requiresPaddleAttempt(language, request.paddleStatusOrdinal)
         ) {
             return if (
                 AscentOcrRoutingPolicy.returnsEmptyBeforePaddleForAutoLanguage(
