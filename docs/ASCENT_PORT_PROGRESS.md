@@ -401,3 +401,15 @@ The quadrilateral crop and h2k contour extraction that feed these recognizer reg
 ## PageTranslation ahead-window edge-case correction
 
 The reader-page reference is now validated against the live chapter page-list bounds before lookahead. Fetch jobs outside the newly calculated window are cancelled before returning from an all-ready/empty window, so stale work cannot remain registered merely because there is no missing page in the current window.
+
+
+## Twenty-fourth faithful Kotlin port: Paddle page OCR composition
+
+Added \`AscentPaddlePageOcrEngine\`, composing the existing Ascent detector, source-derived polygon score/geometry filter, language session resources and CTC recognizer:
+- obtains n9i/b2k session and dictionary resources for the selected script;
+- runs detector and extracts contour candidates through the source h2k adapter;
+- applies source-backed area/confidence/geometry filters;
+- passes accepted quadrilaterals to the source b2k perspective-crop adapter;
+- runs quick/full ONNX recognition and returns text, confidence, crop region and page-space quadrilateral.
+
+The h2k contour and b2k perspective crop bodies are still explicit injectable dependencies because those source helper bodies are not present in the available diagnostic tree. The composition layer does not replace them with approximate contour/crop code.
