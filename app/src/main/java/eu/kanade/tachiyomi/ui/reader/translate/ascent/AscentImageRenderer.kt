@@ -99,35 +99,41 @@ internal class AscentImageRenderer(
     private fun createFittingLayout(region: AscentRenderRegion): FittedLayout? {
         val width = region.bounds.width().toInt().coerceAtLeast(1)
         val height = region.bounds.height()
-        var lower = region.minimumTextSizePx
-        var upper = region.sourceFontSizePx?.let { sourceSize ->
-            minOf(
-                region.maximumTextSizePx,
-                AscentCsbRenderStyle.preferredMaximumTextSize(
-                    originalTextSizePx = sourceSize,
-                    isVertical = region.isVertical,
-                    scale = region.fontScale,
-                ),
+        val minimumTextSize = region.minimumTextSizePx
+        val sourceMaximum = region.sourceFontSizePx?.let { sourceSize ->
+            AscentCsbRenderStyle.preferredMaximumTextSize(
+                originalTextSizePx = sourceSize,
+                isVertical = region.isVertical,
+                scale = region.fontScale,
             )
         } ?: region.maximumTextSizePx
-        if (AscentCsbRenderStyle.isTooNarrow(width.toFloat(), lower)) return null
-        var best: FittedLayout? = null
 
-        repeat(TEXT_SIZE_SEARCH_ITERATIONS) {
-            val candidateSize = (lower + upper) / 2f
-            val candidate = createLayout(region, width, candidateSize)
-            if (fits(candidate, width, height)) {
-                best = FittedLayout(candidate, candidateSize)
-                lower = candidateSize
-            } else {
-                upper = candidateSize
-            }
+        // csb.o starts its search at min(rect.height, source maximum), not at the raw
+        // user maximum. This avoids spending all nine search steps above the available height.
+        val maximumTextSize = minOf(height, region.maximumTextSizePx, sourceMaximum)
+        if (maximumTextSize < minimumTextSize) return null
+        if (AscentCsbRenderStyle.isTooNarrow(width.toFloat(), minimumTextSize)) return null
+
+        val fittedSize = AscentCsbRenderStyle.largestFittingTextSize(
+            minimumTextSizePx = minimumTextSize,
+            maximumTextSizePx = maximumTextSize,
+        ) { candidateSize ->
+            fits(createLayout(region, width, candidateSize), width, height)
         }
 
-        if (best != null) return best
-        val minimumLayout = createLayout(region, width, region.minimumTextSizePx)
+        if (fittedSize != null) {
+            return FittedLayout(
+                layout = createLayout(region, width, fittedSize),
+                textSizePx = fittedSize,
+            )
+        }
+
+        // The source has a separate permissive fallback for one CSB layout mode. This
+        // renderer does not infer that mode from OCR flags; retain the previous safe behavior
+        // and draw only when the minimum layout actually fits.
+        val minimumLayout = createLayout(region, width, minimumTextSize)
         return if (fits(minimumLayout, width, height)) {
-            FittedLayout(minimumLayout, region.minimumTextSizePx)
+            FittedLayout(minimumLayout, minimumTextSize)
         } else {
             null
         }
@@ -244,7 +250,6 @@ internal class AscentImageRenderer(
 
     companion object {
         const val LINE_SPACING_MULTIPLIER = 1.05f
-        const val TEXT_SIZE_SEARCH_ITERATIONS = 9
         const val BREAK_STRATEGY = 1
         const val HYPHENATION_FREQUENCY = 2
     }
