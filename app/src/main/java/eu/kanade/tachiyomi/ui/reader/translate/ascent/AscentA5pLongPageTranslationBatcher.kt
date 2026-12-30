@@ -8,7 +8,8 @@ import android.graphics.Bitmap
  *
  * The current-page selected slice run is the core interval. Its first slice is the requested
  * item (want); adjacent page/slice descriptors remain ordered context around that interval.
- * Follow-up lists are empty because a5p has already materialized its bounded slice window.
+ * Remaining encoded pages are forwarded separately so the source m262o implementation can
+ * apply its own bounded continuation/stitch window.
  *
  * Returned bitmaps are owned by AscentA5pLongPageProcessor. Input bitmaps remain owned by the
  * processor and are never recycled here.
@@ -22,10 +23,14 @@ internal class AscentA5pLongPageTranslationBatcher(
         request: AscentA5pLongPageBatcher.Request,
     ): Map<String, Bitmap?>? {
         if (request.slices.isEmpty() || request.slices.size != request.images.size) return null
+        if (request.nextKeys.size != request.nextImages.size) return null
         if (request.images.any(Bitmap::isRecycled)) return null
 
         val keys = request.slices.map { it.geometry.key }
         if (keys.any(String::isBlank) || keys.distinct().size != keys.size) return null
+        if (request.nextKeys.any(String::isBlank) || request.nextKeys.distinct().size != request.nextKeys.size) return null
+        if (request.nextKeys.any { it in keys }) return null
+        if (request.nextImages.any(ByteArray::isEmpty)) return null
 
         val selected = request.slices.withIndex()
             .filter { (_, slice) ->
@@ -66,11 +71,12 @@ internal class AscentA5pLongPageTranslationBatcher(
             moreAbove = request.moreAbove,
             moreBelow = request.moreBelow,
             progress = progress,
-            nextKeys = emptyList(),
-            nextImages = emptyList(),
+            nextKeys = request.nextKeys,
+            nextImages = request.nextImages,
         ) ?: return null
 
-        val unknownKeys = translated.keys - keys.toSet()
+        val acceptedKeys = keys.toSet() + request.nextKeys
+        val unknownKeys = translated.keys - acceptedKeys
         if (unknownKeys.isNotEmpty()) return null
 
         val decoded = LinkedHashMap<String, Bitmap?>()
@@ -81,6 +87,11 @@ internal class AscentA5pLongPageTranslationBatcher(
                 // keep the original image and let the caller mark that slice as completed.
                 val outputBytes = if (translatedBytes.isEmpty()) encodedImages[index] else translatedBytes
                 decoded[key] = imageCodec.decode(outputBytes)
+            }
+            for (key in request.nextKeys) {
+                val translatedBytes = translated[key] ?: continue
+                if (translatedBytes.isEmpty()) continue
+                decoded[key] = imageCodec.decode(translatedBytes)
             }
             return decoded
         } catch (error: Throwable) {
