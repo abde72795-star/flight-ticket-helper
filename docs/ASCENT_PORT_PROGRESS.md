@@ -231,3 +231,16 @@ Added `AscentOcrModelDownloader.kt` with focused unit tests from the full decomp
 
 Boundary:
 - This commit ports file acquisition and readiness only. It does not claim the complete `b2k` ONNX detector/recognizer inference pipeline or connect downloads into `n9i`/the reader route yet.
+
+
+## Twelfth faithful Kotlin port: b2k ONNX session factory
+
+Added \`AscentOnnxSessionFactory.kt\` and unit tests from b2k.g() and its constructor:
+- Detector: intra-op = configured threads, CPU arena off, memory-pattern follows \`i2k.block\`.
+- Full/quick recognizer: intra-op = 1 when line-worker pool is enabled, otherwise configured threads; CPU arena on; memory-pattern off.
+- All sessions: inter-op=1, sequential execution, ALL_OPT, error-only log, \`mlas.disable_kleidiai=1\`; \`session.intra_op.allow_spinning=0\` only when \`i2k.spin\` is false.
+- Construction is transactional for detector/main recognizer; optional quick model failure is non-fatal, matching b2k.
+- Input tensor names are read from the first input in each session.
+- Dictionary helper prepends \`blank\` and appends a trailing single-space sentinel.
+
+This ports session configuration and ownership only. b2k's tensor preprocessing, quadrilateral crop, CTC decoding, confidence fallback and parallel region executor remain separate work.
