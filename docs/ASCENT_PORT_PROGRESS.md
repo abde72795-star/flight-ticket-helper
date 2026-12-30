@@ -600,3 +600,15 @@ Added `AscentGbcFilters.kt` from the source callbacks `qrb`, `rrb`, `srb`, `urb`
 - Keeps the two qrb rectangle lists, rrb fallback branch, srb exclusions, and the distinct urb/vrb region predicates as separate callbacks.
 
 Boundary: these callback implementations do not yet construct the source `zrb`/CSB region state, invoke the complete `gbc.m21274f` body, or replace the renderer's injected `AscentBackgroundRestorer`. Full background restoration is still pending.
+
+## Thirty-third faithful Kotlin component: PageTranslation RetryAllowance
+
+Added `AscentRetryAllowance.kt` from the original `RetryAllowance.smali`, kept separate from the reader loader's `PageRetries` policy:
+- Constructor defaults preserve `max=12`, `firstDelayMs=5,000`, `maxDelayMs=30,000`, and `waitMs=20,000`.
+- Per-page failures retain the original first-failure timestamp, increment attempt count, and schedule a linear `firstDelayMs * times` delay capped at `maxDelayMs`.
+- A single pending timer is maintained; a newly earlier deadline can move it forward, while later deadlines do not replace it.
+- `due(now)` uses the source's `wantAt <= now + firstDelayMs` window and removes only the returned page IDs from the unsettled set.
+- `answered`, `next`, `afresh`, `settled`, `isUnsettled`, `restart`, `clear`, and `worthWaiting` preserve their distinct source semantics, including the 20-second wait horizon.
+- Added focused tests for linear/capped delays, timer movement, answered allowance reset, wait eligibility, settlement, and clear behavior.
+
+Integration boundary: this component is now source-backed and tested at the unit level, but the existing `AscentPageTranslationEngine` still uses `AscentPageRetries` in its page-index convenience methods. Replacing that usage and wiring retry callbacks to the PageTranslation lifecycle is a separate integration change; the two retry state machines must not be merged.
