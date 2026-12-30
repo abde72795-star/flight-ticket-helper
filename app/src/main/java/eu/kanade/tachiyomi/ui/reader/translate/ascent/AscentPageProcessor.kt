@@ -23,6 +23,7 @@ internal object AscentImageDimensions {
         if (encodedImage.size < MIN_HEADER_SIZE) return null
         return readPng(encodedImage)
             ?: readJpeg(encodedImage)
+            ?: readWebp(encodedImage)
             ?: readAndroidBounds(encodedImage)
     }
 
@@ -92,6 +93,66 @@ internal object AscentImageDimensions {
         return null
     }
 
+
+    /**
+     * Direct port of the WebP branch in a5p.m243n(), delegated there to nnj.e([B)[I.
+     * The source recognizes the lossy VP8 frame header, lossless VP8L packed dimensions,
+     * and extended VP8X 24-bit canvas dimensions.
+     */
+    private fun readWebp(bytes: ByteArray): Dimensions? {
+        if (bytes.size < WEBP_MIN_SIZE) return null
+        if (!matchesAscii(bytes, 0, "RIFF") || !matchesAscii(bytes, 8, "WEBP")) return null
+
+        val width: Int
+        val height: Int
+        when {
+            matchesAscii(bytes, WEBP_CHUNK_OFFSET, "VP8 ") -> {
+                if (
+                    unsigned(bytes[23]) != 0x9d ||
+                    unsigned(bytes[24]) != 0x01 ||
+                    unsigned(bytes[25]) != 0x2a
+                ) {
+                    return null
+                }
+                width = (unsigned(bytes[26]) or (unsigned(bytes[27]) shl 8)) and WEBP_DIMENSION_MASK
+                height = (unsigned(bytes[28]) or (unsigned(bytes[29]) shl 8)) and WEBP_DIMENSION_MASK
+            }
+
+            matchesAscii(bytes, WEBP_CHUNK_OFFSET, "VP8L") -> {
+                if (unsigned(bytes[20]) != 0x2f) return null
+                val b21 = unsigned(bytes[21])
+                val b22 = unsigned(bytes[22])
+                val b23 = unsigned(bytes[23])
+                val b24 = unsigned(bytes[24])
+                width = (unsigned(bytes[20]) or ((b21 and 0x3f) shl 8)) + 1
+                height = (((b24 and 0x0f) shl 10) or (b23 shl 2) or ((b22 and 0xc0) shr 6)) + 1
+            }
+
+            matchesAscii(bytes, WEBP_CHUNK_OFFSET, "VP8X") -> {
+                width = readUInt24LittleEndian(bytes, 24) + 1
+                height = readUInt24LittleEndian(bytes, 27) + 1
+            }
+
+            else -> return null
+        }
+        return dimensionsOrNull(width, height)
+    }
+
+    private fun matchesAscii(bytes: ByteArray, offset: Int, value: String): Boolean {
+        if (offset < 0 || offset + value.length > bytes.size) return false
+        for (index in value.indices) {
+            if (unsigned(bytes[offset + index]) != value[index].code) return false
+        }
+        return true
+    }
+
+    private fun unsigned(value: Byte): Int = value.toInt() and 0xff
+
+    private fun readUInt24LittleEndian(bytes: ByteArray, offset: Int): Int =
+        unsigned(bytes[offset]) or
+            (unsigned(bytes[offset + 1]) shl 8) or
+            (unsigned(bytes[offset + 2]) shl 16)
+
     private fun readAndroidBounds(bytes: ByteArray): Dimensions? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         return try {
@@ -116,6 +177,9 @@ internal object AscentImageDimensions {
 
     private const val MIN_HEADER_SIZE = 4
     private const val PNG_IHDR_END = 24
+    private const val WEBP_MIN_SIZE = 30
+    private const val WEBP_CHUNK_OFFSET = 12
+    private const val WEBP_DIMENSION_MASK = 0x3fff
     private const val JPEG_EOI = 0xd9
     private const val JPEG_SOS = 0xda
     private const val JPEG_SOI = 0xd8
