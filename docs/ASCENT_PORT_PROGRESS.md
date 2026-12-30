@@ -207,3 +207,14 @@ The route policy is not yet wired into the main woh coroutine. Mode predicates a
 ## znh AUTO-route correction
 
 Separated the two different AUTO empty-result cases present in znh: fetching/unavailable status branches can return empty before a Paddle attempt (source switch cases 2–4), while the ready branch returns empty only after the Paddle inference attempt returns null (case 1). They are no longer collapsed into a single broad ordinal predicate.
+
+
+## n9i cache-key and quick-recognizer source correction
+
+The complete decompiled \`n9i.m30522b()\` body in the diagnostic source was checked. The manager now follows its actual contract:
+- Cache key is produced from the recognizer model name, a suffix (\`""\` only when both optional quick files exist; otherwise \`"+quick"\`), and raw Ascent options \`a5p.f436s\`, passed through \`pxh.m33563r\`. The join is injected instead of substituting a guessed runtime version/profile key.
+- Quick selection requires both the source mode predicate and the exact script enum predicate (\`rkh.f77875e\`). The rkh enum declaration is absent from the committed source tree, so this predicate is injected rather than assuming Latin.
+- Present quick assets carry the small model, parsed dictionary and a default confidence of 0.97 (the caller supplies the parsed \`sure\` override).
+- The main recognizer dictionary is explicit session input; file loading/parsing remains in the model repository.
+- \`LinkageError\` marks the ORT runtime unavailable but leaves cached sessions intact in this catch branch. Ordinary \`Exception\` still closes and clears all sessions.
+- \`threads\` is independently passed to b2k; \`i2k\` contains max-pixels, block, spin and line-worker settings.

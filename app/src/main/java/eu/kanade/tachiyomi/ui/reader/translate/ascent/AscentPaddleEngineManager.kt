@@ -1,15 +1,17 @@
 package eu.kanade.tachiyomi.ui.reader.translate.ascent
 
 /**
- * Source-backed session pool and device profile from Ascent n9i.
+ * Source-backed n9i session pool and device profile.
  *
- * The concrete ONNX Runtime session is supplied by [createSession]. Model download/file
- * verification remain owned by Ascent's model loader (u9i/iqi), not duplicated here.
+ * Model-file lookup and dictionary parsing are supplied by the model repository (u9i/t1k).
+ * The cache-key join is injected until pxh.m33563r is ported from its source class.
  */
 internal class AscentPaddleEngineManager<S : AutoCloseable>(
     private val createSession: (SessionRequest) -> S,
+    private val quickEligible: (AscentOcrModelRegistry.Language) -> Boolean,
+    private val cacheKeyFactory: (modelName: String, quickSuffix: String, options: String) -> String,
+    private val runtimeOptions: String,
     private val clockMillis: () -> Long = { android.os.SystemClock.elapsedRealtime() },
-    private val runtimeVersion: String,
 ) : AutoCloseable {
 
     data class DeviceProfile(
@@ -21,16 +23,20 @@ internal class AscentPaddleEngineManager<S : AutoCloseable>(
         val threads: Int,
     )
 
-    data class SessionConfig(
-        val profile: DeviceProfile,
-        val quickRecognizer: AscentOcrModelRegistry.Recognizer?,
+    data class QuickRecognizerAssets(
+        val model: AscentOcrModelRegistry.ModelFile,
+        val dictionaryEntries: List<String>,
+        val confidenceThreshold: Float = 0.97f,
     )
 
     data class SessionRequest(
         val language: AscentOcrModelRegistry.Language,
         val recognizer: AscentOcrModelRegistry.Recognizer,
         val detector: AscentOcrModelRegistry.ModelFile,
-        val config: SessionConfig,
+        val dictionaryEntries: List<String>,
+        val reverseOutput: Boolean,
+        val profile: DeviceProfile,
+        val quickRecognizer: QuickRecognizerAssets?,
         val cacheKey: String,
     )
 
@@ -54,28 +60,24 @@ internal class AscentPaddleEngineManager<S : AutoCloseable>(
     fun acquire(
         language: AscentOcrModelRegistry.Language,
         profile: DeviceProfile,
-        requestQuickRecognizer: Boolean,
+        dictionaryEntries: List<String>,
+        quickModeEnabled: Boolean,
+        quickAssets: QuickRecognizerAssets? = null,
     ): S? {
         if (runtimeUnavailable) return null
 
         val recognizer = AscentOcrModelRegistry.recognizer(language) ?: return null
-        val quickRecognizer = requestQuickRecognizer.takeIf {
-            it && language == AscentOcrModelRegistry.Language.LATIN
-        }?.let { AscentOcrModelRegistry.quick }
+        val shouldUseQuick = quickModeEnabled && quickEligible(language)
+        val actualQuick = if (shouldUseQuick) quickAssets else null
 
-        val cacheKey = buildString {
-            append(recognizer.model.fileName)
-            append('+')
-            append(recognizer.dictionary.fileName)
-            if (quickRecognizer != null) {
-                append("+quick:")
-                append(quickRecognizer.model.fileName)
-                append('+')
-                append(quickRecognizer.dictionary.fileName)
-            }
-            append('|')
-            append(runtimeVersion)
-        }
+        // n9i uses an empty suffix only when both optional quick files were found.
+        // Otherwise it appends "+quick" to the recognizer name before pxh.m33563r().
+        val quickSuffix = if (actualQuick != null) "" else "+quick"
+        val cacheKey = cacheKeyFactory(
+            recognizer.model.fileName,
+            quickSuffix,
+            runtimeOptions,
+        )
 
         val existing = sessions.indexOfFirst { it.cacheKey == cacheKey }
         if (existing >= 0) {
@@ -89,12 +91,12 @@ internal class AscentPaddleEngineManager<S : AutoCloseable>(
         val failure = failures[cacheKey]
         if (failure != null && now < failure.retryAtMillis) return null
 
-        // n9i removes older sessions for the same script before changing its profile.
+        // The source evicts prior configurations for the same script before constructing one.
         val replaced = sessions.filter { it.language == language }
         sessions.removeAll(replaced.toSet())
         replaced.forEach { closeQuietly(it.session) }
 
-        // The source retains at most two sessions, evicting least-recently-used first.
+        // At most two recognizer sessions are retained, oldest access first.
         while (sessions.size >= MAX_SESSIONS) {
             closeQuietly(sessions.removeAt(0).session)
         }
@@ -103,7 +105,10 @@ internal class AscentPaddleEngineManager<S : AutoCloseable>(
             language = language,
             recognizer = recognizer,
             detector = AscentOcrModelRegistry.detector,
-            config = SessionConfig(profile, quickRecognizer),
+            dictionaryEntries = dictionaryEntries,
+            reverseOutput = recognizer.reverseOutput,
+            profile = profile,
+            quickRecognizer = actualQuick,
             cacheKey = cacheKey,
         )
 
@@ -113,14 +118,13 @@ internal class AscentPaddleEngineManager<S : AutoCloseable>(
             failures.remove(cacheKey)
             lastUsedAtMillis = now
             session
-        } catch (error: LinkageError) {
-            // ONNX Runtime is not packaged/available in this process: do not keep retrying it.
+        } catch (_: LinkageError) {
+            // The original marks the ORT runtime unavailable but leaves cached sessions intact.
             runtimeUnavailable = true
-            closeAllLocked()
             null
         } catch (_: Exception) {
-            val previousDelay = failure?.lastDelayMillis ?: INITIAL_BACKOFF_MS
-            val nextDelay = if (failure == null) {
+            val previousDelay = failure?.lastDelayMillis
+            val nextDelay = if (previousDelay == null) {
                 INITIAL_BACKOFF_MS
             } else {
                 (previousDelay * 2L).coerceAtMost(MAX_BACKOFF_MS)
@@ -129,21 +133,19 @@ internal class AscentPaddleEngineManager<S : AutoCloseable>(
                 retryAtMillis = now + nextDelay,
                 lastDelayMillis = nextDelay,
             )
+
+            // n9i closes and clears every cached runtime after an ordinary session failure.
             closeAllLocked()
             null
         }
     }
 
-    /** Mirrors n9i.f(): called after successful use to postpone memory-idle release. */
+    /** n9i.m30525f(): refreshes the timestamp used by its delayed tidy operation. */
     @Synchronized
     fun markUsed() {
         lastUsedAtMillis = clockMillis()
     }
 
-    /**
-     * Mirrors the n9i.onTrimMemory thresholds:
-     * clear at >=40, at 15, or at 10 only after more than 30 seconds since last use.
-     */
     @Synchronized
     fun shouldReleaseForTrim(level: Int): Boolean = when {
         level >= TRIM_COMPLETE -> true
@@ -159,7 +161,6 @@ internal class AscentPaddleEngineManager<S : AutoCloseable>(
         return true
     }
 
-    /** n9i.onLowMemory() requests the same release path as a critical trim. */
     @Synchronized
     fun onLowMemory() {
         closeAllLocked()
@@ -172,24 +173,17 @@ internal class AscentPaddleEngineManager<S : AutoCloseable>(
     fun isRuntimeUnavailable(): Boolean = runtimeUnavailable
 
     @Synchronized
-    fun nextRetryInMillis(language: AscentOcrModelRegistry.Language, quick: Boolean = false): Long? {
-        val descriptor = AscentOcrModelRegistry.recognizer(language) ?: return null
-        val quickDescriptor = quick.takeIf {
-            it && language == AscentOcrModelRegistry.Language.LATIN
-        }?.let { AscentOcrModelRegistry.quick }
-        val key = buildString {
-            append(descriptor.model.fileName)
-            append('+')
-            append(descriptor.dictionary.fileName)
-            if (quickDescriptor != null) {
-                append("+quick:")
-                append(quickDescriptor.model.fileName)
-                append('+')
-                append(quickDescriptor.dictionary.fileName)
-            }
-            append('|')
-            append(runtimeVersion)
-        }
+    fun nextRetryInMillis(
+        language: AscentOcrModelRegistry.Language,
+        quickAssetsAvailable: Boolean = false,
+    ): Long? {
+        val recognizer = AscentOcrModelRegistry.recognizer(language) ?: return null
+        val suffix = if (quickAssetsAvailable && quickEligible(language)) "" else "+quick"
+        val key = cacheKeyFactory(
+            recognizer.model.fileName,
+            suffix,
+            runtimeOptions,
+        )
         val failure = failures[key] ?: return null
         return (failure.retryAtMillis - clockMillis()).coerceAtLeast(0L)
     }
@@ -209,7 +203,7 @@ internal class AscentPaddleEngineManager<S : AutoCloseable>(
         try {
             session.close()
         } catch (_: Throwable) {
-            // The source makes a best-effort close and proceeds with the remaining sessions.
+            // Source cleanup proceeds even when an ORT session is already invalid.
         }
     }
 
@@ -242,7 +236,7 @@ internal class AscentPaddleEngineManager<S : AutoCloseable>(
                 block = overrides["block"]?.let { it == "1" } ?: !lowTier,
                 spin = overrides["spin"]?.let { it == "1" } ?: true,
                 lines = overrides["lines"]?.toInt() ?: deviceLines,
-                threads = overrides["threads"]?.toInt() ?: deviceThreads,
+                threads = deviceThreads,
             )
         }
     }
