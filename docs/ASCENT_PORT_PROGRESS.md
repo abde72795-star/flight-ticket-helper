@@ -101,3 +101,14 @@ A second review of the actual \`p4p.close()\` Smali showed that the region decod
 ## Test-source syntax correction
 
 The first generated test draft escaped Kotlin backtick identifiers instead of emitting actual backticks. All affected test files and this report were normalized before the next build; the corrected syntax is what this branch commit contains.
+
+
+## Fifth faithful Kotlin port: reading priority and strip progress
+
+Added \`AscentTurns\`, \`AscentScreenDistance\`, and \`AscentStripProgress\`, with tests.
+
+- \`AscentTurns\` ports the source ReentrantLock/Condition priority gate: minimum reading distance wins; waiters re-evaluate every 250 ms; inactive waiters remove themselves and signal the queue.
+- \`AscentScreenDistance\` ports the asymmetric page/screen distance formulas and 10,000-half-step cap.
+- \`AscentStripProgress\` ports \`readingAt\`, \`wanted\`, and \`soFar\`: the \`-2.0f\` lookahead sentinel, updating the requested next position, yielding to nearer readers, storing partial bytes through an injected cache callback, and invalidating the owner page only for non-lookahead work.
+
+These primitives are not yet wired to ReaderViewModel. They become the exact building blocks for the remaining PageTranslation lifecycle and PageTranslator adapter.
