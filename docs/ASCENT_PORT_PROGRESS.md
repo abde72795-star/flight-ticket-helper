@@ -297,3 +297,17 @@ Added \`AscentCtcGreedyDecoder\` and \`AscentQuickRecognizerFallback\`:
 - Quick-attempt and quick-accepted counters mirror the source counters.
 
 The validator is injected because K2k's implementation class is absent from the available decompiled tree; the port does not fabricate a replacement text-validity regex.
+
+
+## Sixteenth faithful Kotlin port: b2k detector sizing and probability runs
+
+Added \`AscentDetectorPostprocessor\` with the source-backed front half of b2k.j():
+- Small source images where width+height <64 are padded to at least 32x32, preserving their pixels at the top-left.
+- If the smaller side is below 64, dimensions are scaled until that side reaches 64.
+- The larger side is capped at 4,000.
+- The configured detector pixel budget is then enforced with a square-root scale factor.
+- Both tensor dimensions are rounded using Java \`Math.rint(size/32)*32\`, with a 32-pixel minimum.
+- Detector probability-map runs use a strict >0.2 threshold and inclusive x endpoints.
+- Runs are connected only across adjacent rows whose x ranges overlap/touch; deterministic union-find roots preserve source run order; at most 3,000 components continue to contour tracing.
+
+The downstream polygon contour builder, component area/fill tests and quadrilateral quality filters call h2k/g2k helpers whose class bodies are absent from the available source tree. This commit stops at the proven connected-run stage rather than substituting an unverified contour algorithm.
