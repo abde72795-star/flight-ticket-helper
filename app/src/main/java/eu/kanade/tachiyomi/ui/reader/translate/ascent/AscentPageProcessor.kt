@@ -261,6 +261,18 @@ internal class AscentPageProcessor(
         )
     }
 
+    fun decodePreviewSlice(slice: AscentSliceGeometry.Slice, sampleSize: Int): Bitmap? {
+        val dimensions = imageDimensions ?: return null
+        if (slice.width != dimensions.width) return null
+        if (slice.top < 0 || slice.bottom > dimensions.height || slice.bottom <= slice.top) return null
+        return decoder.decodeSampledRegion(
+            top = slice.top,
+            bottom = slice.bottom,
+            width = slice.width,
+            sampleSize = sampleSize,
+        )
+    }
+
     fun drawSlice(
         destination: Bitmap,
         slice: AscentSliceGeometry.Slice,
