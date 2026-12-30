@@ -41,8 +41,9 @@ internal interface AscentReaderPagePort<P : Any> {
     fun nextChapterPages(page: P, count: Int): List<P>
     suspend fun loadAhead(page: P)
     suspend fun awaitReady(page: P)
-    fun onPageStale(pageId: String)
-    fun onAllPagesStale()
+    fun onPagesStale(pageIds: Set<String>?)
+    fun isPageCachedQuietly(page: P): Boolean
+    fun nextChapterMayArrive(page: P): Boolean
     fun onPageTranslated(page: P, translatedImage: ByteArray, ahead: Boolean)
 }
 
@@ -90,6 +91,8 @@ internal class AscentPageTranslationEngine<P : Any>(
     private val aheadTier: () -> Int,
     private val phoneTier: () -> Int,
     private val viewerShowsFiles: () -> Boolean,
+    private val viewerStitches: () -> Boolean = { false },
+    private val translationEnabled: () -> Boolean = { true },
     private val onScreen: () -> FloatArray? = { null },
     private val retryClock: () -> Long = { SystemClock.uptimeMillis() },
 ) : Closeable {
@@ -155,7 +158,7 @@ internal class AscentPageTranslationEngine<P : Any>(
         dropRetry()
         aheadTried.clear()
         aheadLeftOpen.clear()
-        reader.onAllPagesStale()
+        reader.onPagesStale(null)
     }
 
     fun onReaderClosed() {
@@ -231,7 +234,7 @@ internal class AscentPageTranslationEngine<P : Any>(
                     if (retryJob === coroutineContext[Job]) retryJob = null
                 }
                 retryIn(next)
-                due.forEach(reader::onPageStale)
+                if (due.isNotEmpty()) reader.onPagesStale(due)
             }
             retryJob = job
             job.start()
@@ -249,7 +252,7 @@ internal class AscentPageTranslationEngine<P : Any>(
 
     private fun settled(page: P, ahead: Boolean) {
         val id = reader.pageId(page)
-        if (retries.settled(id) && !ahead) reader.onPageStale(id)
+        if (retries.settled(id) && !ahead) reader.onPagesStale(setOf(id))
     }
 
     fun stopFetching(keepPageIds: Set<String> = emptySet()) {
@@ -260,33 +263,125 @@ internal class AscentPageTranslationEngine<P : Any>(
     }
 
     private suspend fun translateAhead() {
-        val showingPage = showing.get() ?: return
-        val currentPages = findVisibleChapterPages(showingPage) ?: return
+        if (!translationEnabled()) return
+
+        val showingAtStart = showing.get() ?: return
+        val shownPage = lastShownPage ?: return
+        if (reader.chapterId(shownPage) != showingAtStart.first) return
+
+        val currentPages = reader.pagesOf(shownPage) ?: return
+        val currentIndex = currentPages.indexOfFirst { it === shownPage }
+        if (currentIndex < 0) return
+
         val pageCount = aheadPages()
-        val nextPages = currentPages.drop(showingPage.second + 1).take(pageCount)
-        val remaining = (pageCount - nextPages.size).coerceAtLeast(0)
-        val upcoming = if (remaining > 0 && nextPages.size < pageCount) {
-            nextPages + reader.nextChapterPages(
-                currentPages.getOrNull(showingPage.second) ?: return,
-                minOf(remaining, nextChapterPages()),
-            )
-        } else {
-            nextPages
+        val firstAhead = currentIndex + 1
+        val lastAhead = minOf(currentPages.lastIndex, currentIndex + pageCount)
+        val upcoming = ArrayList<P>(pageCount + nextChapterPages())
+
+        if (firstAhead <= lastAhead) {
+            upcoming.addAll(currentPages.subList(firstAhead, lastAhead + 1))
         }
 
-        fetchAhead(upcoming, firstMissing(upcoming))
-        for (page in upcoming) {
-            if (!reader.isReady(page) || !reader.hasStream(page)) {
-                watchArrival(page)
+        // Ascent appends up to NEXT_CHAPTER_PAGES when the current window reaches the
+        // chapter boundary. It does not fill the remaining current-chapter quota.
+        var waitForNextChapter = false
+        if (currentIndex + pageCount >= currentPages.lastIndex) {
+            val nextPages = reader.nextChapterPages(shownPage, nextChapterPages())
+            upcoming.addAll(nextPages)
+            waitForNextChapter = nextPages.isEmpty() && reader.nextChapterMayArrive(shownPage)
+        }
+
+        val belowPage = if (viewerStitches()) upcoming.lastOrNull()?.let(::belowOf) else null
+        val fetchWindow = if (belowPage != null && upcoming.none { it === belowPage }) {
+            ArrayList<P>(upcoming.size + 1).apply {
+                addAll(upcoming)
+                add(belowPage)
+            }
+        } else {
+            upcoming
+        }
+
+        // Match letGoOfFetchesBut(): keep only pending downloads inside the current
+        // ahead window, including the optional stitch continuation page.
+        stopFetching(fetchWindow.mapTo(HashSet(), reader::pageId))
+
+        var readNow = 0
+        var waitingForPage: P? = null
+        for ((index, page) in upcoming.withIndex()) {
+            if (showing.get() != showingAtStart) return
+
+            val id = reader.pageId(page)
+            if (id in aheadTried || isUnsettled(page) || reader.isPageCachedQuietly(page)) {
                 continue
             }
-            translateInTurn(
+
+            val bytes = reader.readPage(page)
+            if (bytes == null) {
+                fetchAhead(fetchWindow, index)
+                watchArrival(page)
+                waitingForPage = page
+                continue
+            }
+
+            if (cached(page, bytes) != null) continue
+
+            val below = if (viewerStitches()) belowOf(page) else null
+            val belowHasNoStream = below != null && !reader.hasStream(below)
+            if (belowHasNoStream) {
+                if (below === belowPage) {
+                    fetchAhead(fetchWindow, fetchWindow.lastIndex)
+                    watchArrival(below)
+                    waitingForPage = below
+                    continue
+                }
+                if (id in aheadLeftOpen) continue
+            }
+
+            val translated = translateInTurn(
                 page = page,
                 sourceLanguage = currentSourceLanguage,
                 targetLanguage = currentTargetLanguage,
                 ahead = true,
             )
+
+            if (translated != null) {
+                readNow++
+                aheadLeftOpen.remove(id)
+                continue
+            }
+
+            // The source only marks the attempt when the page is still in the same
+            // reader session. A page waiting for its stitch continuation is tracked
+            // separately so it can be retried when that continuation arrives.
+            if (showing.get() != showingAtStart) return
+            if (belowHasNoStream) {
+                aheadLeftOpen.add(id)
+            } else {
+                aheadTried.add(id)
+            }
         }
+
+        if (waitForNextChapter && showing.get() == showingAtStart) {
+            val remainingWaits = aheadWaits.getAndUpdate { value -> if (value > 0) value - 1 else 0 }
+            if (remainingWaits > 0) {
+                workerScope.launch {
+                    delay(AHEAD_WAIT_MS)
+                    lookAhead()
+                }
+            }
+        }
+
+        // Keep the selected waiting page available for diagnostics and to make the
+        // source's wait decision observable without changing its scheduling behavior.
+        lastAheadWaitingPage = waitingForPage
+        lastAheadReadCount = readNow
+    }
+
+    private fun belowOf(page: P): P? {
+        val pages = reader.pagesOf(page) ?: return null
+        val nextIndex = reader.pageIndex(page) + 1
+        val candidate = pages.getOrNull(nextIndex) ?: return null
+        return candidate.takeIf { reader.pageIndex(it) == nextIndex }
     }
 
     private fun findVisibleChapterPages(showingPage: Pair<Long, Int>): List<P>? {
@@ -299,6 +394,12 @@ internal class AscentPageTranslationEngine<P : Any>(
 
     @Volatile
     private var lastShownPage: P? = null
+
+    @Volatile
+    private var lastAheadWaitingPage: P? = null
+
+    @Volatile
+    private var lastAheadReadCount: Int = 0
 
     private fun firstMissing(pages: List<P>): Int =
         pages.indexOfFirst { !reader.isReady(it) || !reader.hasStream(it) }
@@ -531,5 +632,6 @@ internal class AscentPageTranslationEngine<P : Any>(
         const val PARTIAL_CACHE_BYTES = 12_582_912
         const val BASE_AHEAD_PAGES = 8
         const val BASE_NEXT_CHAPTER_PAGES = 4
+        const val AHEAD_WAIT_MS = 2_500L
     }
 }
