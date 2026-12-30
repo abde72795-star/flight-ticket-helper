@@ -45,3 +45,17 @@ Unit tests cover bounds, strip-key identity, contiguous ready prefix, pending re
 
 ## Remaining engine work
 The engine is not complete. Pending components include the full PageTranslation state machine and interface adapter; a5p page/strip processing; p4p and DecodeService IPC, cache and memory limits; the full woh controller and all coroutine/helpers; znh routing; n9i/ONNX session lifecycle; a9i registry plus model download/checksum flow; gbc background repair; csb text layout and rendering; then end-to-end parity and Android runtime tests.
+
+
+## Second faithful Kotlin port: p4p region decoder
+
+Added \`AscentRegionDecoder.kt\` and \`AscentRegionDecoderTest.kt\`.
+
+Source inspected in both decompiled Java and Smali:
+- \`Ascent_Engine_Extraction/source/p000_p4p.java.part01.txt\`
+- \`diagnostic-output/reader-source/smali_classes4/p4p.smali\`
+- Source Smali blob SHA: \`c8dc2593a581fac23f22d5f58599949b1e454548\`
+
+The implementation preserves the original region decode, vertical-offset correction, one-time full-image fallback cache, bounds checks, and disposal. Synchronization around decode/close prevents a close race. The previous \`RegionPageDecoder\` is untouched until its callers can be redirected safely.
+
+Tests cover requested pixel coordinates, out-of-bounds rejection, and idempotent close. Offset-correction behavior is not claimed as runtime-tested; it requires a fixture capable of reproducing the platform decoder's shifted-region response.
