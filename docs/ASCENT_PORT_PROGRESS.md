@@ -343,3 +343,16 @@ The larger a5p group/window coordinator, full-image reuse, DecodeService selecti
 ## Page/detector edge-case correction
 
 Fixed lazy decoder cleanup to check the actual \`Lazy\` delegate before closing it. Detector run extraction now requires \`score > threshold\`, so NaN scores cannot become one-pixel foreground runs. Polygon filtering rejects non-finite reported areas, and its bounds-callback test compares quadrilateral contents rather than relying on JVM IntArray reference equality.
+
+
+## Twentieth faithful Kotlin port: csb StaticLayout rendering path
+
+Added \`AscentImageRenderer\`:
+- Requires the \`gbc\` background-restorer adapter; all valid regions are restored before the first text draw.
+- Builds StaticLayout with center alignment, 1.05 line spacing, includePad=false, break strategy 1 and optional hyphenation 2.
+- Uses nine text-size fitting attempts.
+- Applies region rotation around its center.
+- Renders an outline stroke pass before the filled text pass.
+- Validates region bounds and skips regions whose background repair fails.
+
+The full csb style resolver and concrete gbc.m21274f integration remain to be ported. This is the StaticLayout/Canvas drawing core, not a claim that all csb behavior is complete.
