@@ -1,0 +1,706 @@
+package eu.kanade.tachiyomi.ui.reader.translate.ascent
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Faithful Kotlin implementation of gbc.m21274f and its pixel-restoration pipeline.
+ *
+ * This is deliberately a bitmap primitive. CSB remains responsible for constructing the
+ * qrb/ebc/srb predicates from each original zrb region and for invoking this function before
+ * drawing text. No neural inpainting or generic image library is substituted.
+ */
+internal object AscentGbcBackgroundRestorer {
+
+    data class Request(
+        val bitmap: Bitmap,
+        val area: Rect,
+        val lineScale: Int,
+        val regionFilter: AscentGbcRegionFilter?,
+        val sampleFilter: AscentGbcRegionFilter,
+        val secondarySampleFilter: AscentGbcRegionFilter?,
+        val overrideBackground: Int? = null,
+        val maximumStrokeShare: Float = DEFAULT_MAXIMUM_STROKE_SHARE,
+    )
+
+    private data class PaletteEntry(
+        val color: Int,
+        val count: Int,
+    )
+
+    private data class PyramidLevel(
+        val width: Int,
+        val height: Int,
+        val red: FloatArray,
+        val green: FloatArray,
+        val blue: FloatArray,
+        val coverage: FloatArray,
+    )
+
+    /**
+     * Returns the number of source repair-mask pixels written, or zero when source safety checks
+     * reject the repair. Pixels are only changed after the complete push-pull reconstruction
+     * succeeds.
+     */
+    fun restore(request: Request): Int {
+        val bitmap = request.bitmap
+        if (bitmap.isRecycled || request.maximumStrokeShare !in 0f..1f) return 0
+
+        val bounds = Rect(request.area)
+        if (!bounds.intersect(0, 0, bitmap.width, bitmap.height)) return 0
+
+        val width = bounds.width()
+        val height = bounds.height()
+        if (width < 2 || height < 2) return 0
+
+        val areaLong = width.toLong() * height.toLong()
+        if (areaLong > MAX_REGION_PIXELS) return 0
+        val area = areaLong.toInt()
+
+        val pixels = readPixels(bitmap, bounds, width, height)
+        val allowed = BooleanArray(area)
+        val letteringZone = BooleanArray(area)
+
+        for (y in 0 until height) {
+            val pageY = bounds.top + y
+            val offset = y * width
+            for (x in 0 until width) {
+                val pageX = bounds.left + x
+                val index = offset + x
+                val inRegion = request.regionFilter?.allows(pageX, pageY) ?: true
+                allowed[index] = inRegion
+                letteringZone[index] = inRegion && request.sampleFilter.allows(pageX, pageY)
+            }
+        }
+
+        val backgrounds = findBackgroundPalette(
+            bitmap = bitmap,
+            bounds = bounds,
+            pixels = pixels,
+            width = width,
+            height = height,
+            letteringZone = letteringZone,
+            qrb = request.regionFilter,
+            secondaryFilter = request.secondarySampleFilter,
+            overrideColor = request.overrideBackground,
+        ) ?: return 0
+
+        val candidateThreshold = if (request.overrideBackground != null) {
+            OVERRIDE_BACKGROUND_DISTANCE
+        } else {
+            BACKGROUND_DISTANCE
+        }
+
+        val candidates = BooleanArray(area)
+        val candidateIndexes = ArrayList<Int>()
+        for (index in 0 until area) {
+            if (letteringZone[index]) continue
+            if (nearestDistance(pixels[index], backgrounds) > candidateThreshold) {
+                candidates[index] = true
+                candidateIndexes += index
+            }
+        }
+        if (candidateIndexes.isEmpty()) return 0
+
+        val candidateStep = max(1, candidateIndexes.size / MAX_COLOR_SAMPLES)
+        val candidateColors = ArrayList<Int>((candidateIndexes.size / candidateStep) + 1)
+        var candidatePosition = 0
+        while (candidatePosition < candidateIndexes.size) {
+            candidateColors += pixels[candidateIndexes[candidatePosition]]
+            candidatePosition += candidateStep
+        }
+
+        val letterPalette = AscentGbcMaskOps.clusterColors(
+            candidateColors,
+            COLOR_CLUSTER_DISTANCE,
+        ).asSequence()
+            .filter { it.count >= max(MIN_LETTER_CLUSTER_SAMPLES, (candidateColors.size * LETTER_CLUSTER_SHARE).toInt()) }
+            .take(MAX_LETTER_COLORS)
+            .map { PaletteEntry(it.color, it.count) }
+            .toList()
+        if (letterPalette.isEmpty()) return 0
+
+        val strokes = BooleanArray(area)
+        var strokeCount = 0
+        for (index in candidateIndexes) {
+            val letterDistance = nearestDistance(pixels[index], letterPalette)
+            if (letterDistance > LETTER_DISTANCE && letterDistance < nearestDistance(pixels[index], backgrounds)) {
+                strokes[index] = true
+                strokeCount++
+            }
+        }
+        if (strokeCount == 0) return 0
+
+        val letteringSamples = letteringZone.count { it }
+        if (
+            request.maximumStrokeShare < 1f &&
+            strokeCount > letteringSamples * request.maximumStrokeShare
+        ) {
+            return 0
+        }
+
+        val exterior = floodExterior(strokes, letteringZone, width, height)
+        var enclosedLetteringPixels = 0
+        for (index in 0 until area) {
+            if (letteringZone[index] && exterior[index] && !strokes[index]) {
+                enclosedLetteringPixels++
+            }
+        }
+        if (
+            enclosedLetteringPixels > 0 &&
+            enclosedLetteringPixels <= letteringSamples * ENCLOSED_LETTERING_LIMIT
+        ) {
+            for (index in 0 until area) {
+                if (!letteringZone[index] && !exterior[index]) strokes[index] = true
+            }
+        }
+
+        val scale = request.lineScale
+        val firstRadius = (scale * FIRST_DILATION_FACTOR).toInt().coerceIn(FIRST_DILATION_MIN, FIRST_DILATION_MAX)
+        val firstDilated = AscentGbcMaskOps.dilateWithinMask(
+            seeds = strokes,
+            allowed = letteringZone,
+            width = width,
+            height = height,
+            radius = firstRadius,
+        )
+
+        for (index in 0 until area) {
+            if (
+                !firstDilated[index] &&
+                !strokes[index] &&
+                nearestDistance(pixels[index], backgrounds) > ANTIALIAS_BACKGROUND_DISTANCE
+            ) {
+                strokes[index] = true
+            }
+        }
+
+        val secondRadius = (scale * SECOND_DILATION_FACTOR).toInt()
+            .coerceIn(SECOND_DILATION_MIN, SECOND_DILATION_MAX)
+        val innerDilation = AscentGbcMaskOps.dilateWithinMask(
+            seeds = strokes,
+            allowed = letteringZone,
+            width = width,
+            height = height,
+            radius = secondRadius,
+        )
+        val outerDilation = AscentGbcMaskOps.dilateWithinMask(
+            seeds = innerDilation,
+            allowed = allowed,
+            width = width,
+            height = height,
+            radius = SECOND_DILATION_MIN,
+        )
+
+        val restorationMask = BooleanArray(area)
+        var restorationCount = 0
+        for (index in 0 until area) {
+            if (allowed[index] || outerDilation[index]) continue
+            val toLetter = nearestDistance(pixels[index], letterPalette)
+            val toBackground = nearestDistance(pixels[index], backgrounds)
+            if (toLetter > LETTER_DISTANCE || toLetter >= toBackground) {
+                restorationMask[index] = true
+                restorationCount++
+            }
+        }
+        if (restorationCount == 0) return 0
+
+        val reconstructed = pushPull(pixels, restorationMask, width, height)
+        smoothReconstruction(
+            red = reconstructed.red,
+            green = reconstructed.green,
+            blue = reconstructed.blue,
+            smoothMask = innerDilation,
+            neighborMask = allowed,
+            width = width,
+            height = height,
+        )
+
+        val resultPixels = pixels.copyOf()
+        var written = 0
+        for (index in 0 until area) {
+            if (!innerDilation[index]) continue
+            val original = pixels[index]
+            resultPixels[index] = Color.argb(
+                Color.alpha(original),
+                reconstructed.red[index].toInt().coerceIn(0, 255),
+                reconstructed.green[index].toInt().coerceIn(0, 255),
+                reconstructed.blue[index].toInt().coerceIn(0, 255),
+            )
+            written++
+        }
+        if (written == 0) return 0
+
+        writePixels(bitmap, bounds, resultPixels, width, height)
+        return written
+    }
+
+    private fun findBackgroundPalette(
+        bitmap: Bitmap,
+        bounds: Rect,
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        letteringZone: BooleanArray,
+        qrb: AscentGbcRegionFilter?,
+        secondaryFilter: AscentGbcRegionFilter?,
+        overrideColor: Int?,
+    ): List<PaletteEntry>? {
+        if (overrideColor != null) return listOf(PaletteEntry(overrideColor, 1))
+
+        val borderSamples = collectBorderSamples(bitmap, bounds, qrb)
+        if (borderSamples.size < MIN_BORDER_SAMPLES) {
+            borderSamples.clear()
+            val stepX = max(1, bounds.width() / FALLBACK_GRID_DIVISOR)
+            val stepY = max(1, bounds.height() / FALLBACK_GRID_DIVISOR)
+
+            // The first grid pass is unfiltered. The second pass is only available when CSB
+            // supplied the source srb predicate.
+            sampleGrid(bitmap, bounds, qrb, null, stepX, stepY, borderSamples)
+            if (borderSamples.size < MIN_BORDER_SAMPLES && secondaryFilter != null) {
+                borderSamples.clear()
+                sampleGrid(bitmap, bounds, qrb, secondaryFilter, stepX, stepY, borderSamples)
+            }
+        }
+
+        val borderPalette = AscentGbcMaskOps.clusterColors(
+            borderSamples,
+            BORDER_CLUSTER_DISTANCE,
+        )
+        if (borderPalette.isEmpty()) return null
+
+        val selectedPixels = ArrayList<Int>()
+        val selectedStep = max(1, pixels.size / MAX_COLOR_SAMPLES)
+        var selectedIndex = 0
+        while (selectedIndex < pixels.size) {
+            if (letteringZone[selectedIndex]) selectedPixels += pixels[selectedIndex]
+            selectedIndex += selectedStep
+        }
+
+        val histogramPair = if (secondaryFilter == null && selectedPixels.isNotEmpty()) {
+            AscentGbcBackgroundHistogram.splitBackgroundClasses(
+                pixels = pixels,
+                width = width,
+                selected = letteringZone,
+            )
+        } else {
+            null
+        }
+
+        if (histogramPair != null) {
+            val palette = ArrayList<PaletteEntry>()
+            borderPalette.forEach { cluster ->
+                if (!AscentGbcBackgroundHistogram.belongsToFirst(
+                        histogramPair,
+                        cluster.color,
+                        COLOR_CLUSTER_DISTANCE,
+                    )
+                ) {
+                    palette += PaletteEntry(cluster.color, cluster.count)
+                }
+            }
+            palette += PaletteEntry(histogramPair.second or OPAQUE_ALPHA, 1)
+            return palette.takeIf { it.isNotEmpty() }
+        }
+
+        val targetPalette = AscentGbcMaskOps.clusterColors(
+            selectedPixels,
+            COLOR_CLUSTER_DISTANCE,
+        ).filter { it.count >= selectedPixels.size * MIN_BACKGROUND_CLUSTER_SHARE }
+
+        val backgroundCandidates = ArrayList<PaletteEntry>()
+        for (border in borderPalette) {
+            var nearbyCount = 0
+            var hasNearbyTarget = false
+            for (target in targetPalette) {
+                if (AscentGbcMaskOps.rgbDistance(target.color, border.color) <= COLOR_CLUSTER_DISTANCE) {
+                    nearbyCount += target.count
+                    hasNearbyTarget = true
+                }
+            }
+            val share = nearbyCount.toFloat() / borderSamples.size.coerceAtLeast(1).toFloat()
+            if (
+                share >= BACKGROUND_TARGET_SHARE ||
+                targetPalette.isEmpty() ||
+                !hasNearbyTarget
+            ) {
+                backgroundCandidates += PaletteEntry(border.color, border.count)
+            }
+        }
+
+        if (secondaryFilter != null) {
+            val accepted = backgroundCandidates.filter {
+                it.count >= borderSamples.size * MIN_SECONDARY_BACKGROUND_SHARE
+            }
+            if (accepted.isNotEmpty()) {
+                backgroundCandidates.clear()
+                backgroundCandidates += accepted
+            } else if (backgroundCandidates.isNotEmpty()) {
+                val first = backgroundCandidates.first()
+                backgroundCandidates.clear()
+                backgroundCandidates += first
+            }
+        }
+        return backgroundCandidates.takeIf { it.isNotEmpty() }
+    }
+
+    private fun collectBorderSamples(
+        bitmap: Bitmap,
+        bounds: Rect,
+        qrb: AscentGbcRegionFilter?,
+    ): ArrayList<Int> {
+        val samples = ArrayList<Int>(256)
+        val stepX = max(1, bounds.width() / BORDER_STEP_X_DIVISOR)
+        val stepY = max(1, bounds.height() / BORDER_STEP_Y_DIVISOR)
+
+        for (ring in 1..BORDER_RING_COUNT) {
+            var x = bounds.left - ring
+            val right = bounds.right + ring
+            while (x <= right) {
+                addSample(bitmap, qrb, samples, x, bounds.top - ring)
+                addSample(bitmap, qrb, samples, x, bounds.bottom - 1 + ring)
+                x += stepX
+            }
+
+            var y = bounds.top - ring
+            val bottom = bounds.bottom + ring
+            while (y <= bottom) {
+                addSample(bitmap, qrb, samples, bounds.left - ring, y)
+                addSample(bitmap, qrb, samples, bounds.right - 1 + ring, y)
+                y += stepY
+            }
+        }
+        return samples
+    }
+
+    private fun sampleGrid(
+        bitmap: Bitmap,
+        bounds: Rect,
+        qrb: AscentGbcRegionFilter?,
+        filter: AscentGbcRegionFilter?,
+        stepX: Int,
+        stepY: Int,
+        output: MutableList<Int>,
+    ) {
+        var y = bounds.top
+        while (y < bounds.bottom) {
+            var x = bounds.left
+            while (x < bounds.right) {
+                if (filter == null || filter.allows(x, y)) addSample(bitmap, qrb, output, x, y)
+                x += stepX
+            }
+            y += stepY
+        }
+    }
+
+    private fun addSample(
+        bitmap: Bitmap,
+        qrb: AscentGbcRegionFilter?,
+        output: MutableList<Int>,
+        x: Int,
+        y: Int,
+    ) {
+        AscentGbcMaskOps.collectSample(bitmap, x, y, output) { sampleX, sampleY ->
+            qrb?.allows(sampleX, sampleY) ?: true
+        }
+    }
+
+    private fun nearestDistance(color: Int, palette: List<PaletteEntry>): Int {
+        var nearest = Int.MAX_VALUE
+        for (entry in palette) {
+            nearest = min(nearest, AscentGbcMaskOps.rgbDistance(color, entry.color))
+        }
+        return nearest
+    }
+
+    private fun floodExterior(
+        blocked: BooleanArray,
+        letteringZone: BooleanArray,
+        width: Int,
+        height: Int,
+    ): BooleanArray {
+        val area = blocked.size
+        val visited = BooleanArray(area)
+        val queue = IntArray(area)
+        var tail = 0
+
+        fun enqueue(index: Int) {
+            tail = AscentGbcMaskOps.enqueueIfAvailable(
+                visited = visited,
+                blocked = blocked,
+                queue = queue,
+                tail = tail,
+                index = index,
+            )
+        }
+
+        for (x in 0 until width) {
+            enqueue(x)
+            enqueue((height - 1) * width + x)
+        }
+        for (y in 0 until height) {
+            val row = y * width
+            enqueue(row)
+            enqueue(row + width - 1)
+        }
+        for (index in 0 until area) {
+            if (!letteringZone[index]) enqueue(index)
+        }
+
+        var head = 0
+        while (head < tail) {
+            val index = queue[head++]
+            val x = index % width
+            if (x > 0) enqueue(index - 1)
+            if (x < width - 1) enqueue(index + 1)
+            if (index >= width) enqueue(index - width)
+            if (index < area - width) enqueue(index + width)
+        }
+        return visited
+    }
+
+    private fun pushPull(
+        originalPixels: IntArray,
+        restorationMask: BooleanArray,
+        width: Int,
+        height: Int,
+    ): PyramidLevel {
+        val baseRed = FloatArray(originalPixels.size)
+        val baseGreen = FloatArray(originalPixels.size)
+        val baseBlue = FloatArray(originalPixels.size)
+        val baseCoverage = FloatArray(originalPixels.size)
+
+        for (index in originalPixels.indices) {
+            if (!restorationMask[index]) continue
+            val color = originalPixels[index]
+            baseRed[index] = Color.red(color).toFloat()
+            baseGreen[index] = Color.green(color).toFloat()
+            baseBlue[index] = Color.blue(color).toFloat()
+            baseCoverage[index] = 1f
+        }
+
+        val levels = ArrayList<PyramidLevel>()
+        levels += PyramidLevel(width, height, baseRed, baseGreen, baseBlue, baseCoverage)
+
+        while (levels.last().width > 1 && levels.last().height > 1) {
+            val child = levels.last()
+            val parentWidth = (child.width + 1) / 2
+            val parentHeight = (child.height + 1) / 2
+            val parentSize = parentWidth * parentHeight
+            val parentRed = FloatArray(parentSize)
+            val parentGreen = FloatArray(parentSize)
+            val parentBlue = FloatArray(parentSize)
+            val parentCoverage = FloatArray(parentSize)
+
+            for (y in 0 until child.height) {
+                val parentY = y / 2
+                val childRow = y * child.width
+                val parentRow = parentY * parentWidth
+                for (x in 0 until child.width) {
+                    val childIndex = childRow + x
+                    val coverage = child.coverage[childIndex]
+                    if (coverage <= 0f) continue
+                    val parentIndex = parentRow + (x / 2)
+                    parentRed[parentIndex] += child.red[childIndex]
+                    parentGreen[parentIndex] += child.green[childIndex]
+                    parentBlue[parentIndex] += child.blue[childIndex]
+                    parentCoverage[parentIndex] += coverage
+                }
+            }
+
+            for (index in 0 until parentSize) {
+                val coverage = parentCoverage[index]
+                if (coverage <= 0f) continue
+                val cappedCoverage = min(1f, coverage)
+                val normalization = cappedCoverage / coverage
+                parentRed[index] *= normalization
+                parentGreen[index] *= normalization
+                parentBlue[index] *= normalization
+                parentCoverage[index] = cappedCoverage
+            }
+
+            levels += PyramidLevel(
+                parentWidth,
+                parentHeight,
+                parentRed,
+                parentGreen,
+                parentBlue,
+                parentCoverage,
+            )
+        }
+
+        for (levelIndex in levels.size - 2 downTo 0) {
+            val fine = levels[levelIndex]
+            val coarse = levels[levelIndex + 1]
+            for (y in 0 until fine.height) {
+                val mappedY = (((y + 0.5f) / 2f) - 0.5f).coerceIn(0f, (coarse.height - 1).toFloat())
+                val y0 = mappedY.toInt()
+                val y1 = min(coarse.height - 1, y0 + 1)
+                val fy = mappedY - y0
+
+                for (x in 0 until fine.width) {
+                    val fineIndex = y * fine.width + x
+                    val existingCoverage = fine.coverage[fineIndex]
+                    if (existingCoverage >= 1f) continue
+
+                    val mappedX = (((x + 0.5f) / 2f) - 0.5f).coerceIn(0f, (coarse.width - 1).toFloat())
+                    val x0 = mappedX.toInt()
+                    val x1 = min(coarse.width - 1, x0 + 1)
+                    val fx = mappedX - x0
+                    var red = 0f
+                    var green = 0f
+                    var blue = 0f
+                    var weight = 0f
+
+                    fun accumulate(parentX: Int, parentY: Int, interpolation: Float) {
+                        if (interpolation <= 0f) return
+                        val parentIndex = parentY * coarse.width + parentX
+                        val coverage = coarse.coverage[parentIndex]
+                        if (coverage <= 0f) return
+                        val effectiveWeight = interpolation * coverage
+                        red += (coarse.red[parentIndex] / coverage) * effectiveWeight
+                        green += (coarse.green[parentIndex] / coverage) * effectiveWeight
+                        blue += (coarse.blue[parentIndex] / coverage) * effectiveWeight
+                        weight += effectiveWeight
+                    }
+
+                    accumulate(x0, y0, (1f - fx) * (1f - fy))
+                    accumulate(x1, y0, fx * (1f - fy))
+                    accumulate(x0, y1, (1f - fx) * fy)
+                    accumulate(x1, y1, fx * fy)
+                    if (weight <= 0f) continue
+
+                    val fillCoverage = 1f - existingCoverage
+                    fine.red[fineIndex] += (red / weight) * fillCoverage
+                    fine.green[fineIndex] += (green / weight) * fillCoverage
+                    fine.blue[fineIndex] += (blue / weight) * fillCoverage
+                    fine.coverage[fineIndex] = 1f
+                }
+            }
+        }
+
+        return levels.first()
+    }
+
+    private fun smoothReconstruction(
+        red: FloatArray,
+        green: FloatArray,
+        blue: FloatArray,
+        smoothMask: BooleanArray,
+        neighborMask: BooleanArray,
+        width: Int,
+        height: Int,
+    ) {
+        repeat(SMOOTHING_PASSES) {
+            for (y in 0 until height) {
+                val row = y * width
+                for (x in 0 until width) {
+                    val index = row + x
+                    if (smoothMask[index]) continue
+
+                    var redSum = 0f
+                    var greenSum = 0f
+                    var blueSum = 0f
+                    var count = 0
+
+                    fun addNeighbor(neighbor: Int) {
+                        if (!neighborMask[neighbor]) return
+                        redSum += red[neighbor] + SMOOTH_BIAS
+                        greenSum += green[neighbor] + SMOOTH_BIAS
+                        blueSum += blue[neighbor] + SMOOTH_BIAS
+                        count++
+                    }
+
+                    if (x > 0) addNeighbor(index - 1)
+                    if (x < width - 1) addNeighbor(index + 1)
+                    if (y > 0) addNeighbor(index - width)
+                    if (y < height - 1) addNeighbor(index + width)
+
+                    if (count > 0) {
+                        red[index] = redSum / count.toFloat()
+                        green[index] = greenSum / count.toFloat()
+                        blue[index] = blueSum / count.toFloat()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun readPixels(bitmap: Bitmap, bounds: Rect, width: Int, height: Int): IntArray {
+        val pixels = IntArray(width * height)
+        val rowsPerChunk = max(1, MAX_BITMAP_IO_PIXELS / width)
+        var top = bounds.top
+        var localTop = 0
+        while (localTop < height) {
+            val count = min(rowsPerChunk, height - localTop)
+            bitmap.getPixels(
+                pixels,
+                localTop * width,
+                width,
+                bounds.left,
+                top,
+                width,
+                count,
+            )
+            top += count
+            localTop += count
+        }
+        return pixels
+    }
+
+    private fun writePixels(bitmap: Bitmap, bounds: Rect, pixels: IntArray, width: Int, height: Int) {
+        val rowsPerChunk = max(1, MAX_BITMAP_IO_PIXELS / width)
+        var top = bounds.top
+        var localTop = 0
+        while (localTop < height) {
+            val count = min(rowsPerChunk, height - localTop)
+            bitmap.setPixels(
+                pixels,
+                localTop * width,
+                width,
+                bounds.left,
+                top,
+                width,
+                count,
+            )
+            top += count
+            localTop += count
+        }
+    }
+
+    private const val MAX_REGION_PIXELS = 3_000_000L
+    private const val MAX_BITMAP_IO_PIXELS = 262_144
+    private const val MAX_COLOR_SAMPLES = 6_000
+    private const val BORDER_RING_COUNT = 3
+    private const val BORDER_STEP_X_DIVISOR = 64
+    private const val BORDER_STEP_Y_DIVISOR = 32
+    private const val FALLBACK_GRID_DIVISOR = 40
+    private const val MIN_BORDER_SAMPLES = 12
+    private const val BORDER_CLUSTER_DISTANCE = 40
+    private const val COLOR_CLUSTER_DISTANCE = 110
+    private const val MIN_BACKGROUND_CLUSTER_SHARE = 0.1f
+    private const val BACKGROUND_TARGET_SHARE = 0.3f
+    private const val MIN_SECONDARY_BACKGROUND_SHARE = 0.04f
+    private const val MAX_LETTER_COLORS = 3
+    private const val MIN_LETTER_CLUSTER_SAMPLES = 3
+    private const val LETTER_CLUSTER_SHARE = 0.1f
+    private const val OVERRIDE_BACKGROUND_DISTANCE = 45
+    private const val BACKGROUND_DISTANCE = 84
+    private const val LETTER_DISTANCE = 120
+    private const val ANTIALIAS_BACKGROUND_DISTANCE = 36
+    private const val ENCLOSED_LETTERING_LIMIT = 0.5f
+    private const val FIRST_DILATION_FACTOR = 0.1f
+    private const val FIRST_DILATION_MIN = 2
+    private const val FIRST_DILATION_MAX = 8
+    private const val SECOND_DILATION_FACTOR = 0.06f
+    private const val SECOND_DILATION_MIN = 2
+    private const val SECOND_DILATION_MAX = 5
+    private const val DEFAULT_MAXIMUM_STROKE_SHARE = 0.55f
+    private const val SMOOTHING_PASSES = 4
+    private const val SMOOTH_BIAS = 1f
+    private const val OPAQUE_ALPHA = -0x1000000
+}
