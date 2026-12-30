@@ -148,6 +148,23 @@ class AscentPageProcessorTest {
         processor.close()
     }
 
+
+    @Test
+    fun testPreviewSliceUsesOriginalP4pRegionDecoderAtSampleSize32() {
+        val processor = AscentPageProcessor(
+            encodedImage = solidPage(width = 640, height = 320),
+            pageKey = "preview-page",
+        )
+        val slice = requireNotNull(processor.layout()).slices.single()
+        val preview = requireNotNull(processor.decodePreviewSlice(slice, sampleSize = 32))
+
+        preview.width shouldBe 20
+        preview.height shouldBe 10
+
+        preview.recycle()
+        processor.close()
+    }
+
     @Test
     fun testRejectsDecodedSlicesWithMismatchedDimensions() {
         val processor = AscentPageProcessor(solidPage(20, 30), "page")
