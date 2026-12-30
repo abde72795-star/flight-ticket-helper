@@ -356,3 +356,16 @@ Added \`AscentImageRenderer\`:
 - Validates region bounds and skips regions whose background repair fails.
 
 The full csb style resolver and concrete gbc.m21274f integration remain to be ported. This is the StaticLayout/Canvas drawing core, not a claim that all csb behavior is complete.
+
+
+## Twenty-first faithful Kotlin port: PageTranslation lifecycle engine
+
+Added \`AscentPageTranslationEngine\` plus Reader/Translator port interfaces. This composes the previously ported Ascent pieces into one controller:
+- source page cache and partial cache at 16 MiB / 12 MiB base, scaled by the clamped phone tier multiplier;
+- ahead window \`aheadTier * 2 + 8\` and next chapter \`aheadTier + 4\`;
+- a single-thread ahead scheduler, page-fetch jobs, readiness watches, and cancellation outside the current window;
+- Reader page lifecycle callbacks, source-language warm hook, page cache invalidation, retry state, and reader close cleanup;
+- Ascent strip planner, priority turns, incremental Progress callbacks and original \`translateStrip\` arguments;
+- single-page fallback through the original \`translate(image,key,sourceLang)\` contract if strip planning is not applicable.
+
+This remains an engine/controller port behind \`AscentReaderPagePort\` and \`AscentPageTranslator\`; the concrete Shinpo ReaderPage adapter and ReaderViewModel redirection are still pending. Existing Shinpo translation providers remain untouched.
