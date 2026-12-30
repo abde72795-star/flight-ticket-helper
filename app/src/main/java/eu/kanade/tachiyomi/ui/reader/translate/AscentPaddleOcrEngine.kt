@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.ui.reader.translate.ascent.AscentPaddleResourceReposi
 import eu.kanade.tachiyomi.ui.reader.translate.ascent.AscentPaddlePageRecognizer
 import eu.kanade.tachiyomi.ui.reader.translate.ascent.AscentOcrLanguageResolver
 import eu.kanade.tachiyomi.ui.reader.translate.ascent.AscentDetectorPolygonFilter
+import eu.kanade.tachiyomi.ui.reader.translate.ascent.AscentK2kTextValidator
 import kotlinx.coroutines.CancellationException
 
 /**

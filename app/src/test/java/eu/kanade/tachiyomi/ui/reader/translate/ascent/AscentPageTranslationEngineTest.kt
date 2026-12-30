@@ -67,7 +67,7 @@ class AscentPageTranslationEngineTest {
             targetLanguage: String,
             moreAbove: Boolean,
             moreBelow: Boolean,
-            progress: Progress,
+            progress: AscentPageTranslator.Progress,
             nextKeys: List<String>,
             nextImages: List<ByteArray>,
         ): Map<String, ByteArray>? = error("A one-page test must use the direct translation path")
