@@ -49,7 +49,7 @@ internal class AscentPaddlePageOcrEngine(
     ) -> AscentDetectorOcrPipeline.Detection,
     private val contourExtractor: AscentDetectorContourExtractor = AscentH2kContourExtractor,
     private val normalizeCorners: (DoubleArray) -> DoubleArray = AscentMinimumAreaRectangle::orderCorners,
-    private val cropper: AscentOcrRegionCropper,
+    private val cropper: AscentOcrRegionCropper = AscentPerspectiveCropper,
     private val resourcesForLanguage: (AscentOcrModelRegistry.Language) -> AscentPaddleLanguageResources?,
     private val recognizer: AscentPaddleTextRecognizer,
     private val acceptBounds: (AscentDetectorPolygonFilter.Bounds) -> Boolean = { true },

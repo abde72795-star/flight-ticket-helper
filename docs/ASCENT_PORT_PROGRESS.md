@@ -468,3 +468,15 @@ Optimized detector connected-component grouping:
 - Added geometry, duplicate/collinear, minimum-side and grouping regression tests.
 
 The b2k perspective sampling/rotation stage and the remaining h2k-to-render path are still separate work; this port does not claim full page OCR is complete.
+
+
+## Twenty-seventh faithful Kotlin port: b2k perspective crop and vertical rotation
+
+Added `AscentPerspectiveCropper` from the b2k.f body:
+- Computes output dimensions from the maximum of the opposite edge lengths, using source integer truncation.
+- Samples the four-corner transform on its source grid and clamps source coordinates to the image.
+- Performs three-channel bilinear interpolation with the source `Math.rint` rounding and channel bit offsets.
+- Keeps ordinary regions in their sampled orientation; regions whose height/width ratio is at least 1.5 are transposed and marked `alreadyRotated`, matching the recognizer contract.
+- The Paddle page OCR engine now defaults to both source-backed h2k contour extraction and b2k perspective cropping.
+
+Added tests for axis-aligned sampling, perspective interpolation, source rounding, tall-region rotation and invalid inputs. RTL output ordering and b2k's optional reverse-orientation recognition retry remain pending.
