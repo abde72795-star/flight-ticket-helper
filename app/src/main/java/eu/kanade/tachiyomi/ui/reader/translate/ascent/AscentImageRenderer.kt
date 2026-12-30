@@ -40,8 +40,9 @@ internal fun interface AscentBackgroundRestorer {
 /**
  * csb Canvas/StaticLayout rendering core.
  *
- * All background restoration runs before the first text draw. A region whose background
- * could not be restored is not painted, preventing text from being drawn over uncleared text.
+ * Source csb first attempts background removal for every eligible zrb region, records/logs
+ * regions where gbc erased nothing, then continues to layout and draw translated text. A failed
+ * erasure attempt is not a condition that suppresses the source text-rendering stage.
  */
 internal class AscentImageRenderer(
     private val backgroundRestorer: AscentBackgroundRestorer,
@@ -65,18 +66,20 @@ internal class AscentImageRenderer(
         require(!page.isRecycled) { "Page bitmap is already recycled" }
 
         val validRegions = regions.filter { isValidRegion(page, it) }
-        val restoredRegions = validRegions.filter { backgroundRestorer.restore(page, it) }
+        // csb.z completes all background-removal attempts before creating/drawing on Canvas.
+        // gbc returning zero is reported by csb.w but does not suppress the translated overlay.
+        val restoredRegions = validRegions.count { backgroundRestorer.restore(page, it) }
         val canvas = Canvas(page)
         var drawn = 0
 
-        for (region in restoredRegions) {
+        for (region in validRegions) {
             val fitted = createFittingLayout(region) ?: continue
             drawRegion(canvas, region, fitted.textSizePx)
             drawn++
         }
 
         return RenderResult(
-            restoredRegions = restoredRegions.size,
+            restoredRegions = restoredRegions,
             drawnRegions = drawn,
             skippedRegions = regions.size - drawn,
         )
