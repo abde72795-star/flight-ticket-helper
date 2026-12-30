@@ -3,11 +3,13 @@ package eu.kanade.tachiyomi.ui.reader.translate.ascent
 import android.graphics.Color
 
 /**
- * Experimental reconstruction of the missing hac helper referenced by gbc.f.
+ * Source-backed Kotlin port of hac.smali from
+ * Ascent-Baksmali/DEX_7_apk1_Ascent-Diagnostic__dex3_classes4/hac.smali
+ * (blob 83cc234139ce2853b40d9441e19255f91cfa4d6c).
  *
- * The hac.smali body is not present in the available diagnostic DEX tree. This implementation
- * is retained for research comparison only and is intentionally NOT called by
- * AscentGbcBackgroundRestorer until its method bodies are recovered and verified.
+ * The source DEX identifies the same Chromium build string as gbc.smali:
+ * chromium-ChromePublic.aab-stable-805903978. gbc.f invokes hac.f only when the
+ * optional srb predicate is absent; this implementation is wired into that branch.
  */
 internal object AscentGbcBackgroundHistogram {
 
