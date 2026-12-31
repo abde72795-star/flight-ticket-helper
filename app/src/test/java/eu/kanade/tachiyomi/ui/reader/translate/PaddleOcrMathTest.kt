@@ -170,6 +170,13 @@ class PaddleOcrMathTest {
     }
 
     @Test
+    fun `only single Chinese characters of one size count as a spaced title`() {
+        PaddleOcrMath.isSpacedPair("痴", 129, "傻", 125) shouldBe true
+        PaddleOcrMath.isSpacedPair("痴", 129, "这鬼地方", 125) shouldBe false
+        PaddleOcrMath.isSpacedPair("痴", 129, "傻", 60) shouldBe false
+    }
+
+    @Test
     fun `horizontal fragments from different speech regions are not merged`() {
         val fragments = listOf(
             TextBlock(android.graphics.Rect(10, 10, 50, 30), "Hello"),

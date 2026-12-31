@@ -56,6 +56,15 @@ class OcrLanguageProfilesTest {
     }
 
     @Test
+    fun `the manga model reads Japanese pages only`() {
+        OcrLanguageProfiles.usesMangaModel("ja") shouldBe true
+        OcrLanguageProfiles.usesMangaModel("zh-Hant") shouldBe false
+        val box = android.graphics.Rect(0, 0, 10, 10)
+        OcrLanguageProfiles.usesMangaModel("auto", listOf(TextBlock(box, "こんにちは"))) shouldBe true
+        OcrLanguageProfiles.usesMangaModel("auto", listOf(TextBlock(box, "清风观药引"))) shouldBe false
+    }
+
+    @Test
     fun `Manga profile is selected for Japanese and Chinese language tags or detected CJK text`() {
         OcrLanguageProfiles.prefersManga("ja") shouldBe true
         OcrLanguageProfiles.prefersManga("ja-JP") shouldBe true

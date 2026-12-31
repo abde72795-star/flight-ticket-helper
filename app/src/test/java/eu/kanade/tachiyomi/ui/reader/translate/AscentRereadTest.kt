@@ -42,7 +42,11 @@ class AscentRereadTest {
 
     @Test
     fun `a column no line covers is found`() {
-        val found = search(page().apply { column(305); column(245) }, AscentEdgeLook.Box(305, 105, 335, 295))
+        val pixels = page().apply {
+            column(305)
+            column(245)
+        }
+        val found = search(pixels, AscentEdgeLook.Box(305, 105, 335, 295))
         assertEquals(1, found.size)
         val place = found.single()
         assertTrue(place.left in 238..245 && place.right in 275..282, "$place")

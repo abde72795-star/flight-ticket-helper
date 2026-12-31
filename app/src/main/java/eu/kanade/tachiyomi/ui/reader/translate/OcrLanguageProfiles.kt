@@ -132,6 +132,28 @@ internal object OcrLanguageProfiles {
         return explicitCjk || detectedCjk
     }
 
+    // KMK -->
+    /**
+     * Whether the manga recogniser reads a page. On Chinese it answers with Japanese forms and is very sure
+     * of them, so it serves Japanese only: the chosen language, or on automatic a page with enough kana.
+     */
+    fun usesMangaModel(language: String, blocks: List<TextBlock> = emptyList()): Boolean {
+        val code = parse(language).language
+        if (code == "ja" || code == "jpn" || code == "japan") return true
+        if (code in setOf("zh", "cmn", "yue", "ch", "chinese")) return false
+        var kana = 0
+        var han = 0
+        for (block in blocks) {
+            for (char in block.text) {
+                if (!Character.isLetter(char)) continue
+                if (char.code in 0x3040..0x30FF) kana++
+                if (char.code in 0x3400..0x9FFF) han++
+            }
+        }
+        return kana > 0 && kana * 4 >= kana + han
+    }
+    // KMK <--
+
     fun profileLabel(language: String, mobileV5: Boolean = false): String {
         val repository = recognitionRepository(language, mobileV5)
         return when {

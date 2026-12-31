@@ -237,7 +237,7 @@ class AscentAutoOcrEngine(
         sourceLanguage: String,
         mlKitBlocks: List<TextBlock>,
     ): UncoveredOcrEngine {
-        return if (OcrLanguageProfiles.prefersManga(sourceLanguage, mlKitBlocks)) paddleManga else paddleV5
+        return if (OcrLanguageProfiles.usesMangaModel(sourceLanguage, mlKitBlocks)) paddleManga else paddleV5
     }
 
     private fun isRecogniserClosed(error: Exception): Boolean =

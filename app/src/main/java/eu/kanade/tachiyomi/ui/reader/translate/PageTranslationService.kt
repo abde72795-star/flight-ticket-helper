@@ -593,8 +593,8 @@ object PageTranslationService {
         ReadingMode.ML_KIT -> scriptReadOcr
         ReadingMode.ML_PLUS_PP -> ascentAutoOcr
         ReadingMode.PP_TINY -> paddleTinyQuickOcr
-        ReadingMode.PP_FAST -> if (OcrLanguageProfiles.prefersManga(language)) paddleMangaOcr else paddleOcr
-        ReadingMode.PP_FULL -> if (OcrLanguageProfiles.prefersManga(language)) paddleMangaOcr else paddleSmallOcr
+        ReadingMode.PP_FAST -> if (OcrLanguageProfiles.usesMangaModel(language)) paddleMangaOcr else paddleOcr
+        ReadingMode.PP_FULL -> if (OcrLanguageProfiles.usesMangaModel(language)) paddleMangaOcr else paddleSmallOcr
     }
 
     private val scriptReadOcr by lazy { AscentScriptReadEngine(mlKitOcr, ::ppInPlaceOfMlKit, ::sourceLanguageOf) }
@@ -945,7 +945,7 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v18-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1-edge-look-v1-reread-v1"
+        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v18-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1-edge-look-v1-reread-v1-zh-reader-v1"
         val blocksKey = TranslatedPageCache.sha256("$imageHash|$cacheOcrId$blockCacheSuffix")
         // A page can reach the reader from Ascent's quick lookahead pass. Its OCR and translated blocks
         // are still valid for the same image/settings, even when the visible-page OCR level differs.
@@ -1223,7 +1223,7 @@ object PageTranslationService {
                                 val closerEngine = accurateRetranslate || readEngine === mlKitOcr || readEngine === ascentAutoOcr ||
                                     (readLevel >= OCR_LEVEL_ACCURATE && (readEngine === paddleOcr || readEngine === paddleMangaOcr))
                                 if (readLevel >= 1 && preferences.ocrCloserLook().get() && closerEngine) {
-                                    val closerManga = OcrLanguageProfiles.prefersManga(ocrLanguage, lines)
+                                    val closerManga = OcrLanguageProfiles.usesMangaModel(ocrLanguage, lines) // KMK
                                     val closerLatin = !closerManga && OcrLanguageProfiles.prefersLatin(ocrLanguage, lines) &&
                                         (readEngine === mlKitOcr || readEngine === ascentAutoOcr)
                                     val closerLanguage = OcrLanguageProfiles.recognitionLanguage(ocrLanguage, lines)
@@ -1243,6 +1243,7 @@ object PageTranslationService {
                                         },
                                     )
                                     lines = closer.refine(bitmap, lines, yieldGate)
+                                    metrics.mark("closer_look_done") // KMK
                                     closerLookReport = closer.entries.map { it.asReportLine() }
                                 }
                                 // KMK <--
@@ -1250,7 +1251,7 @@ object PageTranslationService {
                                     // Ascent-style quick → accurate recovery: retain Tiny Quick's good boxes,
                                     // then let the larger recogniser read only the regions it did not cover.
                                     quickAccurateAttempted = true
-                                    val quickAccurateEngine = if (OcrLanguageProfiles.prefersManga(ocrLanguage, lines)) {
+                                    val quickAccurateEngine = if (OcrLanguageProfiles.usesMangaModel(ocrLanguage, lines)) { // KMK
                                         paddleMangaOcr
                                     } else {
                                         paddleSmallOcr
@@ -1273,6 +1274,7 @@ object PageTranslationService {
                                 val again = readAgain(bitmap, ocrLanguage, lines, pageAnalysis)
                                 lines = again.first
                                 readAgainReport = again.second
+                                metrics.mark("read_again_done")
                                 // KMK <--
                                 lines
                             }
@@ -1755,6 +1757,7 @@ object PageTranslationService {
         try {
             ensureVisiblePage(publishStatus, priority)
             var modelFailed = false
+            val renderStarted = SystemClock.elapsedRealtime() // KMK
             val modelPatches = "$imageHash-${InpaintModel.ASCENT_UV.id}-$CLEAN_PATCH_VERSION"
 
             PageRenderer.render(
@@ -1773,6 +1776,7 @@ object PageTranslationService {
                 onModelFailed = { modelFailed = true },
                 onLayout = { order, note -> metrics?.layout(order, note) }, // KMK
             )
+            metrics?.rendered(SystemClock.elapsedRealtime() - renderStarted) // KMK
             return !modelFailed
         } finally {
             renderGate.release()
@@ -2154,7 +2158,7 @@ object PageTranslationService {
 
     /** Applies the shared quality heuristics to grouped texts. */
     private fun selectBlocks(bitmap: Bitmap, grouped: List<TextBlock>): List<TextBlock> =
-        OcrTextSanitizer.filter(joinCaptionColumns(bitmap, joinTightColumns(filterOcr(bitmap, grouped))))
+        OcrTextSanitizer.filter(joinCaptionColumns(bitmap, joinTightColumns(dropRepeated(filterOcr(bitmap, grouped)))))
 
     /**
      * Translates and draws full batches from the part of the page already read, while OCR reads the rest.
@@ -2309,6 +2313,30 @@ object PageTranslationService {
         )
     }
 
+    // KMK -->
+    /** Chinese columns of clearly different widths are different texts (a title beside its subtitle). */
+    private fun differentLettering(members: List<TextBlock>): Boolean {
+        if (members.any { block -> block.text.any { it.code in 0x3040..0x30FF && it.isLetter() } }) return false
+        val widths = members.filter { block -> block.text.count { it.isLetterOrDigit() } >= 2 }
+            .map { it.box.width() }
+        return widths.size >= 2 && widths.max() > widths.min() * 1.6f
+    }
+
+    /** A lone character lying inside a column is that column's own character read a second time. */
+    private fun dropRepeated(blocks: List<TextBlock>): List<TextBlock> = blocks.filterNot { block ->
+        block.text.count { it.isLetterOrDigit() } == 1 &&
+            blocks.any { other ->
+                val shared = Rect(block.box)
+                other !== block &&
+                    other.box.height() > other.box.width() * 1.5f &&
+                    other.text.count { it.isLetterOrDigit() } >= 2 &&
+                    isCjk(other.text) &&
+                    shared.intersect(other.box) &&
+                    shared.width() * shared.height() * 5 >= block.box.width() * block.box.height() * 4
+            }
+    }
+    // KMK <--
+
     private fun joinColumns(members: List<TextBlock>): TextBlock {
         if (members.size == 1) return members.single()
         // KMK -->
@@ -2340,6 +2368,8 @@ object PageTranslationService {
         val joined = CaptionRegion.group(boxes, regions).flatMap { group ->
             val members = group.map { blocks[it] }
             if (members.size == 1 || members.none { it.verticalSource }) return@flatMap members
+            // KMK: a dark picture is one flat region to the eye of this rule, but not one caption.
+            if (differentLettering(members)) return@flatMap members
             listOf(joinColumns(members))
         }
         return PaddleOcrMath.orderBlocks(joined)
@@ -2685,7 +2715,7 @@ object PageTranslationService {
         if (level == OCR_LEVEL_FAST) return firstRaw
         val retryUncertain = level >= 1
         val retryEngine = if (engine === paddleTinyQuickOcr) {
-            if (OcrLanguageProfiles.prefersManga(source, firstRaw)) paddleMangaOcr else paddleOcr
+            if (OcrLanguageProfiles.usesMangaModel(source, firstRaw)) paddleMangaOcr else paddleOcr
         } else {
             engine
         }

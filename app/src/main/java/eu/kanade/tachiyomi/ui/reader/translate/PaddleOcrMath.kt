@@ -466,7 +466,8 @@ object PaddleOcrMath {
         val rows = ArrayList<MutableList<TextBlock>>()
         for (line in lines.sortedWith(compareBy({ it.box.centerY() }, { it.box.left }))) {
             val target = rows.firstOrNull { row ->
-                row.all { existing -> sameSpeechRegion(existing, line) } &&
+                // KMK: a title's characters set wide apart on art find no shared balloon.
+                row.all { existing -> sameSpeechRegion(existing, line) || isSpacedLettering(existing, line) } &&
                     row.any { existing ->
                         sameHorizontalRow(existing, line) && canJoinHorizontalFragments(existing, line)
                     }
@@ -499,6 +500,18 @@ object PaddleOcrMath {
             // KMK <--
         }
     }
+
+    // KMK -->
+    private fun isSpacedLettering(first: TextBlock, second: TextBlock): Boolean =
+        isSpacedPair(first.text, first.box.height(), second.text, second.box.height())
+
+    /** Two single Chinese characters of much the same size, as the letters of one spaced title are. */
+    fun isSpacedPair(first: String, firstHeight: Int, second: String, secondHeight: Int): Boolean {
+        fun single(text: String) = text.filter { it.isLetter() }.let { it.length == 1 && it[0].code in 0x3400..0x9FFF }
+        return single(first) && single(second) &&
+            max(firstHeight, secondHeight) <= min(firstHeight, secondHeight) * 1.4f
+    }
+    // KMK <--
 
     private fun canJoinHorizontalFragments(first: TextBlock, second: TextBlock): Boolean {
         val height = min(first.box.height(), second.box.height()).coerceAtLeast(1)

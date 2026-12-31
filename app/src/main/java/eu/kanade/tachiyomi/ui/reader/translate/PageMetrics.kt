@@ -32,6 +32,15 @@ internal class PageMetrics(private val now: () -> Long) {
         marks.getOrPut(name) { now() - started }
     }
 
+    private var renderMs = 0L
+    private var renders = 0
+
+    /** Time spent erasing and drawing, over every redraw of the page. */
+    fun rendered(ms: Long) {
+        renders++
+        renderMs += ms
+    }
+
     /** OCR of the whole page has finished. */
     fun read() {
         readDone = now() - started
@@ -93,7 +102,7 @@ internal class PageMetrics(private val now: () -> Long) {
     fun report(translated: Int, total: Int, usedMemoryMb: Long, nativeMemoryMb: Long): String =
         "== TIMING ==\n" + marks.entries.joinToString("") { "${it.key}_at_ms=${it.value} " } + "ocr_first_slice_ms=$firstSlice ocr_slices=$slices ocr_done_ms=$readDone first_translation_ms=$firstTranslation " +
             "slice_done_at_ms=${sliceTimes.joinToString(",", "[", "]")} handovers=$handovers handover_wait_ms=$handoverWait " +
-            "first_batch_drawn_ms=$firstDraw " +
+            "first_batch_drawn_ms=$firstDraw render_ms=$renderMs renders=$renders " +
             "page_done_ms=${now() - started} requests=$requests partial_redraws=$redraws " +
             "translated=$translated/$total heap_mb=$usedMemoryMb native_mb=$nativeMemoryMb" +
             (if (exchanges.isEmpty()) "" else "\nsent_received:\n" + exchanges.joinToString("\n") { "  $it" }) +
