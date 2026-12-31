@@ -93,6 +93,11 @@ internal object CaptionRegion {
         }
     }
 
+    // KMK -->
+    /** The room of the balloon around the text at [box] (full-size page pixels). */
+    fun roomAt(page: Page, box: PageRenderer.Area): PageRenderer.Area? = page.balloons?.let { balloonRoom(it, box) }
+    // KMK <--
+
     /** [box] and the result are in full-size page pixels; null when there is no enclosed flat area. */
     fun find(page: Page, box: PageRenderer.Area, background: Int): PageRenderer.Area? {
         val f = page.factor

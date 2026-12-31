@@ -66,6 +66,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Entry point of the page translation pipeline:
@@ -944,7 +945,7 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v18-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1-edge-look-v1"
+        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v18-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1-edge-look-v1-reread-v1"
         val blocksKey = TranslatedPageCache.sha256("$imageHash|$cacheOcrId$blockCacheSuffix")
         // A page can reach the reader from Ascent's quick lookahead pass. Its OCR and translated blocks
         // are still valid for the same image/settings, even when the visible-page OCR level differs.
@@ -1110,7 +1111,7 @@ object PageTranslationService {
                         var quickAccurateAttempted = false
                         var accurateFullPageRetryAttempted = false
                         var closerLookReport: List<String> = emptyList() // KMK
-                        var edgeLines = 0 // KMK
+                        var readAgainReport: List<String> = emptyList() // KMK
                         // KMK: the retranslate button reads with the full engine at the most accurate level, exhaustively.
                         // KMK -->
                         val readLevel = if (accurateRetranslate) OCR_LEVEL_ACCURATE else scan?.level ?: if (quickPage) OCR_LEVEL_FAST else ocrLevel()
@@ -1269,9 +1270,9 @@ object PageTranslationService {
                                     }
                                 }
                                 // KMK -->
-                                val before = lines.size
-                                lines = lookPastEdges(bitmap, ocrLanguage, lines)
-                                edgeLines = lines.size - before
+                                val again = readAgain(bitmap, ocrLanguage, lines, pageAnalysis)
+                                lines = again.first
+                                readAgainReport = again.second
                                 // KMK <--
                                 lines
                             }
@@ -1306,7 +1307,7 @@ object PageTranslationService {
                         val retryReport = buildString {
                             if (quickAccurateAttempted) append("\nquick_to_accurate=performed")
                             if (accurateFullPageRetryAttempted) append("\naccurate_full_page_retry=performed")
-                            if (edgeLines > 0) append("\nedge_look_lines=$edgeLines")
+                            if (readAgainReport.isNotEmpty()) append("\n== READ AGAIN ==\n" + readAgainReport.joinToString("\n"))
                             if (closerLookReport.isNotEmpty()) append("\n== CLOSER LOOK ==\n" + closerLookReport.joinToString("\n"))
                         }
                         // The report is made before grouping, which may change the blocks it is given.
@@ -1788,74 +1789,278 @@ object PageTranslationService {
     }
 
     // KMK -->
-    /**
-     * Ascent's look past the edge: where lettering reaches the edge of its balloon or caption, one more
-     * line or column is looked for beside it and read by PP-OCR ([AscentEdgeLook]).
-     */
-    private suspend fun lookPastEdges(bitmap: Bitmap, source: String, lines: List<TextBlock>): List<TextBlock> {
-        val language = AscentEdgeLook.language(source, lines.map { it.text }) ?: return lines
-        val reader = ppInPlaceOfMlKit(language) as? PaddleOcrEngine ?: return lines
-        val found = placesPastEdges(bitmap, lines)
-        if (found.isEmpty()) return lines
-        val areas = found.map { (place, _) -> place.read.toRect() }
-        val readings = reader.readAreas(bitmap, language, areas) ?: return lines
-        val added = ArrayList<TextBlock>()
-        for ((candidate, reading) in found.zip(readings)) {
-            val (place, vertical) = candidate
-            val (text, confidence) = reading
-            val clean = text.trim()
-            if (!AscentEdgeLook.accepts(clean, confidence, language)) continue
-            val box = place.report.toRect()
-            // Two groups side by side can find the same line.
-            if (added.any { mostlyShared(it.box, box) }) continue
-            added += TextBlock(box, clean, verticalSource = vertical, confidence = confidence)
-        }
-        return if (added.isEmpty()) lines else PaddleOcrMath.orderBlocks(lines + added)
+    /** A place to read again for one text; [strict] is how places past a balloon's edge are judged. */
+    private class Place(val group: Int, val read: Rect, val report: Rect, val vertical: Boolean, val strict: Boolean)
+
+    /** A grouped text with the OCR lines it was made of. */
+    private class Grouped(val block: TextBlock, val members: List<TextBlock>) {
+        val own = block.lineBoxes().map { AscentEdgeLook.Box(it.left, it.top, it.right, it.bottom) }
+        val vertical = block.verticalSource || own.count { it.height > it.width * 1.4f } * 2 > own.size
+        val lineHeight = AscentEdgeLook.lineHeight(own, vertical)
+        val reading = AscentReread.Reading(
+            members.joinToString("") { it.text },
+            block.confidence ?: 1f,
+            vertical,
+        )
     }
 
-    /** The places to read past the groups' edges, each with whether its group is set in columns. */
-    private fun placesPastEdges(bitmap: Bitmap, lines: List<TextBlock>): List<Pair<AscentEdgeLook.Found, Boolean>> {
+    /**
+     * Ascent's second reading of the doubtful texts: an unsure or near empty one is read again enlarged
+     * ([AscentReread]), and lettering left unread inside a balloon ([AscentLeftovers]) or past its edge
+     * ([AscentEdgeLook]) is read by PP-OCR. Returns the lines and what was done, for the diagnostics.
+     */
+    private suspend fun readAgain(
+        bitmap: Bitmap,
+        source: String,
+        lines: List<TextBlock>,
+        analysis: Deferred<CaptionRegion.Page>?,
+    ): Pair<List<TextBlock>, List<String>> {
+        val unchanged = lines to emptyList<String>()
+        val language = AscentEdgeLook.language(source, lines.map { it.text }) ?: return unchanged
+        val reader = ppInPlaceOfMlKit(language) as? PaddleOcrEngine ?: return unchanged
+        val page = analysis?.let { runCatching { it.await() }.getOrNull() } ?: CaptionRegion.page(bitmap)
+        val groups = groupedWithMembers(bitmap, lines)
+        val report = ArrayList<String>()
+        val removed = HashSet<TextBlock>()
+        val added = ArrayList<TextBlock>()
+        val places = ArrayList<Place>()
+        val balloons = BubbleRegionDetector.session(bitmap, maxOcrRegionPixels)
+        for ((index, group) in groups.withIndex()) {
+            // Tilted lettering has no straight edge or column to judge it by.
+            if (abs(group.block.angle) >= 5f || group.lineHeight <= 0 || group.members.isEmpty()) continue
+            val reason = AscentReread.classify(
+                group.vertical,
+                language == "zh" || language == "ja",
+                group.own,
+                group.lineHeight,
+                group.reading.confidence,
+                group.block.text.length,
+                group.block.box.toEdgeBox(),
+            )
+            if (reason == null) {
+                places += unreadPlaces(bitmap, page, balloons, groups, index, language)
+                continue
+            }
+            val zoomed = readEnlarged(bitmap, page, reader, language, group) ?: continue
+            val new = AscentReread.Reading(
+                zoomed.joinToString("") { it.text },
+                zoomed.minOfOrNull { it.confidence ?: 0f } ?: 0f,
+                zoomed.count { it.box.height() > it.box.width() * 1.4f } * 2 > zoomed.size,
+            )
+            val name = reason.name.lowercase()
+            when {
+                AscentReread.accepts(reason, group.reading, new, language) -> {
+                    removed.addAll(group.members)
+                    added.addAll(zoomed)
+                    report += "$name: \"${group.reading.text}\" -> \"${new.text}\""
+                }
+                !AscentReread.keepsRefused(reason, group.reading, new, language) -> {
+                    removed.addAll(group.members)
+                    report += "$name: dropped \"${group.reading.text}\", read again as \"${new.text}\""
+                }
+            }
+        }
+        if (places.isNotEmpty()) {
+            val readings = reader.readAreas(bitmap, language, places.map { it.read })
+            if (readings != null) takeUnread(groups, places.zip(readings), language, removed, added, report)
+        }
+        if (removed.isEmpty() && added.isEmpty()) return lines to report
+        return PaddleOcrMath.orderBlocks(lines.filterNot { it in removed } + added) to report
+    }
+
+    /** The texts [lines] group into, each with its own lines; a line belongs to one text only. */
+    private fun groupedWithMembers(bitmap: Bitmap, lines: List<TextBlock>): List<Grouped> {
         // Grouping may change the blocks it is given.
         val groups = groupLines(bitmap, lines.map { it.copy(box = Rect(it.box)) })
-        val balloons = BubbleRegionDetector.session(bitmap, maxOcrRegionPixels)
-        val page = AscentEdgeLook.Box(0, 0, bitmap.width, bitmap.height)
-        val found = ArrayList<Pair<AscentEdgeLook.Found, Boolean>>()
-        for ((index, group) in groups.withIndex()) {
-            // Tilted lettering has no straight edge to look past.
-            if (abs(group.angle) >= 5f) continue
-            val own = group.lineBoxes().map { it.toEdgeBox() }
-            val vertical = group.verticalSource || own.count { it.height > it.width * 1.4f } * 2 > own.size
-            val lineHeight = AscentEdgeLook.lineHeight(own, vertical)
-            if (lineHeight <= 0) continue
-            val room = Rect(group.box)
-            val balloon = balloons.detectDetailed(group.box).takeIf { it.rejection == null && it.balloonId != 0 }
-            if (balloon != null) {
-                val inner = balloon.inscribed
-                room.union(inner.left, inner.top, inner.right, inner.bottom)
-            }
-            if (!room.intersect(0, 0, bitmap.width, bitmap.height)) continue
-            val paper = balloon?.ground?.takeIf { it != 0 } ?: PageRenderer.sampleBackground(bitmap, group.box)
-            val area = room.toEdgeBox()
-            val reach = AscentEdgeLook.reach(own, area, lineHeight, vertical, paper)
-            if (reach.all { it == 0 }) continue
-            val window = AscentEdgeLook.Box(
-                area.left - reach[0],
-                area.top - reach[1],
-                area.right + reach[2],
-                area.bottom + reach[3],
-            ).within(page)
-            if (window.isEmpty || window.width.toLong() * window.height > MAX_EDGE_WINDOW_PIXELS) continue
+        val free = lines.toMutableList()
+        return groups.map { group ->
+            val boxes = group.lineBoxes()
+            val members = free.filter { line -> boxes.any { it.contains(line.box.centerX(), line.box.centerY()) } }
+            free.removeAll(members.toSet())
+            Grouped(group, members)
+        }
+    }
+
+    /** The places of one text to read: unread lettering in its balloon, and past the balloon's edge. */
+    private fun unreadPlaces(
+        bitmap: Bitmap,
+        page: CaptionRegion.Page,
+        balloons: BubbleRegionDetector.Session,
+        groups: List<Grouped>,
+        index: Int,
+        language: String,
+    ): List<Place> {
+        val group = groups[index]
+        val block = group.block
+        val whole = AscentEdgeLook.Box(0, 0, bitmap.width, bitmap.height)
+        val textBox = block.box.toEdgeBox()
+        val detected = balloons.detectDetailed(block.box).takeIf { it.rejection == null && it.balloonId != 0 }
+        val room = Rect(block.box)
+        detected?.inscribed?.let { room.union(it.left, it.top, it.right, it.bottom) }
+        if (!room.intersect(0, 0, bitmap.width, bitmap.height)) return emptyList()
+        val others = groups.filterIndexed { other, _ -> other != index }
+            .flatMap { it.own }
+            .filterNot { it.within(textBox.grown(3 * group.lineHeight)).isEmpty }
+
+        fun pixelsOf(window: AscentEdgeLook.Box): IntArray? {
+            if (window.width < 2 || window.height < 2) return null
+            if (window.width.toLong() * window.height > MAX_EDGE_WINDOW_PIXELS) return null
             val pixels = IntArray(window.width * window.height)
             bitmap.getPixels(pixels, 0, window.width, window.left, window.top, window.width, window.height)
-            val near = area.grown(3 * lineHeight)
-            val others = groups.filterIndexed { other, _ -> other != index }
-                .flatMap { it.lineBoxes() }
-                .map { it.toEdgeBox() }
-                .filterNot { it.within(near).isEmpty }
-            AscentEdgeLook.find(pixels, window, area, own, others, lineHeight, vertical, paper)
-                .forEach { found += it to vertical }
+            return pixels
         }
-        return found
+
+        val places = ArrayList<Place>()
+        val area = PageRenderer.Area(block.box.left, block.box.top, block.box.right, block.box.bottom)
+        val balloon = CaptionRegion.balloonAt(page, area)
+        if (balloon != null) {
+            val inner = CaptionRegion.roomAt(page, area)
+            val window = (inner?.let { AscentEdgeLook.Box(it.left, it.top, it.right, it.bottom) } ?: room.toEdgeBox())
+                .within(whole)
+            pixelsOf(window)?.let { pixels ->
+                AscentLeftovers.find(
+                    pixels,
+                    window,
+                    balloon.runs(),
+                    balloon.ground,
+                    AscentLeftovers.Text(
+                        textBox,
+                        group.own,
+                        group.vertical,
+                        group.reading.confidence,
+                        block.text.length,
+                        group.lineHeight,
+                    ),
+                    others,
+                    language == "zh" || language == "ja",
+                ).forEach { places += Place(index, it.toRect(), it.toRect(), group.vertical, strict = false) }
+            }
+        }
+
+        val paper = detected?.ground?.takeIf { it != 0 } ?: PageRenderer.sampleBackground(bitmap, block.box)
+        val roomBox = room.toEdgeBox()
+        val reach = AscentEdgeLook.reach(group.own, roomBox, group.lineHeight, group.vertical, paper)
+        if (reach.all { it == 0 }) return places
+        val window = AscentEdgeLook.Box(
+            roomBox.left - reach[0],
+            roomBox.top - reach[1],
+            roomBox.right + reach[2],
+            roomBox.bottom + reach[3],
+        ).within(whole)
+        val pixels = pixelsOf(window) ?: return places
+        AscentEdgeLook.find(pixels, window, roomBox, group.own, others, group.lineHeight, group.vertical, paper)
+            .forEach { found ->
+                val report = found.report.toRect()
+                if (places.none { mostlyShared(it.report, report) }) {
+                    places += Place(index, found.read.toRect(), report, group.vertical, strict = true)
+                }
+            }
+        return places
+    }
+
+    /** Puts what was read in the unread places into the texts, when the result is the better reading. */
+    private fun takeUnread(
+        groups: List<Grouped>,
+        readings: List<Pair<Place, Pair<String, Float>>>,
+        language: String,
+        removed: MutableSet<TextBlock>,
+        added: MutableList<TextBlock>,
+        report: MutableList<String>,
+    ) {
+        for ((index, own) in readings.groupBy { it.first.group }) {
+            val group = groups[index]
+            val found = own.mapNotNull { (place, reading) ->
+                val text = reading.first.trim()
+                val confidence = reading.second
+                val usable = if (place.strict) {
+                    AscentEdgeLook.accepts(text, confidence, language)
+                } else {
+                    text.isNotEmpty()
+                }
+                // Two texts side by side can find the same line.
+                if (!usable || added.any { mostlyShared(it.box, place.report) }) return@mapNotNull null
+                AscentReread.Line(text, place.report.toEdgeBox(), confidence)
+            }
+            if (found.isEmpty()) continue
+            val lines = group.members.map { AscentReread.Line(it.text, it.box.toEdgeBox(), it.confidence ?: 1f) }
+            val merged = AscentReread.merge(lines, found, language) ?: continue
+            val new = AscentReread.Reading(
+                merged.lines.joinToString("") { it.text },
+                merged.confidence,
+                group.vertical,
+            )
+            if (!AscentReread.accepts(AscentReread.Reason.UNREAD, group.reading, new, language)) continue
+            val kept = merged.lines.toHashSet()
+            group.members.forEachIndexed { i, member -> if (lines[i] !in kept) removed.add(member) }
+            for (line in merged.taken) {
+                added += TextBlock(
+                    line.box.toRect(),
+                    line.text,
+                    verticalSource = group.vertical,
+                    confidence = line.confidence,
+                )
+            }
+            report += "unread: \"${group.reading.text}\" -> \"${new.text}\""
+        }
+    }
+
+    /** The text's balloon, or its surroundings, read again at up to twice the size; null when it cannot be. */
+    private suspend fun readEnlarged(
+        bitmap: Bitmap,
+        page: CaptionRegion.Page,
+        reader: PaddleOcrEngine,
+        language: String,
+        group: Grouped,
+    ): List<TextBlock>? {
+        val block = group.block
+        val around = Rect(block.box).apply {
+            val by = max(16, group.lineHeight * 2)
+            inset(-by, -by)
+        }
+        val area = PageRenderer.Area(block.box.left, block.box.top, block.box.right, block.box.bottom)
+        val inner = CaptionRegion.roomAt(page, area)
+        val window = inner?.let { Rect(it.left, it.top, it.right, it.bottom) } ?: Rect(around)
+        if (!window.intersect(around)) window.set(around)
+        window.union(block.box)
+        if (!window.intersect(0, 0, bitmap.width, bitmap.height)) return null
+        if (window.width() < 2 || window.height() < 2) return null
+        val pixels = window.width().toLong() * window.height()
+        var scale = 2f
+        if (pixels * 4 > MAX_ENLARGED_PIXELS) scale = max(1f, sqrt(MAX_ENLARGED_PIXELS.toFloat() / pixels))
+        val cut = Bitmap.createBitmap(bitmap, window.left, window.top, window.width(), window.height())
+        val large = Bitmap.createScaledBitmap(
+            cut,
+            (window.width() * scale).toInt(),
+            (window.height() * scale).toInt(),
+            true,
+        )
+        val read = try {
+            reader.recognise(large, language)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) { "A doubtful text could not be read again" }
+            null
+        } finally {
+            if (large !== cut) large.recycle()
+            if (cut !== bitmap) cut.recycle()
+        } ?: return null
+        return read.map { line ->
+            val box = Rect(
+                window.left + (line.box.left / scale).toInt(),
+                window.top + (line.box.top / scale).toInt(),
+                window.left + (line.box.right / scale).toInt(),
+                window.top + (line.box.bottom / scale).toInt(),
+            )
+            TextBlock(box, line.text, verticalSource = line.verticalSource, confidence = line.confidence)
+        }.filter { line ->
+            val shared = Rect(line.box)
+            val overlaps = shared.intersect(block.box)
+            val half = shared.width() * 2 >= min(line.box.width(), block.box.width()) ||
+                shared.height() * 2 >= min(line.box.height(), block.box.height())
+            val inside = window.contains(line.box.centerX(), line.box.centerY())
+            line.text.any { it.isLetterOrDigit() } && inside && overlaps && half
+        }
     }
 
     private fun mostlyShared(first: Rect, second: Rect): Boolean {
@@ -3152,6 +3357,7 @@ object PageTranslationService {
     private const val MAX_EARLY_PIXELS = 16_000_000L // KMK: a second page bitmap of at most 64 MiB
     private const val OCR_LEVEL_ACCURATE = 2 // KMK
     private const val MAX_EDGE_WINDOW_PIXELS = 600_000L // KMK: as Ascent, a wider look is skipped.
+    private const val MAX_ENLARGED_PIXELS = 6_000_000L // KMK: a doubtful text is enlarged up to this.
     private const val IDLE_RELEASE_STEP_MS = 10_000L // KMK
     private const val IDLE_RELEASE_TRIES = 12 // KMK
     private const val MAX_PIXELS = 40_000_000L
