@@ -104,10 +104,13 @@ def main() -> None:
             [apksigner, "verify", "--verbose", "--print-certs", str(apk)],
             f"apksigner verification on {apk}",
         )
+        # Build Tools 37 emits "V2 Signer: ..."; other versions may emit
+        # "Signer #1 ...". Accept both apksigner report layouts.
         digest_matches = re.findall(
-            r"Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F:]+)",
+            r"^(?:Signer\s+#\d+|V\d+(?:\.\d+)?\s+Signer):\s+"
+            r"certificate SHA-256 digest:\s*([0-9a-fA-F:]+)\s*$",
             signature_report,
-            re.IGNORECASE,
+            re.MULTILINE | re.IGNORECASE,
         )
         actual_digests = [re.sub(r"[^0-9a-f]", "", value.lower()) for value in digest_matches]
         print(f"Detected signer SHA-256 digest(s): {actual_digests or ['<missing>']}")
