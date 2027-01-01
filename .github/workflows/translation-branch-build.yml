@@ -85,14 +85,9 @@ jobs:
             echo "::error::Restored VCH keystore certificate does not match the pinned VCH identity."
             exit 1
           fi
-      - name: Prepare NCNN/OpenCV runtimes (OCR weights stay out of APK)
+      - name: Prepare Lens text correction dictionary
         shell: bash
-        run: bash .github/scripts/prepare_ocr_native.sh
-
-      # Fills any unpinned revision/SHA-256 from the real files and fails on a mismatch.
-      - name: Pin and verify OCR model checksums
-        shell: bash
-        run: python3 .github/scripts/lock_ocr_models.py
+        run: bash .github/scripts/prepare_lens_text_assets.sh
 
       - name: Prepare bandrs launcher artwork
         shell: bash

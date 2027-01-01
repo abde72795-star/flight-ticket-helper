@@ -69,8 +69,6 @@ import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.domain.ui.model.AppTheme
 import eu.kanade.presentation.util.Screen
-import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
-import eu.kanade.tachiyomi.ui.reader.translate.OcrScheduleMode
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
 import eu.kanade.tachiyomi.ui.reader.translate.StyleTemplate
 import eu.kanade.tachiyomi.ui.reader.translate.TextStylePreferences
@@ -244,7 +242,6 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
     val prefs = remember { Injekt.get<TranslationPreferences>() }
     val source by prefs.sourceLanguage().collectAsState()
     val target by prefs.targetLanguage().collectAsState()
-    val ocr by prefs.ocrEngine().collectAsState()
     val ocrLanguage by prefs.ocrRecognitionLanguage().collectAsState()
     val enabled by prefs.enabled().collectAsState()
     val auto = stringResource(KMR.strings.pref_page_translation_auto)
@@ -280,104 +277,19 @@ private fun PopupHome(onAppearance: () -> Unit, onPower: () -> Unit, onApi: () -
             )
         }
         // KMK <--
-        // KMK -->
-        val advancedOcr by prefs.ocrAdvancedUnlocked().collectAsState()
-        if (advancedOcr) {
-            // KMK <--
-            val ocrItems = listOf(
-                // KMK: the way back to automatic engine selection by language.
-                OcrEngineMode.ASCENT_AUTO.id to "تلقائي · حسب اللغة",
-                OcrEngineMode.PADDLE.id to "PP-OCRv6 · محلي",
-                OcrEngineMode.PADDLE_MANGA_V6.id to "PP-OCRv6 Manga · محلي",
-                OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
-                OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
-                OcrEngineMode.MLKIT.id to stringResource(KMR.strings.translate_ocr_mlkit),
-            )
-            val selectedOcrIndex = ocrItems.indexOfFirst { it.first == ocr }.coerceAtLeast(0)
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
-                    .border(1.dp, PopupAccent.copy(alpha = 0.5f), RoundedCornerShape(11.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("محرك OCR", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
-                    Text(ocrItems[selectedOcrIndex].second, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
-                }
-                Text(
-                    "⌄",
-                    color = PopupAccent,
-                    fontSize = 20.sp,
-                    modifier = Modifier.clip(CircleShape).clickable {
-                        prefs.ocrEngine().set(ocrItems[(selectedOcrIndex + 1) % ocrItems.size].first)
-                    }.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
-            Text(
-                "«تلقائي» يختار المحرك حسب اللغة؛ أما المحرك اليدوي فلا يتبدل.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-            )
-            // KMK -->
-            if (ocr == OcrEngineMode.NCNN.id) {
-                val ncnnVulkan by prefs.ocrNcnnVulkan().collectAsState()
-                PopupSwitch(stringResource(KMR.strings.translate_ocr_ncnn_vulkan), ncnnVulkan) {
-                    prefs.ocrNcnnVulkan().set(it)
-                }
-            } else if (ocr != OcrEngineMode.MLKIT.id) {
-                val onnxBackend by prefs.ocrOnnxBackend().collectAsState()
-                val backends = listOf("cpu" to "CPU", "xnnpack" to "XNNPACK", "nnapi" to "NNAPI")
-                PopupChooser(
-                    stringResource(KMR.strings.translate_ocr_onnx_backend),
-                    backends.firstOrNull { it.first == onnxBackend }?.second ?: "CPU",
-                    backends,
-                ) {
-                    prefs.ocrOnnxBackend().set(it)
-                }
-            }
-            // KMK <--
-            if (ocr == OcrEngineMode.PADDLE.id || ocr == OcrEngineMode.PADDLE_V5.id) {
-                PopupChooser(
-                    "لغة قاموس OCR",
-                    lang(ocrLanguage),
-                    listOf(TranslationLanguages.AUTO to auto) + TranslationLanguages.display,
-                ) {
-                    prefs.ocrRecognitionLanguage().set(it)
-                    prefs.requestRetranslate()
-                }
-                Text(
-                    "هذا يحدد قاموس التعرف لمحركات Paddle فقط، ولا يحدد اللغات التي يسمح شريط الترجمة بإرسالها.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 10.sp,
-                )
-            }
-            // KMK -->
-            val scheduleMode by prefs.ocrScheduleMode().collectAsState()
-            val scheduleItems = listOf(
-                OcrScheduleMode.SEQUENTIAL.id to "المتتابع: أول صفحتين قادمتين سريع، والصفحة الظاهرة دقيقة دائماً",
-                OcrScheduleMode.HYBRID_LOOKAHEAD.id to "النظام الهجين: فحص سريع مسبق وإعادة دقيقة للفائت",
-                OcrScheduleMode.FAST_CHAPTER.id to "نظام الفصل السريع: أول صفحتين سريع والباقي دقيق مسبقاً",
-            )
-            PopupChooser(
-                "نظام جدولة الترجمة",
-                scheduleItems.firstOrNull { it.first == scheduleMode }?.second ?: scheduleItems.first().second,
-                scheduleItems,
-            ) {
-                prefs.ocrScheduleMode().set(it)
-                prefs.requestRetranslate()
-            }
-            // KMK: pages ahead are translated in pairs to the end of the chapter, so there is no count to pick.
-            val scoutLevel by prefs.scoutLevel().collectAsState()
-            val scoutLevels = listOf("0" to "سريع", "1" to "متوسط")
-            PopupChooser("الفحص الأولي للصفحات التالية", scoutLevels[scoutLevel.coerceIn(0, 1)].second, scoutLevels) {
-                prefs.scoutLevel().set(it.toInt())
-            }
-            // KMK <--
-            // KMK -->
+        PopupChooser(
+            "لغة التلميح إلى Google Lens",
+            lang(ocrLanguage),
+            listOf(TranslationLanguages.AUTO to auto) + TranslationLanguages.display,
+        ) {
+            prefs.ocrRecognitionLanguage().set(it)
+            prefs.requestRetranslate()
         }
-        // KMK <--
-        // KMK -->
+        Text(
+            "OCR: Chromium + Google Lens فقط · لا يوجد محرك محلي أو fallback محلي.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 10.sp,
+        )
         val circleTiles by prefs.popupCircleTiles().collectAsState()
         val tiles = listOf(
             TileSpec(Icons.Outlined.ColorLens, "إعدادات النافذة المنبثقة", "الألوان والشفافية وحجم النافذة", onAppearance),
@@ -510,9 +422,6 @@ private fun PopupPower() {
     val style by prefs.styleTemplate().collectAsState()
     val customStyle by prefs.customStyle().collectAsState()
     val cacheMb by prefs.cacheMaxMb().collectAsState()
-    val backgroundSensitivity by prefs.ocrBackgroundSensitivity().collectAsState()
-    val confidenceThreshold by prefs.ocrConfidenceThreshold().collectAsState()
-    val filtersEnabled by prefs.ocrQualityFiltersEnabled().collectAsState()
     val sourceLanguage by prefs.sourceLanguage().collectAsState()
     val languageStage by prefs.translationLanguageStage().collectAsState()
     val secondaryLanguage by prefs.translationSecondaryLanguage().collectAsState()
@@ -653,72 +562,9 @@ private fun PopupPower() {
                 Switch(checked = diagnostics, onCheckedChange = { prefs.ocrDiagnostics().set(it) })
             }
             // KMK <--
-            Text("تُرسل جميع النصوص الصالحة التي يكتشفها OCR إلى محرك الترجمة دون تصنيفها إلى حوار أو سرد أو مؤثرات صوتية. عند اختيار PaddleOCR Cloud تُرسل صورة الصفحة إلى خوادم Paddle لتنفيذ OCR؛ أما المحركات المحلية فتعالج الصورة على الهاتف.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+            Text("يُرسل Chromium Lens النص المستخرج وإحداثياته إلى طبقة الترجمة السحابية الحالية. صورة الصفحة تُرسل إلى Google Lens، ولا تُنفذ أي مرحلة OCR محلية على الهاتف.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
-        // KMK -->
-        val advancedUnlocked by prefs.ocrAdvancedUnlocked().collectAsState()
-        // KMK <--
-        if (advancedUnlocked) {
-            PopupSection(stringResource(KMR.strings.translate_ocr_filter_title)) {
-                // KMK
-                PopupSwitch("تفعيل الفلاتر الذكية", filtersEnabled) {
-                    prefs.ocrQualityFiltersEnabled().set(it)
-                    prefs.requestRetranslate()
-                }
-                Text(
-                    if (filtersEnabled) {
-                        "تصنّف النتائج حسب النص واللغة والاتجاه أولاً، ثم تطبّق فحوص الثقة والهندسة والخلفية."
-                    } else {
-                        "وضع المقارنة: تمر نتائج محرك OCR قبل فلاتر الجودة المشتركة، مع إبقاء سلامة النص والإحداثيات. تظل حدود الكشف الداخلية الخاصة بكل محرك فعّالة."
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 10.sp,
-                )
-                val backgroundLabel = when {
-                    backgroundSensitivity <= 0 -> "متوقف"
-                    backgroundSensitivity < 25 -> "خفيف"
-                    backgroundSensitivity < 50 -> "متوسط"
-                    backgroundSensitivity < 75 -> "قوي"
-                    else -> "استبعاد قوي جداً"
-                }
-                Text(
-                    "${stringResource(KMR.strings.translate_ocr_background_sensitivity)}: $backgroundLabel · $backgroundSensitivity%",
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 12.sp,
-                )
-                PlanetSlider(
-                    backgroundSensitivity.coerceIn(0, 100).toFloat(),
-                    { prefs.ocrBackgroundSensitivity().set(it.roundToInt().coerceIn(0, 100)) },
-                    enabled = filtersEnabled,
-                    valueRange = 0f..100f,
-                    steps = 99,
-                )
-                Text(
-                    "0% يعطّل فلتر الخلفية؛ 100% هو أقوى استبعاد ممكن. كل درجة صحيحة من 0 إلى 100 فعّالة.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 10.sp,
-                )
-                Text(
-                    "أقل ثقة OCR مقبولة: $confidenceThreshold%" + if (confidenceThreshold == 0) " · قبول كل النتائج النصية الصالحة" else "",
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 12.sp,
-                )
-                PlanetSlider(
-                    confidenceThreshold.coerceIn(0, 100).toFloat(),
-                    { prefs.ocrConfidenceThreshold().set(it.roundToInt().coerceIn(0, 100)) },
-                    enabled = filtersEnabled,
-                    valueRange = 0f..100f,
-                    steps = 99,
-                )
-                Text(
-                    "0% يقبل كل النتائج ذات النص والهندسة الصالحين؛ 100% يشترط ثقة كاملة. المحركات التي لا تعطي درجة ثقة لا تُرفض بسببها.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 10.sp,
-                )
-            }
-        }
-        // KMK: seven quick taps on this title show or hide the advanced OCR controls.
-        PopupSection("ذاكرة التخزين المؤقت", onSecretTaps = { prefs.ocrAdvancedUnlocked().set(!prefs.ocrAdvancedUnlocked().get()) }) {
+        PopupSection("ذاكرة التخزين المؤقت") {
             Text("الحجم الأقصى: " + cacheMb.toString() + " MB", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             PlanetSlider(cacheMb.coerceIn(64, 1024).toFloat(), { prefs.cacheMaxMb().set(it.roundToInt().coerceIn(64, 1024)) }, valueRange = 64f..1024f, steps = 14)
         }

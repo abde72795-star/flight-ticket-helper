@@ -232,21 +232,7 @@ android {
         }
     }
 
-    ndkVersion = "30.0.16248370"
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/jni/CMakeLists.txt")
-            version = "3.31.5"
-        }
-    }
-    defaultConfig {
-        externalNativeBuild {
-            cmake { arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON") }
-        }
-    }
     sourceSets {
-        getByName("main").java.srcDir("../third_party/PaddleOCR/deploy/ppocr-android/ppocr-sdk/src/main/java")
-        getByName("main").assets.srcDir("src/main/ocrAssets")
         getByName("main").assets.srcDir(bundledTranslationFontsDir)
         getByName("preview").res.srcDirs("src/beta/res")
         getByName("benchmark").res.srcDirs("src/debug/res")
@@ -420,16 +406,6 @@ dependencies {
     // Disk
     implementation(libs.disklrucache)
 
-    // KMK -->
-    // Page translation: on-device OCR runtimes (model weights are downloaded to app-private storage; arm64-v8a only)
-    implementation(libs.mlkit.text.latin)
-    implementation(libs.mlkit.text.chinese)
-    implementation(libs.mlkit.text.japanese)
-    implementation(libs.mlkit.text.korean)
-    implementation("com.google.mlkit:language-id:17.0.6")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
-    implementation("org.opencv:opencv:4.14.0")
-    // KMK <--
     implementation(libs.unifile)
 
     // Preferences

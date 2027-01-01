@@ -44,8 +44,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.presentation.util.Screen
-import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
-import eu.kanade.tachiyomi.ui.reader.translate.OcrScheduleMode
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
 import eu.kanade.tachiyomi.ui.reader.translate.StyleTemplate
 import eu.kanade.tachiyomi.ui.reader.translate.TextStylePreferences
@@ -89,8 +87,6 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
     val source by prefs.sourceLanguage().collectAsState()
     val target by prefs.targetLanguage().collectAsState()
     val engine by prefs.engine().collectAsState()
-    val ocrEngine by prefs.ocrEngine().collectAsState()
-    val ocrScheduleMode by prefs.ocrScheduleMode().collectAsState()
     val popupBackgroundColor by prefs.popupBackgroundColor().collectAsState()
     val popupBackgroundOpacity by prefs.popupBackgroundOpacity().collectAsState()
     val popupBorderColor by prefs.popupBorderColor().collectAsState()
@@ -162,50 +158,19 @@ private fun TranslationPanel(onOpenScreen: (Screen) -> Unit) {
                 }
             }
 
-            val ocrNames = listOf(
-                OcrEngineMode.ASCENT_AUTO.id to "تلقائي · ML Kit ثم PP-OCR عند الحاجة",
-                OcrEngineMode.PADDLE.id to "PP-OCRv6 Tiny · محلي",
-                OcrEngineMode.PADDLE_V6_TINY_QUICK.id to "PP-OCRv6 Tiny Quick · الأسرع",
-                OcrEngineMode.PADDLE_V6_TINY_DETECTOR.id to "PP-OCRv6 Tiny Detector · محلي",
-                OcrEngineMode.PADDLE_V6_SMALL.id to "PP-OCRv6 Small · توازن السرعة والدقة",
-                OcrEngineMode.PADDLE_MANGA_V6.id to "PP-OCRv6 Manga · محلي",
-                OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
-                OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
-                OcrEngineMode.MLKIT.id to "Google ML Kit · محلي",
-                OcrEngineMode.CHROMIUM_LENS.id to "Chromium Lens · صفحة كاملة / Google",
-            )
+            Text("قراءة النص: Chromium + Google Lens", color = Color.White, fontSize = 14.sp)
+            val lensLanguage by prefs.ocrRecognitionLanguage().collectAsState()
             Chooser(
-                label = stringResource(KMR.strings.translate_ocr_engine),
-                current = ocrNames.firstOrNull { it.first == ocrEngine }?.second
-                    ?: ocrNames.first().second,
-                options = ocrNames,
-                onPick = { prefs.ocrEngine().set(it) },
-            )
-            if (ocrEngine == OcrEngineMode.CHROMIUM_LENS.id) {
-                Text(
-                    "يرسل الصفحة كاملة إلى خوادم Google في طلب واحد لاستخراج الفقرات والكلمات وإحداثياتها. يحتاج إنترنت، والواجهة غير رسمية وقد تتغير أو تُقيّد.",
-                    color = Color(0xFFFF6666),
-                    fontSize = 12.sp,
-                )
-            }
-
-            val scheduleNames = listOf(
-                OcrScheduleMode.SEQUENTIAL.id to "النظام المتتابع · القادمتان سريع، الظاهرة دقيقة",
-                OcrScheduleMode.HYBRID_LOOKAHEAD.id to "النظام الهجين · الصفحة الحالية دقيقة + ترجمة استباقية سريعة",
-            )
-            Chooser(
-                label = "نمط تشغيل OCR والترجمة",
-                current = scheduleNames.firstOrNull { it.first == ocrScheduleMode }?.second
-                    ?: scheduleNames.first().second,
-                options = scheduleNames,
-                onPick = { prefs.ocrScheduleMode().set(it) },
+                label = "لغة التلميح إلى Google Lens",
+                current = languageName(lensLanguage),
+                options = listOf(TranslationLanguages.AUTO to autoLabel) + TranslationLanguages.display,
+                onPick = {
+                    prefs.ocrRecognitionLanguage().set(it)
+                    prefs.requestRetranslate()
+                },
             )
             Text(
-                if (ocrScheduleMode == OcrScheduleMode.HYBRID_LOOKAHEAD.id) {
-                    "الصفحة الحالية تُقرأ بالمحرك الدقيق. الصفحات القادمة تُفحص سريعاً في الخلفية، وأي صفحة لا يظهر فيها نص تُعاد قراءتها بالدقيق."
-                } else {
-                    "أول صفحتين من كل فصل تستخدمان القراءة السريعة، وبقية الصفحات تستخدم محرك OCR الدقيق."
-                },
+                "ترسل الصفحة مباشرة إلى Google Lens عبر Chromium. لا يوجد OCR محلي أو مسار رجوع محلي في نسخة VCH.",
                 color = Color.LightGray,
                 fontSize = 12.sp,
             )
