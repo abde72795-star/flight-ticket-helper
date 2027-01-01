@@ -31,10 +31,12 @@ class TranslationBatchPlannerTest {
     }
 
     @Test
-    fun `two short bubbles on a long page are sent at once without waiting for more text`() {
+    fun `two short bubbles from one Lens response share a provider batch in reading order`() {
         val texts = listOf("Run!", "Where are you going?")
-        ProgressiveReading.readyCount(texts, 0, flushPartial = true) shouldBe 2
-        TranslationBatchPlanner.plan(texts).size shouldBe 1
+        val batch = TranslationBatchPlanner.plan(texts).single()
+
+        batch.parts.map { it.text } shouldBe texts
+        batch.parts.map { it.blockIndex } shouldBe listOf(0, 1)
     }
 
     @Test
