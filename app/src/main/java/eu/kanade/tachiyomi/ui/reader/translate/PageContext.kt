@@ -72,6 +72,26 @@ class PageContext(private val maxChapters: Int = MAX_CHAPTERS) {
         return picked.map { ContextLine(it.source, it.translation) }
     }
 
+    // KMK -->
+    /**
+     * Ascent's lead-in (woh.m0): the last lines said just before [texts], from this page and the two before it.
+     * A web translator gets them in the same request, ahead of the page's own text, and their answers are dropped.
+     */
+    @Synchronized
+    fun leadIn(ref: PageRef, texts: List<String>): List<String> {
+        val entries = chapters[ref.chapterId] ?: return emptyList()
+        val own = texts.toSet()
+        val lines = entries
+            .filter { it.index in ref.index - LEAD_PAGES..ref.index && !(it.index == ref.index && it.source in own) }
+            .sortedWith(compareBy<Entry> { it.index }.thenBy { it.sequence })
+            .map { it.source }
+            .takeLast(LEAD_LINES)
+            .toMutableList()
+        while (lines.isNotEmpty() && lines.sumOf { it.length } > LEAD_CHARS) lines.removeAt(0)
+        return lines
+    }
+    // KMK <--
+
     private fun List<Entry>.takeLastBounded(): List<Entry> {
         var total = 0
         val out = ArrayDeque<Entry>()
@@ -94,6 +114,9 @@ class PageContext(private val maxChapters: Int = MAX_CHAPTERS) {
         /** Context a page gets even when its own text is long. */
         const val MIN_EXTRA_CHARS = 200
         const val MAX_CONTEXT_CHARS = 400
+        private const val LEAD_LINES = 3 // KMK
+        private const val LEAD_CHARS = 300 // KMK
+        private const val LEAD_PAGES = 2 // KMK
         private const val MAX_CHAPTERS = 3
         private const val MAX_ENTRIES = 300
 

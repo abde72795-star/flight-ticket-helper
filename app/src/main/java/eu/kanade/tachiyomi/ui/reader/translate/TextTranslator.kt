@@ -17,6 +17,8 @@ class TranslateRequest(
     // KMK -->
     /** Earlier lines of the same chapter, for understanding only; never translated or returned. Online engines ignore it. */
     val context: List<ContextLine> = emptyList(),
+    /** The lines just before [texts], for web translators that read one request as one passage. */
+    val leadIn: List<String> = emptyList(),
     // KMK <--
 )
 
@@ -97,27 +99,31 @@ class TextTranslator(
                     else -> "Google"
                 }
             }
+            // KMK -->
+            val lead = if (engine in READS_ONE_PASSAGE) request.leadIn else emptyList()
+            val sent = lead + request.texts
+            // KMK <--
             val (translated, usedEngine) = try {
                 when (engine) {
                     TranslationEngine.MYMEMORY.id -> {
                         if (request.source == TranslationLanguages.AUTO) {
                             throw PageTranslationException("MyMemory needs a selected source language")
                         }
-                        google.translateMyMemory(request.texts, request.source, request.target)
+                        google.translateMyMemory(sent, request.source, request.target)
                     }
-                    TranslationEngine.YANDEX.id -> google.translateYandex(request.texts, request.source, request.target)
-                    TranslationEngine.REVERSO.id -> google.translateReverso(request.texts, request.source, request.target)
-                    TranslationEngine.MICROSOFT.id -> bing.translate(request.texts, request.source, request.target)
-                    TranslationEngine.DEEPL_WEB.id -> google.translateDeepL(request.texts, request.source, request.target)
-                    TranslationEngine.CAIYUN.id -> caiyun.translate(request.texts, request.source, request.target)
+                    TranslationEngine.YANDEX.id -> google.translateYandex(sent, request.source, request.target)
+                    TranslationEngine.REVERSO.id -> google.translateReverso(sent, request.source, request.target)
+                    TranslationEngine.MICROSOFT.id -> bing.translate(sent, request.source, request.target)
+                    TranslationEngine.DEEPL_WEB.id -> google.translateDeepL(sent, request.source, request.target)
+                    TranslationEngine.CAIYUN.id -> caiyun.translate(sent, request.source, request.target)
                     // These four entries are independent selectors for the supplied website frontends.
                     // Google, Yandex and Bing currently expose the same public web routes already used
                     // by their legacy entries; DeepL site mode uses the website's array-text request.
-                    TranslationEngine.GOOGLE_WEB.id -> google.translate(request.texts, request.source, request.target)
-                    TranslationEngine.YANDEX_WEB.id -> google.translateYandex(request.texts, request.source, request.target)
-                    TranslationEngine.BING_WEB.id -> bing.translate(request.texts, request.source, request.target)
-                    TranslationEngine.DEEPL_SITE_WEB.id -> google.translateDeepLSiteWeb(request.texts, request.source, request.target)
-                    else -> google.translate(request.texts, request.source, request.target)
+                    TranslationEngine.GOOGLE_WEB.id -> google.translate(sent, request.source, request.target)
+                    TranslationEngine.YANDEX_WEB.id -> google.translateYandex(sent, request.source, request.target)
+                    TranslationEngine.BING_WEB.id -> bing.translate(sent, request.source, request.target)
+                    TranslationEngine.DEEPL_SITE_WEB.id -> google.translateDeepLSiteWeb(sent, request.source, request.target)
+                    else -> google.translate(sent, request.source, request.target)
                 } to name
             } catch (e: CancellationException) {
                 throw e
@@ -126,7 +132,7 @@ class TextTranslator(
                     throw PageTranslationException(primary.message ?: "Google translation failed", primary)
                 }
                 try {
-                    google.translate(request.texts, request.source, request.target) to "$name unavailable · Google fallback"
+                    google.translate(sent, request.source, request.target) to "$name unavailable · Google fallback"
                 } catch (fallback: Exception) {
                     if (fallback is CancellationException) throw fallback
                     throw PageTranslationException(
@@ -135,7 +141,7 @@ class TextTranslator(
                     )
                 }
             }
-            return TranslateResult(translated, false, usedEngine)
+            return TranslateResult(translated.drop(lead.size), false, usedEngine) // KMK
         }
         val primary = store.defaultProfile()
             ?: throw PageTranslationException("Add an AI model first (Reader settings > Your AI model)")
@@ -231,4 +237,20 @@ class TextTranslator(
         }
         return TranslateResult(texts, vision, profile.name)
     }
+
+    // KMK -->
+    private companion object {
+        /** Web engines that get the page's texts together, so lines sent ahead of them change how they read. */
+        val READS_ONE_PASSAGE = listOf(
+            TranslationEngine.ONLINE,
+            TranslationEngine.GOOGLE_WEB,
+            TranslationEngine.YANDEX,
+            TranslationEngine.YANDEX_WEB,
+            TranslationEngine.REVERSO,
+            TranslationEngine.DEEPL_WEB,
+            TranslationEngine.DEEPL_SITE_WEB,
+            TranslationEngine.CAIYUN,
+        ).map { it.id }
+    }
+    // KMK <--
 }

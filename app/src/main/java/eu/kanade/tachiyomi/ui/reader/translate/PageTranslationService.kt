@@ -951,7 +951,7 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v18-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1-edge-look-v1-reread-v1-zh-reader-v1-apart-v1"
+        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v18-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1-edge-look-v1-reread-v1-zh-reader-v1-apart-v1-lead-v1"
         val blocksKey = TranslatedPageCache.sha256("$imageHash|$cacheOcrId$blockCacheSuffix")
         // A page can reach the reader from Ascent's quick lookahead pass. Its OCR and translated blocks
         // are still valid for the same image/settings, even when the visible-page OCR level differs.
@@ -2541,8 +2541,11 @@ object PageTranslationService {
                 // Context never delays a page: it is whatever the chapter already holds, none at its start.
                 val pageRef = kotlin.coroutines.coroutineContext[PageRef]
                 val context = pageRef?.let { PageContext.shared.select(it, requestTexts) }.orEmpty()
+                val leadIn = pageRef?.let { PageContext.shared.leadIn(it, requestTexts) }.orEmpty()
                 // KMK <--
-                val first = translator.translate(TranslateRequest(requestTexts, source, target, image, context = context)) // KMK
+                val first = translator.translate(
+                    TranslateRequest(requestTexts, source, target, image, context = context, leadIn = leadIn), // KMK
+                )
                 usedVision = usedVision || first.usedVision
                 if (first.profileName.isNotBlank()) profileName = first.profileName
                 acceptedTexts = List(parts.size) { index -> first.texts.getOrNull(index).orEmpty() }

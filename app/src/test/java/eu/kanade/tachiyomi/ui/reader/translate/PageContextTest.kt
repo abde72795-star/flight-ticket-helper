@@ -89,5 +89,19 @@ class PageContextTest {
         PageContext.looksLikeCredit("Translated by Some Team") shouldBe true
         PageContext.looksLikeCredit("The art of war") shouldBe false
     }
+
+    @Test
+    fun `the lead-in is the last three lines before the text, from near pages only`() {
+        val context = PageContext()
+        context.record(PageRef(1, 0), listOf("far away" to "a"))
+        context.record(PageRef(1, 3), listOf("one" to "1", "two" to "2", "three" to "3", "four" to "4"))
+        context.record(PageRef(1, 5), listOf("later" to "5"))
+        context.leadIn(PageRef(1, 4), listOf("next")) shouldBe listOf("two", "three", "four")
+        context.leadIn(PageRef(1, 3), listOf("four")) shouldBe listOf("one", "two", "three")
+        context.leadIn(PageRef(2, 4), listOf("next")) shouldBe emptyList<String>()
+        // Older lines give way when the three together pass 300 characters.
+        context.record(PageRef(1, 4), listOf("x".repeat(299) to "long"))
+        context.leadIn(PageRef(1, 4), listOf("next")) shouldBe listOf("x".repeat(299))
+    }
     // KMK <--
 }
