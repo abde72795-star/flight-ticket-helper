@@ -147,12 +147,12 @@ jobs:
           # Normalize the inherited source tree before enforcing the formatting gate.
           retry_gradle spotlessApply --console=plain
           retry_gradle spotlessCheck --console=plain
-          retry_gradle :app:compilePreviewKotlin --stacktrace --console=plain
+          retry_gradle :app:compileStandardPreviewKotlin --stacktrace --console=plain
           retry_gradle :app:testReleaseUnitTest --console=plain
           retry_gradle verifySqlDelightMigration --console=plain
           # KMK: free the daemons' memory before packaging the APK.
           ./gradlew --stop
-          retry_gradle assemblePreview --console=plain
+          retry_gradle assembleStandardPreview --console=plain
 
       - name: Verify APK ABI, native runtime and absence of OCR weights
         shell: bash
@@ -161,75 +161,11 @@ jobs:
       - name: Verify isolated VCH application id and signing certificate
         if: github.ref_name == 'experiment/shinpo-vch-chromium-lens'
         shell: bash
-        run: |
-          set -euo pipefail
-          apk_root="app/build/outputs/apk"
-          mapfile -t apks < <(find "$apk_root" -type f -name '*.apk' -path '*/preview/*' -print | sort)
-          if (( ${#apks[@]} == 0 )); then
-            echo "::error::No preview APK found under $apk_root."
-            find "$apk_root" -maxdepth 4 -type f -name '*.apk' -print || true
-            exit 1
-          fi
-          printf 'Preview APK candidates:\n'
-          printf ' - %s\n' "${apks[@]}"
-
-          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          if [[ -n "$sdk_root" && -d "$sdk_root/build-tools" ]]; then
-            build_tools_dir="$(find "$sdk_root/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -n1)"
-            aapt="$build_tools_dir/aapt"
-            apksigner="$build_tools_dir/apksigner"
-          else
-            aapt="$(command -v aapt || true)"
-            apksigner="$(command -v apksigner || true)"
-          fi
-          if [[ -z "${aapt:-}" || ! -x "$aapt" || -z "${apksigner:-}" || ! -x "$apksigner" ]]; then
-            echo "::error::Could not locate executable aapt and apksigner. ANDROID_SDK_ROOT='${ANDROID_SDK_ROOT:-}', ANDROID_HOME='${ANDROID_HOME:-}'."
-            exit 1
-          fi
-
-          expected_package="app.komikku.vch"
-          expected_cert="31e77c066b15db2efe18f3de3f98d529affdc588565ea8560e7d1f2a708a4890"
-          verified_count=0
-          for apk in "${apks[@]}"; do
-            echo "Verifying VCH APK: $apk"
-            if ! badging="$("$aapt" dump badging "$apk" 2>&1)"; then
-              echo "::error::aapt could not read $apk"
-              echo "$badging"
-              exit 1
-            fi
-            package_name="$(sed -nE "s/^package: name='([^']+)'.*/\\1/p" <<< "$badging" | head -n1)"
-            echo "Detected application id: ${package_name:-<missing>}"
-            if [[ "$package_name" != "$expected_package" ]]; then
-              echo "::error::Expected application id $expected_package, got ${package_name:-<missing>} in $apk."
-              echo "$badging"
-              exit 1
-            fi
-
-            if ! signing_report="$("$apksigner" verify --verbose --print-certs "$apk" 2>&1)"; then
-              echo "::error::apksigner verification failed for $apk."
-              echo "$signing_report"
-              exit 1
-            fi
-            cert_line="$(grep -i -m1 'Signer #1 certificate SHA-256 digest:' <<< "$signing_report" || true)"
-            cert="${cert_line##*: }"
-            cert="$(printf '%s' "$cert" | tr -d ':' | tr '[:upper:]' '[:lower:]' | tr -cd '[:xdigit:]')"
-            echo "Detected certificate SHA-256: ${cert:-<missing>}"
-            if [[ ${#cert} -ne 64 || "$cert" != "$expected_cert" ]]; then
-              echo "::error::VCH certificate mismatch for $apk. Expected $expected_cert, got ${cert:-<missing>}."
-              echo "$signing_report"
-              exit 1
-            fi
-            ((verified_count+=1))
-          done
-          if (( verified_count == 0 )); then
-            echo "::error::No APK passed the VCH application identity and signing checks."
-            exit 1
-          fi
-          echo "VCH identity verified for $verified_count APK(s): package=$expected_package, certificate=$expected_cert"
+        run: python3 .github/scripts/verify_vch_apk.py
       - name: Upload preview APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Shinpo-VCH-${{ github.sha }}
-          path: app/build/outputs/apk/**/preview/*.apk
+          path: app/build/outputs/apk/standard/preview/*.apk
           if-no-files-found: error
           retention-days: 7
