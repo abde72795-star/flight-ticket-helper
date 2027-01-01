@@ -1279,7 +1279,7 @@ object PageTranslationService {
                             blocks.forEachIndexed { index, block ->
                                 val centerX = block.box.exactCenterX() / bitmap.width.toFloat()
                                 val centerY = block.box.exactCenterY() / bitmap.height.toFloat()
-                                if ((index !in reusedTitleIndexes || index in earlyIndexes) && translatedTexts[index].isNotBlank() &&
+                                if (index !in reusedTitleIndexes && translatedTexts[index].isNotBlank() &&
                                     TranslationQualityGate.inspect(block.text, translatedTexts[index], target, blockSources[index]).accepted &&
                                     RepeatedTitleMemory.isCandidate(block.text, centerX, centerY)
                                 ) {
@@ -1837,6 +1837,7 @@ object PageTranslationService {
     private const val MAX_BATCH = 8
     private const val MEDIUM_BATCH_DELAY_MS = 180L
     private const val SLOW_BATCH_DELAY_MS = 500L
+    private const val MIN_BAND_PX = 1200 // Minimum context band for cloud vision requests.
     private const val VISION_MAX_SIDE = 1568
     // KMK -->
     private val POINTLESS_AI_RETRY = setOf(

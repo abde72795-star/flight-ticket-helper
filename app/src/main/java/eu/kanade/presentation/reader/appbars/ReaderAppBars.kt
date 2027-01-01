@@ -76,7 +76,6 @@ import androidx.compose.ui.unit.sp
 import eu.kanade.presentation.reader.components.ChapterNavigator
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
-import eu.kanade.tachiyomi.ui.reader.translate.OcrEngineMode
 import eu.kanade.tachiyomi.ui.reader.translate.PageOrder
 import eu.kanade.tachiyomi.ui.reader.translate.PageTranslationService
 import eu.kanade.tachiyomi.ui.reader.translate.TranslationEngine
@@ -608,15 +607,6 @@ private fun TranslationFloatingButton() {
     val translationEnabled by preferences.enabled().collectAsState()
     val status by PageTranslationService.status.collectAsState()
     val retrying by TranslationWindowState.retrying.collectAsState()
-    val ocrEngine by preferences.ocrEngine().collectAsState()
-    var ocrMenuExpanded by remember { mutableStateOf(false) }
-    val ocrEngines = listOf(
-        OcrEngineMode.PADDLE.id to "PP-OCRv6 · محلي",
-        OcrEngineMode.PADDLE_MANGA_V6.id to "PP-OCRv6 Manga · محلي",
-        OcrEngineMode.PADDLE_V5.id to "PP-OCRv5 · محلي",
-        OcrEngineMode.NCNN.id to "Paddle NCNN · محلي",
-        OcrEngineMode.MLKIT.id to "Google ML Kit · محلي",
-    )
     // KMK -->
     // The icon follows the page in front of the reader only: it scans while that page is being translated and turns
     // green when it is done. Pages translated in the background never turn the scanner on.
@@ -642,10 +632,10 @@ private fun TranslationFloatingButton() {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box {
             Box(
-                modifier = Modifier.size(42.dp).pointerInput(ocrEngine) {
+                modifier = Modifier.size(42.dp).pointerInput(translationEnabled) {
                     detectTapGestures(
                         onTap = { TranslationWindowState.expanded.value = true },
-                        onLongPress = { ocrMenuExpanded = true },
+                        onLongPress = { TranslationWindowState.expanded.value = true },
                     )
                 },
                 contentAlignment = Alignment.Center,
@@ -660,25 +650,11 @@ private fun TranslationFloatingButton() {
                             !translationEnabled -> "Translation stopped"
                             completed -> "Translation complete"
                             working -> "يفحص الصفحة ويترجم"
-                            else -> "افتح الإعدادات، أو اضغط مطولاً لعرض النص الأصلي"
+                            else -> "افتح إعدادات الترجمة"
                         },
                         tint = if (working) Color.White else tint,
                         modifier = Modifier.size(17.dp),
                     )
-                }
-                DropdownMenu(
-                    expanded = ocrMenuExpanded,
-                    onDismissRequest = { ocrMenuExpanded = false },
-                ) {
-                    ocrEngines.forEach { (id, name) ->
-                        DropdownMenuItem(
-                            text = { Text(if (id == ocrEngine) "✓ $name" else name) },
-                            onClick = {
-                                preferences.ocrEngine().set(id)
-                                ocrMenuExpanded = false
-                            },
-                        )
-                    }
                 }
             }
         }

@@ -422,6 +422,9 @@ dependencies {
     }
     implementation(libs.image.decoder)
 
+    // Text-only language identification for text already extracted by Chromium Lens; not an OCR engine.
+    implementation("com.google.mlkit:language-id:17.0.6")
+
     // UI libraries
     implementation(libs.material)
     implementation(libs.flexibleAdapter)
