@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the dedicated Shinpo VCH standardPreview APK identity and signature."""
+"""Verify the dedicated Shinpo VCH preview APK identity and signature."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-APK_DIR = Path("app/build/outputs/apk/standard/preview")
+APK_ROOT = Path("app/build/outputs/apk")
 EXPECTED_PACKAGE = "app.komikku.vch"
 EXPECTED_CERT_SHA256 = "31e77c066b15db2efe18f3de3f98d529affdc588565ea8560e7d1f2a708a4890"
 
@@ -62,20 +62,27 @@ def run_tool(command: list[str], description: str) -> str:
 
 
 def main() -> None:
-    if not APK_DIR.is_dir():
-        fail(f"Expected APK output directory does not exist: {APK_DIR}")
+    if not APK_ROOT.is_dir():
+        fail(f"Expected APK output root does not exist: {APK_ROOT}")
 
-    apks = sorted(APK_DIR.glob("*.apk"))
+    # AGP output layout depends on the flavors actually configured in this checkout.
+    # The preview build may be at apk/preview or apk/<flavor>/preview; do not assume
+    # a "standard" flavor directory that is not represented by the Gradle task graph.
+    apks = sorted(
+        path
+        for path in APK_ROOT.rglob("*.apk")
+        if "preview" in path.relative_to(APK_ROOT).parts
+    )
     if not apks:
-        discovered = sorted(Path("app/build/outputs/apk").rglob("*.apk"))
+        discovered = sorted(APK_ROOT.rglob("*.apk"))
         fail(
-            f"No standardPreview APK found in {APK_DIR}.",
-            "APK files found elsewhere:\n" + "\n".join(str(path) for path in discovered),
+            f"No preview APK found under {APK_ROOT}.",
+            "APK files found under the APK root:\n" + "\n".join(str(path) for path in discovered),
         )
 
     aapt = android_tool("aapt")
     apksigner = android_tool("apksigner")
-    print(f"Verifying {len(apks)} standardPreview APK(s).")
+    print(f"Verifying {len(apks)} preview APK(s).")
     print(f"aapt={aapt}")
     print(f"apksigner={apksigner}")
 
@@ -119,7 +126,7 @@ def main() -> None:
         verified += 1
 
     if verified == 0:
-        fail("No standardPreview APK passed the VCH identity checks.")
+        fail("No preview APK passed the VCH identity checks.")
     print(
         f"VCH identity verified for {verified} APK(s): "
         f"package={EXPECTED_PACKAGE}, certificate={EXPECTED_CERT_SHA256}"
