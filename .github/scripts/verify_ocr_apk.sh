@@ -1,7 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SOURCE_ROOT="app/src/main/java"
 APK_ROOT="app/build/outputs/apk"
+
+# Fail the build if a local OCR recogniser or its runtime is reintroduced.
+if grep -R -n -E '^(import[[:space:]]+)(com\.google\.mlkit|ai\.onnxruntime|org\.opencv)' "$SOURCE_ROOT"; then
+  echo "A local OCR runtime import remains in the application source." >&2
+  exit 1
+fi
+if grep -R -n -E 'class[[:space:]]+(MlKitOcrEngine|PaddleOcrEngine|NcnnPaddleOcrEngine|AscentAutoOcrEngine|FallbackOcrEngine)' "$SOURCE_ROOT"; then
+  echo "A local OCR recogniser implementation remains in the application source." >&2
+  exit 1
+fi
+if grep -n -Ei 'mlkit|onnxruntime|opencv|paddleocr|ncnn' app/build.gradle.kts gradle/libs.versions.toml; then
+  echo "A local OCR dependency remains in the Android build." >&2
+  exit 1
+fi
+test -f "$SOURCE_ROOT/eu/kanade/tachiyomi/ui/reader/translate/ChromiumLensOcrEngine.kt"
+
 mapfile -t APKS < <(find "$APK_ROOT" -type f -name '*.apk' -path '*/preview/*' -print | sort)
 if (( ${#APKS[@]} == 0 )); then
   echo "No preview APK was produced under $APK_ROOT" >&2
@@ -34,5 +51,5 @@ for apk in "${APKS[@]}"; do
     exit 1
   fi
 
-  echo "APK checks passed: arm64-only policy respected; no local OCR runtime or models bundled."
+  echo "APK checks passed: Chromium Lens source present; no local OCR runtime or model bundled."
 done

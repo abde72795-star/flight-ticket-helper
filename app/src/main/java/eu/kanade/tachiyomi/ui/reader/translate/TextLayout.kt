@@ -3,12 +3,11 @@ package eu.kanade.tachiyomi.ui.reader.translate
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
-/** Pure helpers of the PaddleOCR pipeline (no Android, no ONNX), so they can be unit tested. */
-object PaddleOcrMath {
+/** Pure text-block layout helpers for geometry returned by Chromium Lens. */
+object TextLayout {
 
-    /** Text-layout utilities for blocks returned by Chromium Lens. */
+    /** Groups and orders text blocks returned by Chromium Lens. */
     /**
      * Groups recognised text lines into speech bubbles / captions: lines that overlap horizontally,
      * follow each other closely and have similar height are joined.
@@ -18,7 +17,7 @@ object PaddleOcrMath {
         joinStacked: Boolean = false, // KMK
         sameSpeechRegion: (TextBlock, TextBlock) -> Boolean? = { _, _ -> true },
     ): List<TextBlock> {
-        // OCR engines may return one box per word or glyph. Reassemble adjacent fragments
+        // Chromium Lens may return one box per word or glyph. Reassemble adjacent fragments
         // on the same horizontal baseline before grouping stacked lines into a dialogue block.
         // KMK: tall CJK columns are read right to left by mergeVerticalColumns; joining them here
         // as a horizontal row would put them left to right.
@@ -167,7 +166,7 @@ object PaddleOcrMath {
         }.sortedByDescending { it.centerX }
     }
 
-    /** Android adapter used by the live OCR pipeline. */
+    /** Combines vertical text blocks from Chromium Lens. */
     fun mergeVerticalColumns(
         blocks: List<TextBlock>,
         sameSpeechRegion: (TextBlock, TextBlock) -> Boolean = { _, _ -> true },
@@ -180,7 +179,7 @@ object PaddleOcrMath {
         if (vertical.isEmpty()) return blocks
         val nonVertical = blocks.filterNot(::isVertical)
 
-        // ML Kit may return several short line fragments for one physical vertical column.
+        // Chromium Lens may return several short line fragments for one physical vertical column.
         // Join those fragments top-to-bottom before considering neighbouring columns.
         val fragmentGroups = ArrayList<MutableList<TextBlock>>()
         for (fragment in vertical.sortedWith(compareBy({ it.box.centerX() }, { it.box.top }))) {

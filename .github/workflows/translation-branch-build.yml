@@ -156,7 +156,7 @@ jobs:
           ./gradlew --stop
           retry_gradle assemblePreview --console=plain
 
-      - name: Verify APK ABI, native runtime and absence of OCR weights
+      - name: Verify Chromium Lens-only APK and absence of local OCR
         shell: bash
         run: bash .github/scripts/verify_ocr_apk.sh
 

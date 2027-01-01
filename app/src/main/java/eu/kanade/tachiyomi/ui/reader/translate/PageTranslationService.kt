@@ -320,7 +320,7 @@ object PageTranslationService {
             val read = try {
                 gate.acquire { -1 }
                 try {
-                    chromiumLensOcr.recognise(input, ocrLanguage).filter { it.text.isNotBlank() }
+                    ocr.recognise(input, ocrLanguage).filter { it.text.isNotBlank() }
                 } finally {
                     gate.release()
                 }
@@ -346,9 +346,9 @@ object PageTranslationService {
             }
             if (inside.isEmpty()) return RegionResult(false, "لم يقرأ Google Lens نصا داخل التحديد")
 
-            val merged = PaddleOcrMath.mergeLines(inside, joinStacked = true, sameSpeechRegion = { _, _ -> true })
-            val parts = PaddleOcrMath.orderBlocks(
-                if (merged.any { isCjk(it.text) }) PaddleOcrMath.mergeVerticalColumns(merged) { _, _ -> true } else merged,
+            val merged = TextLayout.mergeLines(inside, joinStacked = true, sameSpeechRegion = { _, _ -> true })
+            val parts = TextLayout.orderBlocks(
+                if (merged.any { isCjk(it.text) }) TextLayout.mergeVerticalColumns(merged) { _, _ -> true } else merged,
             )
             val area = Rect(parts.first().box)
             parts.forEach { area.union(it.box) }
@@ -744,7 +744,7 @@ object PageTranslationService {
         TranslationBatchPlanner.configure(preferences.batchChars().get()) // KMK: the batch-size slider
         ensureVisiblePage(publishStatus, priority)
         val accurateRetranslate = forceRetranslate && scan == null
-        val cacheOcrId = "${chromiumLensOcr.id}-full-page"
+        val cacheOcrId = "${ocr.id}-full-page"
         val source = preferences.sourceLanguage().get()        val source = preferences.sourceLanguage().get()
         // KMK: an automatic dictionary follows the chosen source language, or Spanish accents are never read.
         val ocrLanguage = preferences.ocrRecognitionLanguage().get().let { if (it == TranslationLanguages.AUTO) source else it }
@@ -773,7 +773,7 @@ object PageTranslationService {
         // Reuse quick/accurate passes of the same engine, never a page produced by a different OCR choice.
         val readyKey = TranslatedPageCache.key(
             imageHash,
-            chromiumLensOcr.id,
+            ocr.id,
             source,
             target,
             "$signature|manual=${manual.hashCode()}",
@@ -798,7 +798,7 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v19-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1"
+        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|chromium-lens-protobuf-v1-text-layout-v1-title-memory-v1"
         val blocksKey = TranslatedPageCache.sha256("$imageHash|$cacheOcrId$blockCacheSuffix")
         // A page can reach the reader from Ascent's quick lookahead pass. Its OCR and translated blocks
         // are still valid for the same image/settings, even when the visible-page OCR level differs.
@@ -951,7 +951,7 @@ object PageTranslationService {
                         report(job, Status.Working(running.value, Status.Stage.OCR)) // KMK
                         val diagnosticStarted = SystemClock.elapsedRealtime()
                         val recognisedLines = try {
-                            chromiumLensOcr.recognise(bitmap, ocrLanguage).filter { it.text.isNotBlank() }
+                            ocr.recognise(bitmap, ocrLanguage).filter { it.text.isNotBlank() }
                         } finally {
                             metrics.mark("read_closed")
                             metrics.read()
@@ -961,7 +961,7 @@ object PageTranslationService {
                         val selectedBlocks = sentenceBlocks
                         if (diagnose) {
                             pageReport = buildString {
-                                append("engine=").append(chromiumLensOcr.id)
+                                append("engine=").append(ocr.id)
                                 append(" lang=").append(ocrLanguage)
                                 append(" mode=full-page ")
                                 append(bitmap.width).append('x').append(bitmap.height)
@@ -1005,7 +1005,7 @@ object PageTranslationService {
                             pageReport += "\n== TRANSLATION INPUT (${blocks.size}) ==\n" +
                                 blocks.mapIndexed { index, block ->
                                     val sourceForBlock = blockSources[index]
-                                    val normalizedText = PaddleOcrMath.normalizeForTranslation(block.text)
+                                    val normalizedText = TextLayout.normalizeForTranslation(block.text)
                                     val requestText = prepareTranslationText(block.text, sourceForBlock)
                                     "[$index] source=$sourceForBlock chars=${requestText.length} " +
                                         "source_repaired=${requestText != normalizedText} " +
@@ -1479,7 +1479,7 @@ object PageTranslationService {
 
     /** One source-text preparation path shared by diagnostics, early reads and final provider requests. */
     private fun prepareTranslationText(text: String, sourceLanguage: String): String =
-        LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(text), sourceLanguage)
+        LatinOcrFixer.fix(TextLayout.normalizeForTranslation(text), sourceLanguage)
 
     private fun describeBlocks(blocks: List<TextBlock>): String = blocks.joinToString("") {
         val confidence = it.confidence?.let { value -> String.format(Locale.US, "%.2f", value) } ?: "-"
@@ -1499,7 +1499,7 @@ object PageTranslationService {
                 append("== PAGE OUTCOME ==\n").append(outcome)
                 append("\nsource=").append(preferences.sourceLanguage().get())
                 append(" ocr_language=").append(preferences.ocrRecognitionLanguage().get())
-                append(" ocr_engine=").append(chromiumLensOcr.id)
+                append(" ocr_engine=").append(ocr.id)
                 append(" mode=full-page")
                 error?.let { append('\n').append(it.stackTraceToString().take(2_000)) }
             },
