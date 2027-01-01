@@ -203,13 +203,10 @@ android {
 
             versionNameSuffix = "${debug.versionNameSuffix}-benchmark-vch"
             // KMK -->
-            signingConfig = signingConfigs.getByName(
-                if (System.getenv("GITHUB_REF_NAME") == "experiment/shinpo-vch-chromium-lens") {
-                    "shinpoVchExperimental"
-                } else {
-                    "kodomoExperimental"
-                },
-            )
+            val useVchSigning = rootProject.providers.gradleProperty("shinpo-vch-signing").orNull == "true"
+            val previewSigningConfig = if (useVchSigning) "shinpoVchExperimental" else "kodomoExperimental"
+            logger.lifecycle("[preview] selected signing config: $previewSigningConfig")
+            signingConfig = signingConfigs.getByName(previewSigningConfig)
             // KMK <--
 
             matchingFallbacks.addAll(commonMatchingFallbacks)
