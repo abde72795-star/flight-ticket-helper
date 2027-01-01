@@ -348,6 +348,29 @@ internal object CaptionRegion {
         return boxes.indices.groupBy(::root).values.map { group -> group.sortedByDescending { boxes[it].left + boxes[it].right } }
     }
 
+    // KMK -->
+
+    /**
+     * Texts of one hand selection that stand apart, each its own group: two boxes stay together only while the
+     * space between them is no more than the smaller of their line thicknesses [lines].
+     */
+    fun apart(boxes: List<PageRenderer.Area>, lines: List<Int>): List<List<Int>> {
+        val parent = IntArray(boxes.size) { it }
+        fun root(i: Int): Int = if (parent[i] == i) i else root(parent[i]).also { parent[i] = it }
+        for (i in boxes.indices) {
+            for (j in i + 1 until boxes.size) {
+                val a = boxes[i]
+                val b = boxes[j]
+                val reach = min(lines[i], lines[j])
+                val across = max(a.left, b.left) - min(a.right, b.right)
+                val down = max(a.top, b.top) - min(a.bottom, b.bottom)
+                if (across <= reach && down <= reach) parent[root(j)] = root(i)
+            }
+        }
+        return boxes.indices.groupBy(::root).values.toList()
+    }
+    // KMK <--
+
     /** Indexes of [boxes] that share a caption, each group in vertical reading order. */
     fun group(boxes: List<PageRenderer.Area>, regions: List<PageRenderer.Area?>): List<List<Int>> {
         val groups = ArrayList<MutableList<Int>>()

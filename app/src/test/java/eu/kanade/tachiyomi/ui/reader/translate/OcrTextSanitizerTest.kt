@@ -80,4 +80,27 @@ class OcrTextSanitizerTest {
         OcrTextSanitizer.clean("READ IT AT EXAMPLE.COM") shouldBe "READ IT AT"
     }
     // KMK <--
+
+    // KMK -->
+    @Test
+    fun crossStrokesAreNotWords() {
+        OcrTextSanitizer.isCrossMarks("井 一") shouldBe true
+        OcrTextSanitizer.isCrossMarks("井水") shouldBe false
+    }
+
+    @Test
+    fun trailingDotsDoNotRejectAShortExclamation() {
+        listOf("啧……", "吃………:\n吃糖…").forEach { text ->
+            OcrPostProcessor.isValidCandidate(text, 10, 10, 200, 90, 1200, 2109, 0.95f, 0.35f) shouldBe true
+        }
+    }
+
+    @Test
+    fun aDoubtfulStrokeIsArtNoise() {
+        OcrPostProcessor.isArtNoise("川", 0.69f) shouldBe true
+        OcrPostProcessor.isArtNoise("i", 0.90f) shouldBe true
+        OcrPostProcessor.isArtNoise("呀…", 0.90f) shouldBe false
+        OcrPostProcessor.isArtNoise("啧……", 0.95f) shouldBe false
+    }
+    // KMK <--
 }

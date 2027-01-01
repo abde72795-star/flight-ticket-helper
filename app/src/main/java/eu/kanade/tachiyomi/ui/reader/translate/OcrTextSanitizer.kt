@@ -67,6 +67,16 @@ internal object OcrTextSanitizer {
         return cleaned.takeIf { value -> value.any(Char::isLetterOrDigit) }.orEmpty()
     }
 
+    // KMK -->
+    private const val CROSS_MARKS = "十井卄廿丨一+×#＋＃|"
+
+    /** Only strokes that hatching, window bars and sparkles are read as; drawn art, unless it sits in a bubble. */
+    fun isCrossMarks(text: String): Boolean {
+        val glyphs = text.filterNot(Char::isWhitespace)
+        return glyphs.isNotEmpty() && glyphs.all { it in CROSS_MARKS }
+    }
+    // KMK <--
+
     fun filter(blocks: List<TextBlock>): List<TextBlock> =
         blocks.mapNotNull { block ->
             clean(block.text).takeIf(String::isNotBlank)?.let { value ->

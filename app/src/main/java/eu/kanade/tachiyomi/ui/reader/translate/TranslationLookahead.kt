@@ -22,6 +22,7 @@ import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.injectLazy
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.min
 
 /**
  * Reads ahead of the reader the way Ascent's PageTranslation.translateAhead does: the next [AHEAD_PAGES] pages,
@@ -131,14 +132,16 @@ class TranslationLookahead(
             OcrScheduleMode.HYBRID_LOOKAHEAD -> true
             OcrScheduleMode.SEQUENTIAL, OcrScheduleMode.FAST_CHAPTER -> target.index < QUICK_PAGES
         }
-        val firstLevel = if (quick) preferences.scoutLevel().get().coerceIn(QUICK_LEVEL, 1) else ACCURATE_LEVEL
+        // KMK: read ahead with the reader's own mode; a stronger pass than asked for only made the pages late.
+        val level = userLevel()
+        val firstLevel = if (quick) min(preferences.scoutLevel().get().coerceIn(QUICK_LEVEL, 1), level) else level
         val first = read(target, firstLevel, final = !quick, quick = quick)
         val key = target.key
 
         // A quick miss is only a scout result. Retry that page accurately, not the whole chapter.
         var last = first // KMK
         if (quick && !first.blank && first.found != true && key !in readStrongly) {
-            val accurate = read(target, ACCURATE_LEVEL, final = true, quick = false)
+            val accurate = read(target, level, final = true, quick = false)
             last = accurate // KMK
             if (accurate.found != null) readStrongly.add(key)
         } else if (!quick && first.found != null) {
@@ -151,6 +154,10 @@ class TranslationLookahead(
         }
         // KMK <--
     }
+
+    // KMK -->
+    private fun userLevel() = preferences.translationSpeed().get().coerceIn(QUICK_LEVEL, MAX_LEVEL)
+    // KMK <--
 
     // KMK --> Failed pages are tried again once the others have been read.
     private suspend fun retryFailed(window: List<Target>, request: Request) {
@@ -170,7 +177,7 @@ class TranslationLookahead(
                 waiting.addLast(target)
                 continue
             }
-            if (read(target, ACCURATE_LEVEL, final = true, quick = false).failed) {
+            if (read(target, userLevel(), final = true, quick = false).failed) { // KMK
                 retries.failed(key)
                 waiting.addLast(target)
             } else {
@@ -256,6 +263,6 @@ class TranslationLookahead(
         const val NEXT_CHAPTER_PAGES = 4
         const val CHAPTER_LOAD_TIMEOUT_MS = 45_000L
         const val QUICK_LEVEL = 0
-        const val ACCURATE_LEVEL = 2
+        const val MAX_LEVEL = 2
     }
 }

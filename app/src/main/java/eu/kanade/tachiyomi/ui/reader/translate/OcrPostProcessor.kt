@@ -3,6 +3,8 @@ package eu.kanade.tachiyomi.ui.reader.translate
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /** Shared validation before any OCR line is merged, translated or rendered. */
@@ -16,7 +18,8 @@ internal object OcrPostProcessor {
         qualityFiltersEnabled: Boolean = true,
     ): List<TextBlock> {
         if (bitmap.width <= 0 || bitmap.height <= 0) return emptyList()
-        return items.filter { item ->
+        // KMK: an engine's box may overshoot the page by a few pixels; the text in it is still there.
+        return items.map { item -> onPage(item, bitmap.width, bitmap.height) }.filter { item ->
             val text = item.text.trim()
             isAcceptedCandidate(
                 text = text,
@@ -35,6 +38,25 @@ internal object OcrPostProcessor {
             )
         }
     }
+
+    // KMK -->
+    private fun onPage(item: TextBlock, width: Int, height: Int): TextBlock {
+        fun Rect.clipped() = Rect(max(left, 0), max(top, 0), min(right, width), min(bottom, height))
+        val box = item.box
+        if (box.left >= 0 && box.top >= 0 && box.right <= width && box.bottom <= height) return item
+        return item.copy(box = box.clipped(), lines = item.lines.map { it.clipped() })
+    }
+
+    /** What drawn art is often read as: one Latin letter or digit, or a doubtful one or two characters. */
+    fun isArtNoise(text: String, confidence: Float?): Boolean {
+        val glyphs = text.filter(Char::isLetterOrDigit)
+        val loneLatin = glyphs.length == 1 && glyphs[0].code < 0x250
+        val doubtful = glyphs.length <= 2 && confidence != null && confidence < SURE_ON_ART
+        return loneLatin || doubtful
+    }
+
+    private const val SURE_ON_ART = 0.8f
+    // KMK <--
 
     /**
      * Applies geometry/confidence and background rules to one OCR result.
@@ -135,7 +157,9 @@ internal object OcrPostProcessor {
             else -> 2
         }
         if (letterLike < minimumLetters) return false
-        if (profile.script != CandidateScript.ARABIC && letters.toFloat() / value.length < 0.5f) return false
+        // KMK: CJK exclamations trail long dots ("啧……"), which say nothing about whether the letters are real.
+        val counted = if (profile.script == CandidateScript.CJK) value.count(Char::isLetterOrDigit) else value.length
+        if (profile.script != CandidateScript.ARABIC && letters.toFloat() / counted < 0.5f) return false
         // Use the shorter page dimension so long webtoon canvases do not reject valid text.
         val minTextHeight = maxOf(3f, minOf(pageWidth, pageHeight) * 0.0045f)
         if (height < minTextHeight) return false

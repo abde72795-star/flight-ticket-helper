@@ -13,6 +13,15 @@ internal object ProgressiveReading {
     private const val UNIFORM_SPREAD = 40
 
     /**
+     * Two readings of one text often differ only in dots, commas or spaces ("呀…" and "呀……"). Those keep the
+     * translation already drawn instead of asking again and drawing the page twice.
+     */
+    fun sameWords(first: String, second: String): Boolean {
+        val words = first.filter(Char::isLetterOrDigit)
+        return if (words.isEmpty()) first == second else words == second.filter(Char::isLetterOrDigit)
+    }
+
+    /**
      * A text ending above this row cannot gain lines from the part not read yet, which starts at [readDownTo].
      * The margin is two typical lines, so the last lines read never start a bubble that is still growing.
      * A [cleanCut] crosses no lettering, so one line is margin enough.

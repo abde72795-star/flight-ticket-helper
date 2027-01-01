@@ -57,5 +57,12 @@ class ProgressiveReadingTest {
         white[50] = 0
         ProgressiveReading.uniform(white, 0, 100) shouldBe false
     }
+
+    @Test
+    fun `punctuation alone does not make a different text`() {
+        ProgressiveReading.sameWords("呀……", "呀…") shouldBe true
+        ProgressiveReading.sameWords("呀…", "啊…") shouldBe false
+        ProgressiveReading.sameWords("…", "……") shouldBe false
+    }
 }
 // KMK <--

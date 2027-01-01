@@ -112,5 +112,36 @@ class CaptionRegionTest {
     fun `a lone column is widened inside the page`() {
         PageRenderer.widen(PageRenderer.Area(0, 0, 40, 400), 800) shouldBe PageRenderer.Area(0, 0, 120, 400)
     }
+
+    @Test
+    fun `two banners in one circle stay two texts`() {
+        val boxes = listOf(PageRenderer.Area(847, 1626, 907, 1927), PageRenderer.Area(991, 1826, 1099, 2119))
+
+        CaptionRegion.apart(boxes, listOf(60, 108)) shouldBe listOf(listOf(0), listOf(1))
+    }
+
+    @Test
+    fun `lines of one paragraph stay one text`() {
+        val boxes = listOf(PageRenderer.Area(100, 100, 400, 140), PageRenderer.Area(120, 160, 380, 200))
+
+        CaptionRegion.apart(boxes, listOf(40, 40)) shouldBe listOf(listOf(0, 1))
+    }
+
+    @Test
+    fun `a room leaking above a bubble is centred on the original text`() {
+        val box = PageRenderer.Area(340, 1040, 660, 1120)
+
+        val room = PageRenderer.centred(PageRenderer.Area(20, 600, 1060, 1180), box)
+
+        room shouldBe PageRenderer.Area(244, 980, 756, 1180)
+    }
+
+    @Test
+    fun `a bubble centred on its text keeps its room`() {
+        val box = PageRenderer.Area(300, 300, 700, 400)
+        val bubble = PageRenderer.Area(250, 260, 750, 440)
+
+        PageRenderer.centred(bubble, box) shouldBe bubble
+    }
 }
 // KMK <--

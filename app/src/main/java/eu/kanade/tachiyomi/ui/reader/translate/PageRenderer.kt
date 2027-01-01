@@ -51,7 +51,7 @@ object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
     // KMK -->
-    const val VERSION = 40 // Pages are read again, with the look past the edge of balloons and captions.
+    const val VERSION = 41 // Pages are drawn again, with touching ovals and separate selected texts kept apart.
     // KMK <--
 
     private const val PADDING_PX = 4
@@ -91,6 +91,8 @@ object PageRenderer {
         analysedPage: CaptionRegion.Page? = null,
         // KMK: (reading order, where and how large the block's translation went), for the diagnostics report
         onLayout: (Int, String) -> Unit = { _, _ -> },
+        // KMK: the places of every text on the page, so one drawn before its neighbour keeps off the neighbour's.
+        neighbours: List<Rect> = emptyList(),
     ): Bitmap {
         val out = if (source.isMutable && source.config == Bitmap.Config.ARGB_8888) {
             source
@@ -141,9 +143,12 @@ object PageRenderer {
         // Two texts found in one bubble must not both take the whole of it.
         // The room comes from the cleaned bubble around the text, never from the shape of the OCR lines.
         val page = if (written.isEmpty()) null else analysedPage?.takeIf { it.matches(out) } ?: CaptionRegion.page(out)
+        // KMK: two texts in one outline share its room, also when the other is not drawn in this pass.
+        val others = neighbours.filter { other -> written.none { Rect.intersects(it.block.box, other) } }
+            .map { it.toArea() }
         val separated = separateAreas(
-            written.map { room(page!!, it.area.toArea(), it.background, it.block.verticalSource, out.width) },
-            written.map { it.block.box.toArea() },
+            written.map { room(page!!, it.area.toArea(), it.background, it.block.verticalSource, out.width) } + others,
+            written.map { it.block.box.toArea() } + others,
         )
         val textAreas = written.indices.associate {
             written[it] to Rect(separated[it].left, separated[it].top, separated[it].right, separated[it].bottom)
@@ -708,9 +713,26 @@ object PageRenderer {
             val y = ((found.bottom - found.top) * BUBBLE_MARGIN / 2).roundToInt()
             val inner = Area(found.left + x, found.top + y, found.right - x, found.bottom - y)
             val enough = (inner.right - inner.left) >= (box.right - box.left) * 0.7f
-            if (enough) return inner
+            if (enough) return centred(inner, box)
         }
         return if (vertical) widen(box, pageWidth) else box
+    }
+
+    /**
+     * The part of [room] centred on the original text [box]. A bubble painted like the page around it lets the
+     * measured room leak past a thin outline; centred and bounded by the text's own size, the translation stays
+     * where the original was instead of moving above or beside its bubble.
+     */
+    internal fun centred(room: Area, box: Area): Area {
+        val width = box.right - box.left
+        val height = box.bottom - box.top
+        val x = (box.left + box.right) / 2
+        val y = (box.top + box.bottom) / 2
+        val halfWidth = min(min(x - room.left, room.right - x), max(width * 8, height * 15 / 2) / 10)
+        val halfHeight = min(min(y - room.top, room.bottom - y), max(height * 5 / 4, width / 2))
+        val wide = max(halfWidth, width / 2)
+        val tall = max(halfHeight, height / 2)
+        return Area(x - wide, y - tall, x + wide, y + tall)
     }
 
     /** Without a caption around it, a narrow column is widened about its centre. */

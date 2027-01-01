@@ -422,6 +422,8 @@ object PaddleOcrMath {
                     group.all { existing -> sameSpeechRegion(existing, line) } ||
                         (joinStacked && group.any { existing -> isStackedLine(existing, line) })
                     ) &&
+                    // KMK: two ovals drawn into each other are one outline but two texts.
+                    group.any { existing -> sharesColumn(existing, line) } &&
                     group.none { existing -> sameHorizontalRow(existing, line) } &&
                     belongsWithinSpeechGroup(group, line)
             }
@@ -469,7 +471,8 @@ object PaddleOcrMath {
                 // KMK: a title's characters set wide apart on art find no shared balloon.
                 row.all { existing -> sameSpeechRegion(existing, line) || isSpacedLettering(existing, line) } &&
                     row.any { existing ->
-                        sameHorizontalRow(existing, line) && canJoinHorizontalFragments(existing, line)
+                        sameHorizontalRow(existing, line) && canJoinHorizontalFragments(existing, line) &&
+                            !areSeparateLines(existing, line) // KMK
                     }
             }
             if (target == null) rows.add(mutableListOf(line)) else target.add(line)
@@ -502,6 +505,41 @@ object PaddleOcrMath {
     }
 
     // KMK -->
+    /** Lines of one paragraph stand over one another; lines of two texts set side by side do not. */
+    private fun sharesColumn(first: TextBlock, second: TextBlock): Boolean =
+        sharesColumn(first.box.left, first.box.right, second.box.left, second.box.right)
+
+    fun sharesColumn(firstLeft: Int, firstRight: Int, secondLeft: Int, secondRight: Int): Boolean {
+        val overlap = min(firstRight, secondRight) - max(firstLeft, secondLeft)
+        return overlap * 10 >= min(firstRight - firstLeft, secondRight - secondLeft) * 3
+    }
+
+    /**
+     * Two whole lines, not two pieces of one: each has several words and they sit at different heights,
+     * as the neighbouring lines of two joined balloons do.
+     */
+    private fun areSeparateLines(first: TextBlock, second: TextBlock): Boolean = areSeparateLines(
+        first.text,
+        first.box.centerY(),
+        first.box.height(),
+        second.text,
+        second.box.centerY(),
+        second.box.height(),
+    )
+
+    fun areSeparateLines(
+        first: String,
+        firstCenter: Int,
+        firstHeight: Int,
+        second: String,
+        secondCenter: Int,
+        secondHeight: Int,
+    ): Boolean {
+        fun words(text: String) = text.trim().split(' ').count { word -> word.any(Char::isLetter) }
+        return words(first) >= 3 && words(second) >= 3 &&
+            abs(firstCenter - secondCenter) * 2 > min(firstHeight, secondHeight)
+    }
+
     private fun isSpacedLettering(first: TextBlock, second: TextBlock): Boolean =
         isSpacedPair(first.text, first.box.height(), second.text, second.box.height())
 

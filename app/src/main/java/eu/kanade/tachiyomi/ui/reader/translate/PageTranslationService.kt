@@ -370,48 +370,27 @@ object PageTranslationService {
             val parts = PaddleOcrMath.orderBlocks(
                 if (merged.any { isCjk(it.text) }) PaddleOcrMath.mergeVerticalColumns(merged) { _, _ -> true } else merged,
             )
-            val area = Rect(parts.first().box)
-            parts.forEach { area.union(it.box) }
-            // Back to page pixels: undo the enlargement, then the offset of the patch.
-            val box = Rect(
-                (area.left / scale).toInt() + originX,
-                (area.top / scale).toInt() + originY,
-                (area.right / scale).toInt() + originX,
-                (area.bottom / scale).toInt() + originY,
+            // KMK -->
+            // One circle may hold two texts (two banners side by side); each is translated and drawn in its own place.
+            val groups = CaptionRegion.apart(
+                parts.map { PageRenderer.Area(it.box.left, it.box.top, it.box.right, it.box.bottom) },
+                parts.map { part -> part.lineBoxes().minOf { min(it.width(), it.height()) } },
             )
-            val cjk = parts.all { isCjk(it.text) }
-            val text = parts.joinToString(if (cjk) "" else " ") { it.text.replace("\n", " ") }
-            val imageHash = TranslatedPageCache.sha256(bytes)
-            val (_, blockAngle, cropOutline) = mergedGeometry(parts)
-            val pageOutline = cropOutline.mapIndexed { index, value ->
-                value / scale + if (index % 2 == 0) originX.toFloat() else originY.toFloat()
+            val blocks = groups.map { group ->
+                selectionBlock(group.map { parts[it] }, scale, originX, originY)
             }
-            val block = TextBlock(
-                box = box,
-                text = text,
-                verticalSource = parts.any { it.verticalSource },
-                angle = blockAngle,
-                corners = pageOutline,
-                // KMK -->
-                lines = parts.flatMap { it.lineBoxes() }.map {
-                    Rect(
-                        (it.left / scale).toInt() + originX,
-                        (it.top / scale).toInt() + originY,
-                        (it.right / scale).toInt() + originX,
-                        (it.bottom / scale).toInt() + originY,
-                    )
-                },
-                // KMK <--
-            )
+            // KMK <--
+            val imageHash = TranslatedPageCache.sha256(bytes)
 
             report(manualJob, Status.Working(running.value, Status.Stage.TRANSLATING)) // KMK
-            val textToTranslate = LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(text), source)
+            val textsToTranslate = blocks.map {
+                LatinOcrFixer.fix(PaddleOcrMath.normalizeForTranslation(it.text), source)
+            }
             val wantsVision = preferences.engine().get() == TranslationEngine.AI.id &&
                 preferences.visionEnabled().get()
             val translated = if (!wantsVision) {
                 // Text-only providers need no image copy at all.
-                translateAll(bitmap, listOf(block), listOf(textToTranslate), source, target)
-                    .texts.firstOrNull().orEmpty()
+                translateAll(bitmap, blocks, textsToTranslate, source, target).texts
             } else {
                 // Vision providers receive only this selected crop, never an unrelated page strip.
                 val visionPadX = (width * 0.08f).toInt()
@@ -432,48 +411,49 @@ object PageTranslationService {
                     Matrix().apply { setScale(visionScale, visionScale) },
                     true,
                 )
-                val visionBlock = block.copy(
-                    box = Rect(
-                        ((block.box.left - visionLeft) * visionScale).toInt(),
-                        ((block.box.top - visionTop) * visionScale).toInt(),
-                        ((block.box.right - visionLeft) * visionScale).toInt(),
-                        ((block.box.bottom - visionTop) * visionScale).toInt(),
-                    ),
-                    corners = block.corners.mapIndexed { index, value ->
-                        (value - if (index % 2 == 0) visionLeft.toFloat() else visionTop.toFloat()) * visionScale
-                    },
-                )
+                val visionBlocks = blocks.map { block ->
+                    block.copy(
+                        box = Rect(
+                            ((block.box.left - visionLeft) * visionScale).toInt(),
+                            ((block.box.top - visionTop) * visionScale).toInt(),
+                            ((block.box.right - visionLeft) * visionScale).toInt(),
+                            ((block.box.bottom - visionTop) * visionScale).toInt(),
+                        ),
+                        corners = block.corners.mapIndexed { index, value ->
+                            (value - if (index % 2 == 0) visionLeft.toFloat() else visionTop.toFloat()) * visionScale
+                        },
+                    )
+                }
                 try {
-                    translateAll(
-                        visionBitmap,
-                        listOf(visionBlock),
-                        listOf(textToTranslate),
-                        source,
-                        target,
-                    ).texts.firstOrNull().orEmpty()
+                    translateAll(visionBitmap, visionBlocks, textsToTranslate, source, target).texts
                 } finally {
                     visionBitmap.recycle()
                 }
             }
-            if (translated.isBlank()) return RegionResult(false, "المترجم أعاد ردا فارغا")
+            if (translated.all { it.isBlank() }) return RegionResult(false, "المترجم أعاد ردا فارغا")
 
             // Serialize read/replace/write so two quick manual selections cannot overwrite each other.
             manualCacheLock.withLock {
-                val kept = manualBlocks(imageHash, target).filterNot {
-                    Rect.intersects(Rect(it.left, it.top, it.right, it.bottom), box)
+                val kept = manualBlocks(imageHash, target).filterNot { saved ->
+                    val old = Rect(saved.left, saved.top, saved.right, saved.bottom)
+                    blocks.any { Rect.intersects(old, it.box) }
                 }
-                val stored = StoredBlock(
-                    box.left, box.top, box.right, box.bottom, text, translated,
-                    "${imageHash.take(16)}:manual:${box.left}:${box.top}",
-                    10_000 + kept.size,
-                    block.verticalSource,
-                    block.angle,
-                    block.corners,
-                    stored(block.lines),
-                )
+                val added = blocks.mapIndexedNotNull { index, block ->
+                    val answer = translated.getOrNull(index).orEmpty()
+                    if (answer.isBlank()) return@mapIndexedNotNull null
+                    StoredBlock(
+                        block.box.left, block.box.top, block.box.right, block.box.bottom, block.text, answer,
+                        "${imageHash.take(16)}:manual:${block.box.left}:${block.box.top}",
+                        10_000 + kept.size + index,
+                        block.verticalSource,
+                        block.angle,
+                        block.corners,
+                        stored(block.lines),
+                    )
+                }
                 manualCache.put(
                     manualKey(imageHash, target),
-                    json.encodeToString(kept + stored).toByteArray(Charsets.UTF_8),
+                    json.encodeToString(kept + added).toByteArray(Charsets.UTF_8),
                 )
             }
             // The selected text is translated and cached. The caller asks the normal page pipeline
@@ -485,6 +465,32 @@ object PageTranslationService {
             bitmap.recycle()
         }
     }
+
+    // KMK -->
+    /** One block for the lines of one hand-selected text, mapped from the enlarged patch back to page pixels. */
+    private fun selectionBlock(parts: List<TextBlock>, scale: Float, originX: Int, originY: Int): TextBlock {
+        fun page(rect: Rect) = Rect(
+            (rect.left / scale).toInt() + originX,
+            (rect.top / scale).toInt() + originY,
+            (rect.right / scale).toInt() + originX,
+            (rect.bottom / scale).toInt() + originY,
+        )
+        val area = Rect(parts.first().box)
+        parts.forEach { area.union(it.box) }
+        val cjk = parts.all { isCjk(it.text) }
+        val (_, angle, cropOutline) = mergedGeometry(parts)
+        return TextBlock(
+            box = page(area),
+            text = parts.joinToString(if (cjk) "" else " ") { it.text.replace("\n", " ") },
+            verticalSource = parts.any { it.verticalSource },
+            angle = angle,
+            corners = cropOutline.mapIndexed { index, value ->
+                value / scale + if (index % 2 == 0) originX.toFloat() else originY.toFloat()
+            },
+            lines = parts.flatMap { it.lineBoxes() }.map(::page),
+        )
+    }
+    // KMK <--
 
     /** Forgets drawn pages and rebuilt art, so every way is timed on real work again. */
     fun clearRestorations() {
@@ -945,7 +951,7 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v18-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1-edge-look-v1-reread-v1-zh-reader-v1"
+        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|ocr-layout-v18-slice-streaming-sanitized-v2-deskewed-region-ocr-v1-tight-columns-unified-text-region-consensus-v3-title-memory-v1-edge-look-v1-reread-v1-zh-reader-v1-apart-v1"
         val blocksKey = TranslatedPageCache.sha256("$imageHash|$cacheOcrId$blockCacheSuffix")
         // A page can reach the reader from Ascent's quick lookahead pass. Its OCR and translated blocks
         // are still valid for the same image/settings, even when the visible-page OCR level differs.
@@ -1092,7 +1098,7 @@ object PageTranslationService {
                                     renderBlocksInto(early, saved, style, target, imageHash, priority, ready, publishStatus)
                                     ensureVisiblePage(publishStatus, priority)
                                     metrics.mark("saved_drawn")
-                                    onPartialImage(encode(early))
+                                    onPartialImage(encode(early, preview = true))
                                 } finally {
                                     early.recycle()
                                 }
@@ -1448,11 +1454,15 @@ object PageTranslationService {
                         // KMK --> Early translations are kept. Their drawing is kept too when the full reading agrees
                         // with every one of them; otherwise the page is drawn again from the untouched original.
                         val earlyIndexes = HashSet<Int>()
+                        // Bubbles the reader already saw translated in a drawing that cannot be kept: no preview
+                        // is sent until they are drawn again, or they would turn back into the original.
+                        var shownEarly = emptyList<String>()
                         if (early.texts.isNotEmpty()) {
                             val matches = RetranslateScope.match(blocks.map { it.box.toScopeBox() }, early.boxes())
                             matches.forEachIndexed { index, earlyIndex ->
                                 val saved = early.texts.getOrNull(earlyIndex) ?: return@forEachIndexed
-                                if (saved.original != blocks[index].text) return@forEachIndexed
+                                val sameText = ProgressiveReading.sameWords(saved.original, blocks[index].text)
+                                if (!sameText) return@forEachIndexed
                                 translatedTexts[index] = saved.translated
                                 reusedTitleIndexes.add(index)
                                 earlyIndexes.add(index)
@@ -1465,6 +1475,8 @@ object PageTranslationService {
                                 surface = drawing
                                 earlyIndexes.forEach { renderedBlockIds += blocks[it].id }
                                 if (early.renderFailed) renderSuccessful = false
+                            } else if (drawing != null) {
+                                shownEarly = blocks.indices.filter { matches[it] >= 0 }.map { blocks[it].id }
                             }
                         }
                         val page = surface ?: bitmap
@@ -1506,14 +1518,15 @@ object PageTranslationService {
                                     priority = priority,
                                     analysedPage = analysedPage,
                                     publishStatus = publishStatus,
+                                    neighbours = blocks.map { it.box }, // KMK
                                 )
                                 renderSuccessful = restored && renderSuccessful
                                 renderedBlockIds += reusedBlocks.map { it.id }
                                 ensureVisiblePage(publishStatus, priority)
                                 // A retranslate keeps the old page on screen until the new one is complete.
-                                if (publishStatus && !accurateRetranslate) {
+                                if (publishStatus && !accurateRetranslate && renderedBlockIds.containsAll(shownEarly)) {
                                     metrics.drawn()
-                                    onPartialImage(encode(page))
+                                    onPartialImage(encode(page, preview = true))
                                 }
                             }
                         }
@@ -1609,13 +1622,14 @@ object PageTranslationService {
                                                 priority = priority,
                                                 analysedPage = analysedPage,
                                                 publishStatus = publishStatus,
+                                                neighbours = blocks.map { it.box }, // KMK
                                             )
                                             if (!restored) renderSuccessful = false
                                             renderedBlockIds += partialBlocks.map { it.id }
                                             ensureVisiblePage(publishStatus, priority)
-                                            if (!accurateRetranslate) {
+                                            if (!accurateRetranslate && renderedBlockIds.containsAll(shownEarly)) {
                                                 metrics.drawn()
-                                                onPartialImage(encode(page))
+                                                onPartialImage(encode(page, preview = true))
                                             }
                                         }
                                     }
@@ -1706,6 +1720,7 @@ object PageTranslationService {
                             analysedPage = analysedPage,
                             publishStatus = publishStatus,
                             metrics = metrics, // KMK
+                            neighbours = translatedBlocks.map { it.box }, // KMK
                         ) && renderSuccessful
                     }
                     ensureVisiblePage(publishStatus, priority)
@@ -1750,6 +1765,7 @@ object PageTranslationService {
         analysedPage: CaptionRegion.Page?,
         publishStatus: Boolean,
         metrics: PageMetrics? = null, // KMK
+        neighbours: List<Rect> = emptyList(), // KMK
     ): Boolean {
         if (blocks.isEmpty()) return true
         ensureVisiblePage(publishStatus, priority)
@@ -1775,6 +1791,7 @@ object PageTranslationService {
                 },
                 onModelFailed = { modelFailed = true },
                 onLayout = { order, note -> metrics?.layout(order, note) }, // KMK
+                neighbours = neighbours, // KMK
             )
             metrics?.rendered(SystemClock.elapsedRealtime() - renderStarted) // KMK
             return !modelFailed
@@ -2159,6 +2176,14 @@ object PageTranslationService {
     /** Applies the shared quality heuristics to grouped texts. */
     private fun selectBlocks(bitmap: Bitmap, grouped: List<TextBlock>): List<TextBlock> =
         OcrTextSanitizer.filter(joinCaptionColumns(bitmap, joinTightColumns(dropRepeated(filterOcr(bitmap, grouped)))))
+            // KMK: strokes on art are often read as letters; in a bubble (one flat colour around) they are kept.
+            .filterNot { block ->
+                (
+                    OcrTextSanitizer.isCrossMarks(block.text) ||
+                        OcrPostProcessor.isArtNoise(block.text, block.confidence)
+                    ) &&
+                    !TextEraser.isFlat(bitmap, block.box, PageRenderer.sampleBackground(bitmap, block.box))
+            }
 
     /**
      * Translates and draws full batches from the part of the page already read, while OCR reads the rest.
@@ -2204,7 +2229,9 @@ object PageTranslationService {
 
                 while (true) {
                     val waiting = settled.filter { block ->
-                        RetranslateScope.match(listOf(block.box.toScopeBox()), early.boxes()).single() < 0
+                        // A text that has grown since it was drawn would be drawn over itself; the pass after
+                        // reading redraws it from the untouched page.
+                        early.boxes().none { it.overlap(block.box.toScopeBox()) > 0 }
                     }
                     val assignments = TranslationLanguageGate.assign(
                         blocks = waiting,
@@ -2272,6 +2299,7 @@ object PageTranslationService {
                                 priority = priority,
                                 analysedPage = analysed,
                                 publishStatus = true,
+                                neighbours = settled.map { it.box }, // KMK
                             )
                             if (!restored) early.renderFailed = true
                             translatedBlocks.forEachIndexed { index, block ->
@@ -2284,7 +2312,7 @@ object PageTranslationService {
                             newlyRendered += translatedBlocks.size
                             ensureVisiblePage(true, priority)
                             metrics.drawn()
-                            onPartialImage(encode(surface))
+                            onPartialImage(encode(surface, preview = true))
                         }
                     }
                     early.batches += outcome.batches
@@ -3364,16 +3392,17 @@ object PageTranslationService {
     }
     // KMK <--
 
-    private fun encode(bitmap: Bitmap): ByteArray {
+    private fun encode(bitmap: Bitmap, preview: Boolean = false): ByteArray { // KMK
         val out = ByteArrayOutputStream(bitmap.byteCount / 8)
         // KMK -->
         // Lossless for normal pages: JPEG's colour subsampling blurred coloured lettering and made it look faded.
         // Very large pages keep high-quality JPEG, which is far faster and has no size limit.
-        val lossless = bitmap.width.toLong() * bitmap.height <= LOSSLESS_MAX_PIXELS
+        // A preview is replaced within seconds; a PNG of a long strip costs far longer than drawing its bubbles.
+        val lossless = !preview && bitmap.width.toLong() * bitmap.height <= LOSSLESS_MAX_PIXELS
         val ok = if (lossless) {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         } else {
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 98, out)
+            bitmap.compress(Bitmap.CompressFormat.JPEG, if (preview) PREVIEW_QUALITY else 98, out)
         }
         // KMK <--
         if (!ok) throw PageTranslationException("Could not encode the translated page")
@@ -3381,6 +3410,7 @@ object PageTranslationService {
     }
 
     private const val LOSSLESS_MAX_PIXELS = 12_000_000L // KMK
+    private const val PREVIEW_QUALITY = 92 // KMK
 
     private const val OCR_LEVEL_FAST = 0 // KMK
     private val CLOSER_LOOK_MS = longArrayOf(0L, 1_500L, 2_500L) // KMK: balanced and careful, per page

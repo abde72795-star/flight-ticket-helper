@@ -477,4 +477,19 @@ class PaddleOcrMathTest {
             listOf("Readable" to 0.90f, "Unknown" to null),
         ) shouldBe 0.90f
     }
+
+    // KMK -->
+    @Test
+    fun lettersOfTwoOvalsSideBySideShareNoColumn() {
+        PaddleOcrMath.sharesColumn(63, 587, 620, 1020) shouldBe false
+        PaddleOcrMath.sharesColumn(100, 500, 150, 450) shouldBe true
+    }
+
+    @Test
+    fun twoSentencesOnStaggeredRowsAreSeparateLines() {
+        val first = "SLIGHTLY MORE TROUBLESOME"
+        PaddleOcrMath.areSeparateLines(first, 1170, 28, "NINJA'S IMMEDIATE BRAIN", 1148, 28) shouldBe true
+        PaddleOcrMath.areSeparateLines("HAS ALREADY", 1170, 28, "CROSSED", 1148, 28) shouldBe false
+    }
+    // KMK <--
 }
