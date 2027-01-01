@@ -21,19 +21,12 @@ class TranslationPreferences(
     fun sourceLanguage() = preferenceStore.getString("pref_page_translation_source", TranslationLanguages.AUTO)
 
     /**
-     * OCR recognition dictionary language, independent from the translation source language.
-     * AUTO uses the engine's default multilingual dictionary; engines with script-union OCR ignore it.
+     * Optional language hint sent to Google Lens. AUTO lets Lens detect the page language.
      */
     fun ocrRecognitionLanguage() = preferenceStore.getString("pref_page_translation_ocr_language", TranslationLanguages.AUTO)
 
     /** One of [TranslationEngine.id]: the AI model of the user, or the free online engine. */
     fun engine() = preferenceStore.getString("pref_page_translation_engine", TranslationEngine.AI.id)
-
-    /** OCR selection defaults to the Ascent-informed automatic ML Kit + missed-region PP-OCR route. */
-    fun ocrEngine() = preferenceStore.getString("pref_page_translation_ocr_engine", OcrEngineMode.CHROMIUM_LENS.id)
-
-    /** Selects how accurate visible-page OCR and quick background lookahead cooperate. */
-    fun ocrScheduleMode() = preferenceStore.getString("pref_page_translation_ocr_schedule_mode", OcrScheduleMode.SEQUENTIAL.id)
 
     fun targetLanguage() = preferenceStore.getString("pref_page_translation_target", "ar")
 
@@ -43,9 +36,6 @@ class TranslationPreferences(
     /** Free text instructions written by the user, sent with every request. */
     fun customStyle() = preferenceStore.getString("pref_page_translation_custom_style", "")
 
-    /** 0 disables background filtering; 100 applies its strongest exclusion. */
-    fun ocrBackgroundSensitivity() = preferenceStore.getInt("pref_page_translation_ocr_background_sensitivity", 0)
-
     /** Translation language scope: 1=primary, 2=primary+one, 3=primary+two. */
     fun translationLanguageStage() = preferenceStore.getInt("pref_page_translation_language_stage", 1)
 
@@ -54,17 +44,6 @@ class TranslationPreferences(
 
     /** Optional manual third language; AUTO chooses the next most prevalent detected language. */
     fun translationTertiaryLanguage() = preferenceStore.getString("pref_page_translation_language_tertiary", TranslationLanguages.AUTO)
-
-    /** Minimum OCR confidence (0..100%); 0 accepts every scored candidate that passes text/geometry checks. */
-    fun ocrConfidenceThreshold() = preferenceStore.getInt("pref_page_translation_ocr_confidence_threshold", 0)
-
-    // KMK -->
-    // Second look at the Japanese, Korean and Chinese lines ML Kit is unsure of, with PP-OCR (balanced level and up).
-    fun ocrCloserLook() = preferenceStore.getBoolean("pref_page_translation_ocr_closer_look", true)
-    // KMK <--
-
-    /** When off, background and confidence filters are bypassed; text validity and geometry checks remain. */
-    fun ocrQualityFiltersEnabled() = preferenceStore.getBoolean("pref_page_translation_ocr_quality_filters_enabled", true)
 
     /** Sends the page image to a vision capable model as context. Separate from plain text translation. */
     fun visionEnabled() = preferenceStore.getBoolean("pref_page_translation_vision", false)
@@ -79,18 +58,10 @@ class TranslationPreferences(
     fun batchChars() = preferenceStore.getInt("pref_page_translation_batch_chars", TranslationBatchPlanner.MAX_CHARS)
     // KMK <--
     // KMK -->
-    /** Shows the advanced OCR controls; off by default, switched by a hidden gesture in the power settings. */
-    fun ocrAdvancedUnlocked() = preferenceStore.getBoolean(Preference.appStateKey("page_translation_ocr_advanced_unlocked"), false)
-    /** Copies what OCR actually read on the visible page, before any grouping. */
+    /** Copies the text and geometry returned by Google Lens for the visible page. */
     fun ocrDiagnostics() = preferenceStore.getBoolean("pref_page_translation_ocr_diagnostics", false)
-    /** Experimental: run the NCNN engine on the GPU through Vulkan. */
-    fun ocrNcnnVulkan() = preferenceStore.getBoolean("pref_page_translation_ocr_ncnn_vulkan", false)
-    /** Experimental ONNX Runtime provider of the Paddle models: cpu, xnnpack or nnapi. */
-    fun ocrOnnxBackend() = preferenceStore.getString("pref_page_translation_ocr_onnx_backend", "cpu")
     /** How many pages with text are kept translated ahead of the reader. */
     fun textPagesAhead() = preferenceStore.getInt("pref_page_translation_text_pages_ahead", 3)
-    /** Strength of the first, quick reading of the pages ahead: 0 fast, 1 medium. */
-    fun scoutLevel() = preferenceStore.getInt("pref_page_translation_scout_level", 0)
     // KMK <--
 
     /** Bumped by "translate again" so that cached results are skipped. */
@@ -142,21 +113,14 @@ class TranslationPreferences(
         sourceLanguage().changes(),
         ocrRecognitionLanguage().changes(),
         targetLanguage().changes(),
-        ocrEngine().changes(),
-        ocrScheduleMode().changes(),
         visionEnabled().changes(),
-        ocrBackgroundSensitivity().changes(),
-        ocrConfidenceThreshold().changes(),
         translationLanguageStage().changes(),
         translationSecondaryLanguage().changes(),
         translationTertiaryLanguage().changes(),
-        ocrQualityFiltersEnabled().changes(),
         styleTemplate().changes(),
         customStyle().changes(),
         epoch().changes(),
         batchChars().changes(), // KMK
-        ocrNcnnVulkan().changes(), // KMK
-        ocrOnnxBackend().changes(), // KMK
         extra,
     ) { values -> values.toList() }.debounce(RELOAD_DEBOUNCE_MS)
 
@@ -205,47 +169,6 @@ enum class TranslationEngine(val id: String) {
     YANDEX_WEB("yandex-web"),
     BING_WEB("bing-web"),
     DEEPL_SITE_WEB("deepl-site-web"),
-}
-
-enum class OcrScheduleMode(val id: String) {
-    /** Existing behaviour: first two chapter pages are quick; later pages use accurate OCR. */
-    SEQUENTIAL("sequential"),
-    /** Accurate OCR on the visible page, quick OCR ahead, accurate retry on quick misses. */
-    HYBRID_LOOKAHEAD("hybrid-lookahead"),
-    /** Sweep a wider chapter window: first two pages quick, every later page accurate. */
-    FAST_CHAPTER("fast-chapter"),
-    ;
-
-    companion object {
-        fun fromId(id: String) = entries.firstOrNull { it.id == id } ?: SEQUENTIAL
-    }
-}
-
-enum class OcrEngineMode(val id: String) {
-    ASCENT_AUTO("ascent-auto"),
-    PADDLE("paddle"),
-    PADDLE_V6_TINY_QUICK("paddle-v6-tiny-quick"),
-    PADDLE_V6_TINY_DETECTOR("paddle-v6-tiny-detector"),
-    PADDLE_V6_SMALL("paddle-v6-small"),
-    PADDLE_MANGA_V6("paddle-manga-v6"),
-    PADDLE_V5("paddle-v5"),
-    NCNN("ncnn"),
-    MLKIT("mlkit"),
-    CHROMIUM_LENS("chromium-lens"),
-    ;
-
-    companion object {
-        // Preserve the old "auto" preference as the current Ascent-informed automatic route.
-        // Unknown retired engine IDs also fall back to Auto rather than silently choosing a manual model.
-        fun fromId(id: String): OcrEngineMode {
-            val normalized = id.lowercase()
-            return when (normalized) {
-                "auto", "smart", "automatic" -> ASCENT_AUTO
-                else -> entries.firstOrNull { it.id == normalized } ?: ASCENT_AUTO
-            }
-        }
-        // KMK <--
-    }
 }
 
 object TranslationLanguages {

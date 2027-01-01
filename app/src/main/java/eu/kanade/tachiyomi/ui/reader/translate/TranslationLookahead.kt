@@ -19,8 +19,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.injectLazy
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Two-page sliding reserve. A newly selected page cancels the previous reserve immediately; workers
@@ -37,7 +35,6 @@ class TranslationLookahead(
     private val requests = Channel<Request>(Channel.CONFLATED)
     private val visible = MutableStateFlow(true)
     private val preferences: TranslationPreferences by injectLazy()
-    private val readStrongly = ConcurrentHashMap.newKeySet<Pair<Long?, Int>>()
 
     @Volatile
     private var latestRequest: Request? = null
@@ -109,24 +106,17 @@ class TranslationLookahead(
         frontierChapterId = current.chapter.id
         frontier = request.page.index
         // KMK <--
-        val mode = OcrScheduleMode.fromId(preferences.ocrScheduleMode().get())
         val work = Channel<Target>() // Rendezvous: never queue a third decoded-page job behind the visible page.
 
-        // KMK --> Ready the recogniser of the coming pages; recognition still works if this fails.
         launch(Dispatchers.IO) {
-            val quickAhead = when (mode) {
-                OcrScheduleMode.HYBRID_LOOKAHEAD -> true
-                OcrScheduleMode.SEQUENTIAL, OcrScheduleMode.FAST_CHAPTER -> request.page.index + 1 < QUICK_PAGES
-            }
             try {
-                PageTranslationService.warmOcrForLookahead(quickAhead)
+                PageTranslationService.warmOcrForLookahead()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                logcat(LogPriority.WARN, error) { "OCR warm-up failed; normal recognition will continue" }
+                logcat(LogPriority.WARN, error) { "Google Lens warm-up failed; page reading will continue" }
             }
         }
-        // KMK <--
 
         val producer = launch {
             try {
@@ -178,56 +168,27 @@ class TranslationLookahead(
                 for (target in work) {
                     currentCoroutineContext().ensureActive()
                     visible.first { it }
-                    val quick = when (mode) {
-                        OcrScheduleMode.HYBRID_LOOKAHEAD -> true
-                        OcrScheduleMode.SEQUENTIAL, OcrScheduleMode.FAST_CHAPTER ->
-                            target.index < QUICK_PAGES
-                    }
-                    val firstLevel = if (quick) preferences.scoutLevel().get().coerceIn(QUICK_LEVEL, 1) else ACCURATE_LEVEL
-                    val first = read(target, firstLevel, final = !quick, quick = quick)
-                    val key = target.chapter.chapter.id to target.index
-
-                    // A quick miss is only a scout result. Retry that page accurately, not the whole chapter.
-                    if (quick && !first.blank && first.found != true && key !in readStrongly) {
-                        val accurate = read(target, ACCURATE_LEVEL, final = true, quick = false)
-                        if (accurate.found != null) readStrongly.add(key)
-                    } else if (!quick && first.found != null) {
-                        readStrongly.add(key)
-                    }
+                    read(target)
                 }
             }
         }
         producer.join()
     }
 
-    private class Outcome(val found: Boolean?, val blank: Boolean)
-
-    private suspend fun read(target: Target, level: Int, final: Boolean, quick: Boolean): Outcome {
-        val found = CompletableDeferred<Boolean?>()
-        val blank = AtomicBoolean(false)
+    private suspend fun read(target: Target) {
         try {
-            val bytes = target.page.stream?.invoke()?.use { it.readBytes() } ?: return Outcome(null, false)
-            val scan = PageTranslationService.Scan(
-                level = level,
-                final = final,
-                quick = quick,
-                onBlank = { blank.set(true) },
-                onRecognised = { found.complete(it) },
-            )
+            val bytes = target.page.stream?.invoke()?.use { it.readBytes() } ?: return
+            val scan = PageTranslationService.Scan(onRecognised = {})
             PageTranslationService.pretranslate(
                 bytes,
                 target.chapter.chapter.manga_id,
                 scan,
-                PageRef(target.chapter.chapter.id ?: -1L, target.index), // KMK
+                PageRef(target.chapter.chapter.id ?: -1L, target.index),
             ) { PageOrder.rank(target.chapter.chapter.id, target.index) }
-            // pretranslate reports OCR/translation errors as a null result; do not leave the window worker waiting.
-            if (!found.isCompleted) found.complete(false)
-            return Outcome(found.await(), blank.get())
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
-            logcat(LogPriority.WARN, error) { "Could not translate an upcoming page" }
-            return Outcome(null, blank.get())
+            logcat(LogPriority.WARN, error) { "Could not translate an upcoming page through Chromium Lens" }
         }
     }
 
@@ -261,7 +222,6 @@ class TranslationLookahead(
 
     private companion object {
         const val LOAD_TIMEOUT_MS = 20_000L
-        const val QUICK_PAGES = 2
         // KMK: was 1.
         const val WINDOW_PAGES = 2
 
@@ -271,7 +231,5 @@ class TranslationLookahead(
         // KMK: pages of the next chapter read ahead once the current chapter's pages are done.
         const val NEXT_CHAPTER_PAGES = 4
         const val CHAPTER_LOAD_TIMEOUT_MS = 45_000L
-        const val QUICK_LEVEL = 0
-        const val ACCURATE_LEVEL = 2
     }
 }

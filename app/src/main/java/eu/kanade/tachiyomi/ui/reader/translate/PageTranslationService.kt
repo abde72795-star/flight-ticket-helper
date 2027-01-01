@@ -592,15 +592,8 @@ object PageTranslationService {
     private val prefetchPermit = Semaphore(2)
     private val pageLocks = KeyedMutex<String>() // KMK
 
-    /** How a page ahead is read: [level] overrides the chosen strength, [final] remembers an empty page. */
-    class Scan(
-        val level: Int,
-        val final: Boolean,
-        val quick: Boolean = false,
-        // KMK: called instead of an OCR pass when the page is blank, so it is not read again accurately
-        val onBlank: () -> Unit = {},
-        val onRecognised: (Boolean) -> Unit,
-    )
+    /** Result callback for a page read ahead through Chromium Lens. */
+    class Scan(val onRecognised: (Boolean) -> Unit)
 
     /** Translate a page the reader has not reached yet, without touching the reader status. */
     suspend fun pretranslate(bytes: ByteArray, seriesId: Long?, scan: Scan, pageRef: PageRef? = null, priority: () -> Int) {

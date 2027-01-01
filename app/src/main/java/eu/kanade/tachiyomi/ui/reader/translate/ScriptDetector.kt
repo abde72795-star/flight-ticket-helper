@@ -50,8 +50,7 @@ object ScriptDetector {
     fun isCjk(text: String): Boolean = detect(text) in setOf(Script.JAPANESE, Script.CHINESE)
 
     /**
-     * Coarse script hint for the bundled ML Kit recognisers. Paddle's more detailed
-     * per-language model routing lives in [OcrLanguageProfiles].
+     * Script hint for text-layout and language handling after Chromium Lens recognition.
      */
     fun forLanguage(languageTag: String): Script {
         val parts = languageTag.trim().lowercase(java.util.Locale.ROOT).replace('_', '-')
@@ -61,7 +60,6 @@ object ScriptDetector {
         when (explicitScript) {
             "arab" -> return Script.ARABIC
             "latn" -> return Script.LATIN
-            // ML Kit in this app has no Cyrillic recogniser; PP-OCR handles it separately.
             "cyrl" -> return Script.OTHER
         }
         return when (language) {
