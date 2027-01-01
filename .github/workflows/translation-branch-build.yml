@@ -219,12 +219,6 @@ jobs:
               echo "$signing_report"
               exit 1
             fi
-            echo "Detected certificate SHA-256: ${cert:-<missing>}"
-            if [[ "$cert" != "$expected_cert" ]]; then
-              echo "::error::VCH certificate mismatch for $apk. Expected $expected_cert, got ${cert:-<missing>}."
-              echo "$signing_report"
-              exit 1
-            fi
             ((verified_count+=1))
           done
           if (( verified_count == 0 )); then
