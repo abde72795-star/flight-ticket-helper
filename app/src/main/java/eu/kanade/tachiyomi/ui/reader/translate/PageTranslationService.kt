@@ -1107,7 +1107,6 @@ object PageTranslationService {
                         // KMK <--
                         val page = bitmap
                         val pendingIndexes = blocks.indices.filterNot { it in reusedTitleIndexes }
-                        val pendingIndexes = blocks.indices.filterNot { it in reusedTitleIndexes }
                         // KMK -->
                         gate.release()
                         gateHeld = false
