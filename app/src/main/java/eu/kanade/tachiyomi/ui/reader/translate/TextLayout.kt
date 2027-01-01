@@ -7,7 +7,6 @@ import kotlin.math.min
 /** Pure text-block layout helpers for geometry returned by Chromium Lens. */
 object TextLayout {
 
-    /** Groups and orders text blocks returned by Chromium Lens. */
     /**
      * Groups recognised text lines into speech bubbles / captions: lines that overlap horizontally,
      * follow each other closely and have similar height are joined.

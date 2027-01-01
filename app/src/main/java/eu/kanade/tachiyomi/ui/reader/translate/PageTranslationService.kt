@@ -745,7 +745,7 @@ object PageTranslationService {
         ensureVisiblePage(publishStatus, priority)
         val accurateRetranslate = forceRetranslate && scan == null
         val cacheOcrId = "${ocr.id}-full-page"
-        val source = preferences.sourceLanguage().get()        val source = preferences.sourceLanguage().get()
+        val source = preferences.sourceLanguage().get()
         // KMK: an automatic dictionary follows the chosen source language, or Spanish accents are never read.
         val ocrLanguage = preferences.ocrRecognitionLanguage().get().let { if (it == TranslationLanguages.AUTO) source else it }
         val target = preferences.targetLanguage().get()
