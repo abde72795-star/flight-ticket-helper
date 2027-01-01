@@ -555,13 +555,13 @@ object PageTranslationService {
     private val _lookaheadInProgress = MutableStateFlow(0)
     val lookaheadInProgress: StateFlow<Int> = _lookaheadInProgress
 
+    /** Page images (by hash) found without readable text are skipped on later visits. */
     private val noTextPages = BoundedLruSet<String>(MAX_PAGE_MARKS) // KMK
 
     // KMK -->
-    /** Page images (by hash) found blank: skipped at once, with no OCR, on every later visit. */
     /**
-     * The drawn page for the same image and settings, whatever OCR pass produced it: a page translated
-     * ahead (quick or accurate pass) is shown as is when the reader reaches it, never translated again.
+     * The translated page for the same image and settings, including Lens lookahead, is reused
+     * when the reader reaches it.
      */
     private val readyPages = BoundedLruMap<String, String>(MAX_READY_PAGES)
 
