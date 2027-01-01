@@ -46,16 +46,6 @@ internal object OcrPostProcessor {
         if (box.left >= 0 && box.top >= 0 && box.right <= width && box.bottom <= height) return item
         return item.copy(box = box.clipped(), lines = item.lines.map { it.clipped() })
     }
-
-    /** What drawn art is often read as: one Latin letter or digit, or a doubtful one or two characters. */
-    fun isArtNoise(text: String, confidence: Float?): Boolean {
-        val glyphs = text.filter(Char::isLetterOrDigit)
-        val loneLatin = glyphs.length == 1 && glyphs[0].code < 0x250
-        val doubtful = glyphs.length <= 2 && confidence != null && confidence < SURE_ON_ART
-        return loneLatin || doubtful
-    }
-
-    private const val SURE_ON_ART = 0.8f
     // KMK <--
 
     /**

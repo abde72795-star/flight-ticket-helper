@@ -1156,6 +1156,7 @@ object PageTranslationService {
                                     translateWhileReading(
                                         early, readings, bitmap, source, target, style, imageHash, manual,
                                         priority, pageAnalysis, metrics, onPartialImage,
+                                        filterPage(ocrLanguage, readEngine, readingMode),
                                     )
                                 }
                             } else {
@@ -1344,7 +1345,8 @@ object PageTranslationService {
                         // KMK <--
                         // Apply shared quality heuristics only after OCR candidates have been grouped.
                         // This lets short/narrow/vertical fragments contribute to their final text block.
-                        val selectedBlocks = selectBlocks(bitmap, sentenceBlocks) // KMK
+                        val filtered = filterPage(ocrLanguage, readEngine, readingMode) // KMK
+                        val selectedBlocks = selectBlocks(bitmap, sentenceBlocks, filtered) // KMK
                         val candidateBlocks = selectedBlocks.mapIndexed { index, block ->
                             val box = block.box
                             block.copy(
@@ -2174,16 +2176,34 @@ object PageTranslationService {
     }
 
     /** Applies the shared quality heuristics to grouped texts. */
-    private fun selectBlocks(bitmap: Bitmap, grouped: List<TextBlock>): List<TextBlock> =
-        OcrTextSanitizer.filter(joinCaptionColumns(bitmap, joinTightColumns(dropRepeated(filterOcr(bitmap, grouped)))))
-            // KMK: strokes on art are often read as letters; in a bubble (one flat colour around) they are kept.
-            .filterNot { block ->
-                (
-                    OcrTextSanitizer.isCrossMarks(block.text) ||
-                        OcrPostProcessor.isArtNoise(block.text, block.confidence)
-                    ) &&
-                    !TextEraser.isFlat(bitmap, block.box, PageRenderer.sampleBackground(bitmap, block.box))
-            }
+    private fun selectBlocks(
+        bitmap: Bitmap,
+        grouped: List<TextBlock>,
+        page: AscentTextFilter.Page, // KMK
+    ): List<TextBlock> {
+        val texts = OcrTextSanitizer.filter(
+            joinCaptionColumns(bitmap, joinTightColumns(dropRepeated(filterOcr(bitmap, grouped)))),
+        )
+        // KMK -->
+        val typical = AscentTextFilter.typicalSize(texts.map(AscentTextFilter::size))
+        return texts.filterNot { block ->
+            val onArt = { !TextEraser.isFlat(bitmap, block.box, PageRenderer.sampleBackground(bitmap, block.box)) }
+            AscentTextFilter.reason(block, page, typical, bitmap.width, onArt) != null ||
+                (OcrTextSanitizer.isCrossMarks(block.text) && onArt())
+        }
+        // KMK <--
+    }
+
+    // KMK -->
+    /** What Ascent's text filter needs to know about how this page was read. */
+    private fun filterPage(language: String, engine: OcrEngine, mode: ReadingMode?): AscentTextFilter.Page {
+        val code = language.substringBefore('-').lowercase()
+        val cjk = code == "zh" || code == "ja" || code == "ko"
+        val byPp = engine !== mlKitOcr && !(engine === scriptReadOcr && ppInPlaceOfMlKit(language) == null)
+        val careful = mode == ReadingMode.ML_PLUS_PP || mode == ReadingMode.PP_FULL
+        return AscentTextFilter.Page(cjkPage = cjk, doubtArt = cjk && byPp && !careful)
+    }
+    // KMK <--
 
     /**
      * Translates and draws full batches from the part of the page already read, while OCR reads the rest.
@@ -2203,6 +2223,7 @@ object PageTranslationService {
         pageAnalysis: Deferred<CaptionRegion.Page>?,
         metrics: PageMetrics,
         onPartialImage: suspend (ByteArray) -> Unit,
+        filtered: AscentTextFilter.Page, // KMK
     ) {
         try {
             for (incoming in readings) {
@@ -2222,7 +2243,8 @@ object PageTranslationService {
                 } else {
                     ProgressiveReading.settledAbove(reading.readDownTo, lineSizes, reading.cleanCut)
                 }
-                val settled = selectBlocks(bitmap, groupLines(bitmap, reading.lines)).filter { block ->
+                val grouped = groupLines(bitmap, reading.lines)
+                val settled = selectBlocks(bitmap, grouped, filtered).filter { block ->
                     block.box.bottom <= safeCut &&
                         manual.none { Rect.intersects(Rect(it.left, it.top, it.right, it.bottom), block.box) }
                 }

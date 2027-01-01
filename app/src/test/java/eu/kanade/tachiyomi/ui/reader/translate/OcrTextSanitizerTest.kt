@@ -95,12 +95,5 @@ class OcrTextSanitizerTest {
         }
     }
 
-    @Test
-    fun aDoubtfulStrokeIsArtNoise() {
-        OcrPostProcessor.isArtNoise("川", 0.69f) shouldBe true
-        OcrPostProcessor.isArtNoise("i", 0.90f) shouldBe true
-        OcrPostProcessor.isArtNoise("呀…", 0.90f) shouldBe false
-        OcrPostProcessor.isArtNoise("啧……", 0.95f) shouldBe false
-    }
     // KMK <--
 }
