@@ -1,5 +1,9 @@
 package eu.kanade.tachiyomi.ui.reader.translate
 
+import android.app.Application
+import android.os.Build
+import android.os.PowerManager
+import androidx.core.content.getSystemService
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
@@ -44,6 +48,11 @@ class TranslationLookahead(
     private val visible = MutableStateFlow(true)
     private val preferences: TranslationPreferences by injectLazy()
     private val readStrongly = ConcurrentHashMap.newKeySet<Key>()
+
+    // KMK -->
+    private val application: Application by injectLazy()
+    private val power by lazy { application.getSystemService<PowerManager>() }
+    // KMK <--
 
     // KMK --> Ascent's PageRetries: what failed is tried again after a wait, and left alone once out of tries.
     private val retries = AscentPageRetries<Key>()
@@ -120,6 +129,7 @@ class TranslationLookahead(
         for (target in targets) {
             visible.first { it }
             if (stale(request)) return false
+            if (tooFarForHeat(target, request)) break // KMK
             val key = target.key
             if (key in givenUp || key in failed) continue
             if (arrives(target.page, request)) translate(target, mode)
@@ -159,6 +169,20 @@ class TranslationLookahead(
     private fun userLevel() = preferences.translationSpeed().get().coerceIn(QUICK_LEVEL, MAX_LEVEL)
     // KMK <--
 
+    // KMK -->
+    /** Whether the phone is too warm to read this far from the page on screen; see [AheadHeat]. */
+    private fun tooFarForHeat(target: Target, request: Request): Boolean {
+        val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) power?.currentThermalStatus ?: 0 else 0
+        val from = request.page.index
+        val distance = if (target.chapter === request.page.chapter) {
+            target.index - from
+        } else {
+            (request.page.chapter.pages?.lastIndex ?: from) - from + target.index + 1
+        }
+        return distance > AheadHeat.pages(status)
+    }
+    // KMK <--
+
     // KMK --> Failed pages are tried again once the others have been read.
     private suspend fun retryFailed(window: List<Target>, request: Request) {
         val waiting = ArrayDeque(window.filter { it.key in failed })
@@ -173,6 +197,7 @@ class TranslationLookahead(
             }
             if (withTimeoutOrNull(wait) { latest.first { it !== request } } != null) return
             visible.first { it }
+            if (tooFarForHeat(target, request)) continue // KMK
             if (!retries.take(key)) {
                 waiting.addLast(target)
                 continue
