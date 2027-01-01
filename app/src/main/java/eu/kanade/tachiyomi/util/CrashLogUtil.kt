@@ -1,7 +1,10 @@
 package eu.kanade.tachiyomi.util
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
+import androidx.core.content.getSystemService
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.extension.ExtensionManager
@@ -14,8 +17,11 @@ import tachiyomi.core.common.util.lang.withNonCancellableContext
 import tachiyomi.core.common.util.lang.withUIContext
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
+
+private const val MAX_EXITS = 16 // KMK
 
 class CrashLogUtil(
     private val context: Context,
@@ -30,6 +36,7 @@ class CrashLogUtil(
             file.appendText(getDebugInfo() + "\n\n")
             getExtensionsInfo()?.let { file.appendText("$it\n\n") }
             exception?.let { file.appendText("$it\n\n") }
+            getExitReasons()?.let { file.appendText("$it\n\n") } // KMK
 
             Runtime.getRuntime().exec("logcat *:E -d -v year -v zone -f ${file.absolutePath}").waitFor()
 
@@ -55,6 +62,45 @@ class CrashLogUtil(
             Current time: ${OffsetDateTime.now(ZoneId.systemDefault())}
         """.trimIndent()
     }
+
+    // KMK -->
+    /**
+     * Why Android ended the app's earlier processes. A process killed for memory or by a native fault need not
+     * leave an exception, so the log alone may show only that the app started again.
+     */
+    private fun getExitReasons(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val exits = runCatching {
+            context.getSystemService<ActivityManager>()?.getHistoricalProcessExitReasons(null, 0, MAX_EXITS)
+        }.getOrNull()
+        if (exits.isNullOrEmpty()) return null
+        return buildString {
+            append("Earlier process exits, newest first:")
+            exits.forEach { exit ->
+                val time = Instant.ofEpochMilli(exit.timestamp).atZone(ZoneId.systemDefault()).toOffsetDateTime()
+                append("\n- $time ${exit.processName}: ${exitReasonName(exit.reason)}")
+                append(" (status ${exit.status}, importance ${exit.importance}")
+                append(", pss ${exit.pss / 1024} MB, rss ${exit.rss / 1024} MB) ")
+                append(exit.description.orEmpty())
+            }
+        }
+    }
+
+    private fun exitReasonName(reason: Int): String = when (reason) {
+        ApplicationExitInfo.REASON_EXIT_SELF -> "exited by itself"
+        ApplicationExitInfo.REASON_SIGNALED -> "killed by a signal"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "killed for low memory"
+        ApplicationExitInfo.REASON_CRASH -> "Java crash"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
+        ApplicationExitInfo.REASON_ANR -> "not responding (ANR)"
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "failed to start"
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "permission change"
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "used too many resources"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "closed by the user"
+        ApplicationExitInfo.REASON_USER_STOPPED -> "user stopped"
+        else -> "reason $reason"
+    }
+    // KMK <--
 
     private fun getExtensionsInfo(): String? {
         val availableExtensions = extensionManager.availableExtensionsFlow.value.associateBy { it.pkgName }
