@@ -203,7 +203,12 @@ android {
 
             versionNameSuffix = "${debug.versionNameSuffix}-benchmark-vch"
             // KMK -->
-            val useVchSigning = rootProject.providers.gradleProperty("shinpo-vch-signing").orNull == "true"
+            val useVchSigning =
+                System.getenv("GITHUB_REF_NAME") == "experiment/shinpo-vch-chromium-lens" ||
+                    rootProject.providers.gradleProperty("shinpo-vch-signing").orNull == "true"
+            if (useVchSigning && !file("shinpo-vch.keystore").isFile) {
+                throw GradleException("The dedicated Shinpo VCH signing keystore was not restored.")
+            }
             val previewSigningConfig = if (useVchSigning) "shinpoVchExperimental" else "kodomoExperimental"
             logger.lifecycle("[preview] selected signing config: $previewSigningConfig")
             signingConfig = signingConfigs.getByName(previewSigningConfig)

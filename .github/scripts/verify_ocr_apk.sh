@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APK_DIR="app/build/outputs/apk/preview"
-mapfile -t APKS < <(find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' -print | sort)
+APK_ROOT="app/build/outputs/apk"
+mapfile -t APKS < <(find "$APK_ROOT" -type f -name '*.apk' -path '*/preview/*' -print | sort)
 if (( ${#APKS[@]} == 0 )); then
-  echo "No preview APK was produced in $APK_DIR" >&2
+  echo "No preview APK was produced under $APK_ROOT" >&2
+  find "$APK_ROOT" -maxdepth 4 -type f -name '*.apk' -print >&2 || true
   exit 1
 fi
 
