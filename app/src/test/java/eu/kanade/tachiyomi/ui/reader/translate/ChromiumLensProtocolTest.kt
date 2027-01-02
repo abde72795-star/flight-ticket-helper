@@ -187,6 +187,42 @@ class ChromiumLensProtocolTest {
         assertEquals(126, merged.last().box.right)
     }
 
+    @Test
+    fun `strips JPEG-compressed gray-white ellipsis dots on dark bubbles`() {
+        val w = 200
+        val h = 100
+        val dark = 0xFF050507.toInt()
+        val dimWhite = 0xFF909094.toInt() // luma ~144, simulates glowing/compressed `……`
+        val pixels = IntArray(w * h) { dark }
+        for (y in 25..65) for (x in 20..32) pixels[y * w + x] = dimWhite
+        for (k in 0 until 6) {
+            val dx = 60 + k * 14
+            for (y in 44..48) for (x in dx..dx + 4) pixels[y * w + x] = dimWhite
+        }
+
+        val cleaned = ChromiumLensEllipsisRetry.stripAlignedEllipses(pixels, w, h)
+
+        assertEquals(6, cleaned.dots.size)
+        assertEquals(dark, cleaned.pixels[46 * w + 62])
+        assertEquals(dimWhite, cleaned.pixels[45 * w + 25])
+    }
+
+    @Test
+    fun `mergeRecovered upgrades truncated primary line to full multi-line paragraph`() {
+        val truncated = TextBlock(android.graphics.Rect(40, 40, 220, 90), "这声音也是")
+        val fullParagraph = TextBlock(android.graphics.Rect(38, 38, 225, 145), "这声音也是\n假的……")
+
+        val merged = ChromiumLensEllipsisRetry.mergeRecovered(
+            primary = listOf(truncated),
+            secondary = listOf(fullParagraph),
+            dots = emptyList(),
+            width = 300,
+            height = 300,
+        )
+
+        assertEquals(listOf("这声音也是\n假的……"), merged.map { it.text })
+    }
+
     private data class WireField(
         val number: Int,
         val wireType: Int,

@@ -32,6 +32,9 @@ internal object AscentErasePlan {
     private const val MAX_BALLOON_PAD = 24
     private const val MAX_OVERFLOW_PAD = 8
     private const val MAX_WORK_REACH = 28
+    private const val MAX_CONTEXT_PAD = 48
+
+    private fun contextPad(size: Int): Int = (size * 0.45f).toInt().coerceIn(12, MAX_CONTEXT_PAD)
 
     /** Erases every block and returns, for each, whether anything was rebuilt. */
     fun erase(canvas: AscentInpainter.Canvas, blocks: List<Block>): BooleanArray {
@@ -63,11 +66,18 @@ internal object AscentErasePlan {
 
         if (balloon == null) {
             if (!block.onArt) {
+                val flatQuads = lines.indices.map { index -> grownQuad(block, index, pad) }
+                val flatWork = grow(work, contextPad(size))
                 return AscentInpainter.erase(
                     canvas,
-                    work,
+                    flatWork,
                     size,
-                    geometry = { x, y -> padded.any { it.holds(x, y) } },
+                    geometry = { x, y ->
+                        lines.indices.any { i ->
+                            val quad = flatQuads[i]
+                            if (quad != null) inQuad(x, y, quad) else padded[i].holds(x, y)
+                        }
+                    },
                     paper = block.paper,
                 ) != 0
             }
@@ -128,12 +138,13 @@ internal object AscentErasePlan {
         // Clean only the protruding outside part of overflowing lines with artwork safety limits,
         // so the balloon's paper colour is never painted onto adjacent artwork.
         var overflowRebuilt = 0
+        val ctxPad = contextPad(size)
         for (index in overflowIndexes) {
             val line = grow(lines[index], overflowPad)
             val quad = grownQuad(block, index, overflowPad)
             overflowRebuilt += AscentInpainter.erase(
                 canvas,
-                grow(line, 4),
+                grow(line, ctxPad),
                 size,
                 geometry = { x, y ->
                     !inside.within(x, y) && if (quad != null) inQuad(x, y, quad) else line.holds(x, y)
@@ -219,12 +230,13 @@ internal object AscentErasePlan {
     ): Boolean {
         var rebuilt = 0
         val refused = ArrayList<Int>()
+        val ctxPad = contextPad(size)
         for (i in lines.indices) {
             val line = artPadded[i]
             val quad = grownQuad(block, i, artPad)
             val erased = AscentInpainter.erase(
                 canvas,
-                grow(line, 4),
+                grow(line, ctxPad),
                 size,
                 geometry = { x, y -> if (quad != null) inQuad(x, y, quad) else line.holds(x, y) },
                 strokeLimit = 0.55f,
@@ -240,9 +252,24 @@ internal object AscentErasePlan {
                 val quad = grownQuad(block, i, artPad)
                 rebuilt += AscentInpainter.erase(
                     canvas,
-                    grow(line, 4),
+                    grow(line, ctxPad),
                     size,
                     geometry = { x, y -> if (quad != null) inQuad(x, y, quad) else line.holds(x, y) },
+                    strokeLimit = 0.72f,
+                )
+            }
+        } else if (rebuilt == 0 && lines.size == 1 && block.polygons.firstOrNull()?.size == 8) {
+            // Single rotated SFX word (e.g. thick white+pink `SQUELCH`) can exceed 55% stroke share
+            // inside its tight rotated quad; retry once with a slightly wider cap only when the
+            // rotated quad itself is already available.
+            val line = artPadded[0]
+            val quad = grownQuad(block, 0, artPad)
+            if (quad != null) {
+                rebuilt += AscentInpainter.erase(
+                    canvas,
+                    grow(line, ctxPad),
+                    size,
+                    geometry = { x, y -> inQuad(x, y, quad) },
                     strokeLimit = 0.72f,
                 )
             }

@@ -40,6 +40,8 @@ internal object ComicSfxGlossary {
         "snap" to "طَقّ",
         "slap" to "صفعة",
         "smack" to "طاخ",
+        "pull" to "سَحْب",
+        "step" to "خطوة",
         "click" to "نقرة",
         "creak" to "صرير",
         "rustle" to "حفيف",

@@ -798,7 +798,7 @@ object PageTranslationService {
         }
         // Same text, new font/colour: redraw from the stored translation without asking the provider again.
         // Bump this marker whenever OCR grouping/reading-order logic changes, so stale block layouts are never reused.
-        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|chromium-lens-protobuf-v1-text-layout-v1-title-memory-v1"
+        val blockCacheSuffix = "|$source|$target|$signature|series=$seriesId|chromium-lens-protobuf-v2-text-layout-v1-title-memory-v1"
         val blocksKey = TranslatedPageCache.sha256("$imageHash|$cacheOcrId$blockCacheSuffix")
         // A page can reach the reader from Ascent's quick lookahead pass. Its OCR and translated blocks
         // are still valid for the same image/settings, even when the visible-page OCR level differs.
@@ -1890,5 +1890,5 @@ object PageTranslationService {
     private const val NO_SOURCE_LANGUAGE_TEXT = "لا يوجد نص باللغة المصدر المختارة في هذه الصفحة" // KMK
     // KMK -->
     // KMK <--
-    private const val CLEAN_PATCH_VERSION = "ascent-plan-v6" // KMK: Shinpo UV rewritten, older patches are stale
+    private const val CLEAN_PATCH_VERSION = "ascent-plan-v7" // KMK: round glyph-aware erase & wider context, older patches are stale
 }

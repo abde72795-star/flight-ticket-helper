@@ -125,17 +125,31 @@ internal class ChromiumLensOcrEngine(
         primary: List<TextBlock>,
         ocrLanguage: String,
     ): List<TextBlock> {
-        val w = bitmap.width
-        val h = bitmap.height
-        if (w < 64 || h < 64 || w.toLong() * h > MAX_ELLIPSIS_SCAN_PIXELS) return primary
+        val origW = bitmap.width
+        val origH = bitmap.height
+        if (origW < 64 || origH < 64) return primary
+        val scanScale = if (origW.toLong() * origH > MAX_ELLIPSIS_SCAN_PIXELS) {
+            sqrt(MAX_ELLIPSIS_SCAN_PIXELS.toDouble() / (origW.toLong() * origH)).toFloat()
+        } else {
+            1f
+        }
+        val w = max(1, (origW * scanScale).toInt())
+        val h = max(1, (origH * scanScale).toInt())
+        val scanSource = if (w != origW || h != origH) {
+            Bitmap.createScaledBitmap(bitmap, w, h, true)
+        } else {
+            bitmap
+        }
         val cleaned = try {
             val pixels = IntArray(w * h)
-            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            scanSource.getPixels(pixels, 0, w, 0, 0, w, h)
             ChromiumLensEllipsisRetry.stripAlignedEllipses(pixels, w, h)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Throwable) {
             return primary
+        } finally {
+            if (scanSource !== bitmap) scanSource.recycle()
         }
         if (cleaned.dots.size < MIN_ELLIPSIS_DOTS) return primary
 
@@ -143,12 +157,12 @@ internal class ChromiumLensOcrEngine(
         val secondary = try {
             val encoded = encodePage(cleanBitmap)
             val detected = queryLens(encoded, ocrLanguage)
-            val sx = w.toFloat() / encoded.width
-            val sy = h.toFloat() / encoded.height
+            val sx = origW.toFloat() / encoded.width
+            val sy = origH.toFloat() / encoded.height
             if (sx == 1f && sy == 1f) {
                 detected
             } else {
-                detected.mapNotNull { block -> scaleBack(block, sx, sy, w, h) }
+                detected.mapNotNull { block -> scaleBack(block, sx, sy, origW, origH) }
             }
         } catch (error: CancellationException) {
             throw error
@@ -158,7 +172,21 @@ internal class ChromiumLensOcrEngine(
             cleanBitmap.recycle()
         }
         if (secondary.isEmpty()) return primary
-        return ChromiumLensEllipsisRetry.mergeRecovered(primary, secondary, cleaned.dots, w, h)
+        val dsx = origW.toFloat() / w
+        val dsy = origH.toFloat() / h
+        val scaledDots = if (dsx == 1f && dsy == 1f) {
+            cleaned.dots
+        } else {
+            cleaned.dots.map { dot ->
+                ChromiumLensEllipsisRetry.Dot(
+                    floor(dot.left * dsx).toInt().coerceIn(0, origW),
+                    floor(dot.top * dsy).toInt().coerceIn(0, origH),
+                    ceil(dot.right * dsx).toInt().coerceIn(0, origW),
+                    ceil(dot.bottom * dsy).toInt().coerceIn(0, origH),
+                )
+            }
+        }
+        return ChromiumLensEllipsisRetry.mergeRecovered(primary, secondary, scaledDots, origW, origH)
     }
 
     private fun scaleBack(
@@ -235,10 +263,10 @@ internal class ChromiumLensOcrEngine(
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         val PROTOBUF_MEDIA_TYPE = "application/x-protobuf".toMediaType()
-        const val MAX_IMAGE_PIXELS = 2_000_000L
-        const val MAX_IMAGE_EDGE = 2200
-        const val JPEG_QUALITY = 94
-        const val MAX_ELLIPSIS_SCAN_PIXELS = 6_000_000L
+        const val MAX_IMAGE_PIXELS = 3_000_000L
+        const val MAX_IMAGE_EDGE = 4096
+        const val JPEG_QUALITY = 95
+        const val MAX_ELLIPSIS_SCAN_PIXELS = 4_000_000L
         const val MIN_ELLIPSIS_DOTS = 2
     }
 }
@@ -283,7 +311,7 @@ internal object ChromiumLensEllipsisRetry {
                 val lum = luma(pixels[i])
                 val polarity = when {
                     lum < 100 -> 1 // dark dots on a light bubble
-                    lum > 155 -> -1 // bright/white dots on a dark/black bubble (e.g. `假的……`)
+                    lum > 130 -> -1 // bright/white/gray JPEG-compressed dots on a dark/black bubble (e.g. `假的……`)
                     else -> continue
                 }
                 queue[tail++] = i
@@ -310,7 +338,7 @@ internal object ChromiumLensEllipsisRetry {
                             val j = ny * width + nx
                             if (!seen[j]) {
                                 val jl = luma(pixels[j])
-                                val same = if (polarity == 1) jl < 120 else jl > 135
+                                val same = if (polarity == 1) jl < 120 else jl > 115
                                 if (same) {
                                     seen[j] = true
                                     if (tail >= queue.size) {
@@ -326,7 +354,8 @@ internal object ChromiumLensEllipsisRetry {
                 if (overflow) continue
                 val bw = x1 - x0 + 1
                 val bh = y1 - y0 + 1
-                if (tail !in 4..maxArea || bw > maxDot || bh > maxDot || abs(bw - bh) > max(3, maxDot / 3)) continue
+                val aspectTol = if (min(bw, bh) <= 6) max(3, maxDot / 2) else max(3, maxDot / 3)
+                if (tail !in 4..maxArea || bw > maxDot || bh > maxDot || abs(bw - bh) > aspectTol) continue
 
                 var sr = 0L
                 var sg = 0L
@@ -342,7 +371,7 @@ internal object ChromiumLensEllipsisRetry {
                         if (xx in (x0 - 2)..(x1 + 2) && yy in (y0 - 2)..(y1 + 2)) continue
                         val c = pixels[yy * width + xx]
                         val cl = luma(c)
-                        val isInk = if (polarity == 1) cl < 140 else cl > 115
+                        val isInk = if (polarity == 1) cl < 140 else cl > 100
                         if (isInk) {
                             bad++
                         } else {
@@ -355,6 +384,7 @@ internal object ChromiumLensEllipsisRetry {
                 }
                 if (sc == 0L || bad > sc / 10L) continue
                 val paper = (0xFF shl 24) or ((sr / sc).toInt() shl 16) or ((sg / sc).toInt() shl 8) or (sb / sc).toInt()
+                if (abs(lum - luma(paper)) < 75) continue
                 var far = 0L
                 for (yy in ry0..ry1) {
                     for (xx in rx0..rx1) {
@@ -421,6 +451,8 @@ internal object ChromiumLensEllipsisRetry {
         return (ox.toLong() * oy).toFloat() / areaA
     }
 
+    private fun readableLength(text: String): Int = text.count { it.isLetterOrDigit() }
+
     fun mergeRecovered(
         primary: List<TextBlock>,
         secondary: List<TextBlock>,
@@ -430,9 +462,21 @@ internal object ChromiumLensEllipsisRetry {
     ): List<TextBlock> {
         val keptPrimary = primary.filter { hasReadableText(it.text) }.toMutableList()
         val added = ArrayList<TextBlock>()
+        var replacedAny = false
         for (candidate in secondary) {
             if (!hasReadableText(candidate.text)) continue
-            if (keptPrimary.any { overlapRatio(candidate.box, it.box) >= 0.35f }) continue
+            val overlapping = keptPrimary.filter {
+                overlapRatio(candidate.box, it.box) >= 0.35f || overlapRatio(it.box, candidate.box) >= 0.35f
+            }
+            if (overlapping.isNotEmpty()) {
+                // If primary only returned a truncated line (e.g. `这声音也是`) and the ellipsis-stripped
+                // pass recovered the complete multi-line paragraph (e.g. `这声音也是\n假的……`), upgrade
+                // in place instead of throwing away the fuller read.
+                val primaryReadable = overlapping.sumOf { readableLength(it.text) }
+                if (readableLength(candidate.text) < primaryReadable + 2) continue
+                keptPrimary.removeAll(overlapping)
+                replacedAny = true
+            }
             val expanded = expandForDots(
                 intArrayOf(candidate.box.left, candidate.box.top, candidate.box.right, candidate.box.bottom),
                 dots,
@@ -457,7 +501,7 @@ internal object ChromiumLensEllipsisRetry {
                 )
             }
         }
-        if (added.isEmpty()) return primary
+        if (added.isEmpty() && !replacedAny) return primary
         // Drop punctuation-only primary blocks (like `...` / `..`) when a recovered block covers them.
         val punctuationPrimary = primary.filter { block ->
             !hasReadableText(block.text) && added.none { Rect.intersects(it.box, block.box) }

@@ -47,6 +47,38 @@ internal object TextEraser {
         return total > 0 && close >= total * FLAT_SHARE
     }
 
+    /**
+     * Stricter flatness test used before any box/flat-fill path when no speech balloon was found:
+     * rejects shaded skin, textured floors, soft gradients, and crossing contour lines so they go
+     * through glyph-aware inpainting instead of getting covered by a solid or gradient rectangle.
+     */
+    fun isUniformFlat(bitmap: Bitmap, area: Rect, background: Int): Boolean {
+        var total = 0
+        var close = 0
+        var outliers = 0
+        fun take(x: Int, y: Int) {
+            if (x < 0 || y < 0 || x >= bitmap.width || y >= bitmap.height) return
+            val c = bitmap.getPixel(x, y)
+            total++
+            val difference = abs(Color.red(c) - Color.red(background)) +
+                abs(Color.green(c) - Color.green(background)) + abs(Color.blue(c) - Color.blue(background))
+            if (difference <= UNIFORM_FLAT_DIFFERENCE) close++
+            if (difference > UNIFORM_FLAT_OUTLIER) outliers++
+        }
+        val step = max(1, max(area.width(), area.height()) / 80)
+        for (x in area.left until area.right step step) {
+            take(x, area.top - 2)
+            take(x, area.bottom + 1)
+        }
+        for (y in area.top until area.bottom step step) {
+            take(area.left - 2, y)
+            take(area.right + 1, y)
+        }
+        return total > 0 &&
+            close >= total * UNIFORM_FLAT_SHARE &&
+            outliers <= total * UNIFORM_OUTLIER_SHARE
+    }
+
     // KMK -->
     /**
      * Flat bubble: repaints the OCR outline with the bubble colour, except the bubble's own border when
@@ -309,6 +341,10 @@ internal object TextEraser {
 
     private const val FLAT_DIFFERENCE = 36
     private const val FLAT_SHARE = 0.85
+    private const val UNIFORM_FLAT_DIFFERENCE = 18
+    private const val UNIFORM_FLAT_SHARE = 0.94
+    private const val UNIFORM_FLAT_OUTLIER = 60
+    private const val UNIFORM_OUTLIER_SHARE = 0.02
     private const val LETTER_GAP = 36 // KMK: farther than this from the bubble colour is a stroke or its halo
     private const val MAX_BORDER_SHARE = 0.35 // KMK: more kept "border" than this means a wrong colour
     private const val MIN_RING_PIXELS = 12 // KMK: fewer pixels outside the outline is not a sample

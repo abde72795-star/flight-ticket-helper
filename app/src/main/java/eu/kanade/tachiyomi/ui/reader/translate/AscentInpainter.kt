@@ -69,16 +69,23 @@ internal object AscentInpainter {
         }
         if (ground.isEmpty()) return 0
 
-        val threshold = if (paper != null) 45 else 84
+        val threshold = if (paper != null) 45 else 72
+        val chromaThreshold = if (paper != null) 0 else 48
         val candidates = ArrayList<Int>()
-        for (i in 0 until n) if (text[i] && nearest(pixels[i], ground) > threshold) candidates.add(i)
+        for (i in 0 until n) {
+            if (!text[i]) continue
+            val d = nearest(pixels[i], ground)
+            if (d > threshold || (chromaThreshold > 0 && d > chromaThreshold && chromaGap(pixels[i], ground) > 28)) {
+                candidates.add(i)
+            }
+        }
         if (candidates.isEmpty()) return 0
 
         val step = max(1, candidates.size / 6000)
         val sample = ArrayList<Int>(candidates.size / step + 1)
         for (k in candidates.indices step step) sample.add(pixels[candidates[k]])
-        val least = max(3, (sample.size * 0.1f).toInt())
-        val lettering = cluster(110, sample).filter { it[1] >= least }.take(3).map { it[0] }.toIntArray()
+        val least = max(3, (sample.size * 0.04f).toInt())
+        val lettering = cluster(110, sample).filter { it[1] >= least }.take(4).map { it[0] }.toIntArray()
         if (lettering.isEmpty()) return 0
 
         val strokes = BooleanArray(n)
@@ -95,13 +102,13 @@ internal object AscentInpainter {
 
         addEnclosed(strokes, text, w, h)
 
-        // Faint edges beside the strokes, then a margin around all of them.
-        val beside = dilate(strokes, text, w, h, (textSize * 0.1f).toInt().coerceIn(2, 8))
+        // Round (not square) growth wraps tightly around letter curves and soft/coloured outlines.
+        val beside = dilateRound(strokes, text, w, h, (textSize * 0.08f).toInt().coerceIn(2, 6))
         for (i in 0 until n) {
-            if (beside[i] && !strokes[i] && nearest(pixels[i], ground) > 36) strokes[i] = true
+            if (beside[i] && !strokes[i] && nearest(pixels[i], ground) > 30) strokes[i] = true
         }
-        val hole = dilate(strokes, text, w, h, (textSize * 0.06f).toInt().coerceIn(2, 5))
-        val near = dilate(hole, open, w, h, 2)
+        val hole = dilateRound(strokes, text, w, h, (textSize * 0.04f).toInt().coerceIn(1, 3))
+        val near = dilateRound(hole, open, w, h, 3)
 
         val source = BooleanArray(n)
         var any = false
@@ -111,6 +118,18 @@ internal object AscentInpainter {
             if (toText > 120 || toText >= nearest(pixels[i], ground)) {
                 source[i] = true
                 any = true
+            }
+        }
+        if (!any) {
+            // Fall back to a tighter exclusion rim so very small crops can still reconstruct cleanly.
+            val tightNear = dilateRound(hole, open, w, h, 1)
+            for (i in 0 until n) {
+                if (!open[i] || tightNear[i]) continue
+                val toText = nearest(pixels[i], lettering)
+                if (toText > 120 || toText >= nearest(pixels[i], ground)) {
+                    source[i] = true
+                    any = true
+                }
             }
         }
         if (!any) return 0
@@ -191,7 +210,13 @@ internal object AscentInpainter {
             val firstRingShare = tones?.let { t ->
                 ring.sumOf { if (distance(it[0], t.first) <= 110) it[1] else 0 }.toFloat() / samples.size
             } ?: 1f
-            if (tones != null && firstRingShare < 0.15f) {
+            val secondRingShare = tones?.let { t ->
+                ring.sumOf { if (distance(it[0], t.second) <= 60) it[1] else 0 }.toFloat() / samples.size
+            } ?: 0f
+            // Trust the two-tone split only when its lettering tone is absent from the ring AND its
+            // ground tone genuinely matches the surrounding ring (avoids bleached ground means when
+            // white-filled or white-outlined SFX letters are present).
+            if (tones != null && firstRingShare < 0.15f && secondRingShare >= 0.2f) {
                 val kept = ring.filterNot { nearTone(tones, it[0], 110) && it[1] < samples.size * 0.15f }.map { it[0] }
                 return (kept + (tones.second or OPAQUE)).toIntArray()
             }
@@ -278,8 +303,36 @@ internal object AscentInpainter {
             inText++
             if (!reached[i] && !strokes[i]) enclosed++
         }
-        if (enclosed == 0 || enclosed > inText * 0.5f) return
+        if (enclosed == 0 || enclosed > inText * 0.6f) return
         for (i in 0 until n) if (text[i] && !reached[i]) strokes[i] = true
+    }
+
+    /** [mask] grown by a Euclidean disk of [radius], kept inside [limit] so corners never look boxy. */
+    private fun dilateRound(mask: BooleanArray, limit: BooleanArray, w: Int, h: Int, radius: Int): BooleanArray {
+        if (radius <= 0) return BooleanArray(mask.size) { mask[it] && limit[it] }
+        val out = BooleanArray(mask.size)
+        val r2 = radius * radius
+        val offsets = ArrayList<IntArray>()
+        for (dy in -radius..radius) {
+            for (dx in -radius..radius) {
+                if (dx * dx + dy * dy <= r2) offsets.add(intArrayOf(dx, dy))
+            }
+        }
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                if (!mask[row + x]) continue
+                for (offset in offsets) {
+                    val nx = x + offset[0]
+                    val ny = y + offset[1]
+                    if (nx in 0 until w && ny in 0 until h) {
+                        val idx = ny * w + nx
+                        if (limit[idx]) out[idx] = true
+                    }
+                }
+            }
+        }
+        return out
     }
 
     /** [mask] grown by a square of [radius], kept inside [limit]. */
@@ -398,9 +451,12 @@ internal object AscentInpainter {
                 }
             }
         }
-        repeat(4) {
-            for (y in 0 until h) {
-                for (x in 0 until w) {
+        repeat(8) { pass ->
+            val forward = pass % 2 == 0
+            val yRange = if (forward) 0 until h else h - 1 downTo 0
+            val xRange = if (forward) 0 until w else w - 1 downTo 0
+            for (y in yRange) {
+                for (x in xRange) {
                     val i = y * w + x
                     if (!hole[i]) continue
                     var r = 0f
@@ -668,6 +724,21 @@ internal object AscentInpainter {
     private fun luma(colour: Int) = (red(colour) * 299 + green(colour) * 587 + blue(colour) * 114) / 1000
 
     fun distance(a: Int, b: Int) = abs(red(a) - red(b)) + abs(green(a) - green(b)) + abs(blue(a) - blue(b))
+
+    private fun chroma(colour: Int): Int {
+        val r = red(colour)
+        val g = green(colour)
+        val b = blue(colour)
+        return max(r, max(g, b)) - min(r, min(g, b))
+    }
+
+    /** Difference in colourfulness between [colour] and its closest ground colour (catches pastel SFX outlines). */
+    private fun chromaGap(colour: Int, among: IntArray): Int {
+        val c = chroma(colour)
+        var best = Int.MAX_VALUE
+        for (other in among) best = min(best, abs(c - chroma(other)))
+        return best
+    }
 
     private fun nearest(colour: Int, among: IntArray): Int {
         var best = Int.MAX_VALUE

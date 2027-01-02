@@ -11,6 +11,8 @@ class ComicSfxGlossaryTest {
         ComicSfxGlossary.lookup("HUFF...", "ar") shouldBe "هوف..."
         ComicSfxGlossary.lookup("GAH...", "ar") shouldBe "آه..."
         ComicSfxGlossary.lookup("WHOA!", "ar") shouldBe "واو!"
+        ComicSfxGlossary.lookup("PULL", "ar") shouldBe "سَحْب"
+        ComicSfxGlossary.lookup("STEP", "ar") shouldBe "خطوة"
         ComicSfxGlossary.lookup("碰一", "ar") shouldBe "طاخ"
         ComicSfxGlossary.lookup("啧……", "ar") shouldBe "تسك..."
         ComicSfxGlossary.lookup("嘿嘿……", "ar") shouldBe "هي هي..."

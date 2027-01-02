@@ -162,6 +162,67 @@ class AscentInpainterTest {
         ((page.pixel(245, 110) and 255) > 180) shouldBe true
     }
 
+    @Test
+    fun `pastel pink outlined white SFX on grey burst erases around glyphs without leaving pink remnants`() {
+        val page = Page(500, 320)
+        // Warm wall outside burst panel
+        page.fill(0, 0, 500, 320, 0xFFBDA896.toInt())
+        // Light grey burst panel interior
+        page.fill(100, 60, 400, 260, 0xFFD8D8D8.toInt())
+        // Two thick white-filled letters with pastel pink outlines (distance ~55-75 from grey)
+        val pastelPink = 0xFFF2BFD0.toInt()
+        val pureWhite = 0xFFFFFFFF.toInt()
+        for (left in listOf(155, 255)) {
+            page.fill(left, 115, left + 75, 205, pastelPink)
+            page.fill(left + 12, 127, left + 63, 193, pureWhite)
+        }
+        val box = BalloonField.Box(150, 110, 335, 210)
+        val block = AscentErasePlan.Block(
+            box = box,
+            lines = listOf(box),
+            paper = 0xFFD8D8D8.toInt(),
+            vertical = false,
+            onArt = true,
+        )
+
+        AscentErasePlan.erase(page, listOf(block))[0] shouldBe true
+        // Both pastel pink outline AND enclosed white interior must be rebuilt toward the grey burst.
+        val pinkRemaining = page.pixel(160, 125)
+        val whiteRemaining = page.pixel(190, 160)
+        (AscentInpainter.distance(pinkRemaining, 0xFFD8D8D8.toInt()) < 45) shouldBe true
+        (AscentInpainter.distance(whiteRemaining, 0xFFD8D8D8.toInt()) < 45) shouldBe true
+        // Clean burst corner outside the glyphs stays untouched.
+        page.pixel(115, 75) shouldBe 0xFFD8D8D8.toInt()
+    }
+
+    @Test
+    fun `SFX over textured floor keeps clean background pixels between glyphs untouched`() {
+        val page = Page(500, 300)
+        val floor = 0xFFD2D0CC.toInt()
+        val line = 0xFF8C8A86.toInt()
+        page.fill(0, 0, 500, 300, floor)
+        // Perspective floor line crossing horizontally between the letters
+        for (x in 0 until 500) page.pixels[180 * 500 + x] = line
+        // Two separated black letters with space in between (e.g. STEP)
+        page.fill(140, 110, 175, 190, gray(0))
+        page.fill(260, 110, 295, 190, gray(0))
+        val box = BalloonField.Box(135, 105, 300, 195)
+        val block = AscentErasePlan.Block(
+            box = box,
+            lines = listOf(box),
+            paper = floor,
+            vertical = false,
+            onArt = true,
+        )
+
+        AscentErasePlan.erase(page, listOf(block))[0] shouldBe true
+        // Black strokes are erased back toward floor colour
+        ((page.pixel(157, 150) and 255) > 150) shouldBe true
+        ((page.pixel(277, 150) and 255) > 150) shouldBe true
+        // Clean floor right in the gap between the two letters stays completely untouched (no solid box!)
+        page.pixel(215, 145) shouldBe floor
+    }
+
     private companion object {
         val PINK = 0xFFFFD0D0.toInt()
         fun gray(value: Int) = (0xFF shl 24) or (value shl 16) or (value shl 8) or value

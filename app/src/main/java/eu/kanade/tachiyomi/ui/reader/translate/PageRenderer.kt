@@ -51,7 +51,7 @@ object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
     // KMK -->
-    const val VERSION = 44 // Pixel-space Lens quads/angles, dual-polarity ellipsis retry, gap-aware word coverage.
+    const val VERSION = 45 // Strict flat check, round glyph-aware erase, full-context inpaint, ellipsis paragraph upgrade.
     // KMK <--
 
     private const val PADDING_PX = 4
@@ -174,7 +174,7 @@ object PageRenderer {
             if (p.block.translated.isBlank()) continue
             if (p in cleared) continue
             // KMK -->
-            if (style.restoreBackground && !TextEraser.isFlat(out, p.area, p.background)) {
+            if (style.restoreBackground && !TextEraser.isUniformFlat(out, p.area, p.background)) {
                 // Restoration always receives original OCR glyph boxes. The fitted translation
                 // rectangles are a separate coordinate space and must never drive the inpaint mask.
                 if (modelErase(out, p.area, restorationTextBoxes(written.map { it.block }), restorationOutlines)) { // KMK
@@ -195,7 +195,11 @@ object PageRenderer {
             if (p.silhouette != null) {
                 canvas.drawPath(p.silhouette, fill)
             } else if (!TextEraser.fillFlat(out, p.area, p.eraseOutline, p.background)) {
-                canvas.drawPath(outlinePath(p.eraseOutline), fill)
+                if (!style.restoreBackground) {
+                    canvas.drawPath(outlinePath(p.eraseOutline), fill)
+                } else {
+                    keptOriginal.add(p)
+                }
             }
             // KMK <--
         }
@@ -253,30 +257,40 @@ object PageRenderer {
                 line.centerX() in (box.left - LINE_SLACK)..(box.right + LINE_SLACK) &&
                     line.centerY() in (box.top - LINE_SLACK)..(box.bottom + LINE_SLACK)
             }
-            val lines = if (matched.isEmpty()) {
-                emptyList()
+            val incompleteWords = if (matched.isEmpty()) {
+                true
             } else {
-                // Check total covered word area (not union!) so a missing middle glyph like `的`
-                // between `假` and `!` still triggers adding `box` instead of staying untouched
-                // beneath the Arabic translation.
+                // Check both total covered word area and outer span so a missing middle glyph
+                // (e.g. `的` between `假` and `!`) or clipped outer letters (e.g. `S`/`H` in `SQUELCH`)
+                // trigger a single unified erase over the full block box instead of smearing partial
+                // child boxes first and re-erasing over the damage.
                 val boxArea = box.width().coerceAtLeast(1).toLong() * box.height().coerceAtLeast(1)
                 val coveredArea = matched.sumOf { word ->
                     word.box.width().coerceAtLeast(1).toLong() * word.box.height().coerceAtLeast(1)
                 }
-                if (coveredArea < boxArea * 7 / 10) matched.map { it.box } + box else matched.map { it.box }
+                val unionLeft = matched.minOf { it.box.left }
+                val unionTop = matched.minOf { it.box.top }
+                val unionRight = matched.maxOf { it.box.right }
+                val unionBottom = matched.maxOf { it.box.bottom }
+                val edgeSlack = max(8, min(box.width(), box.height()) / 5)
+                val missingEdge = unionLeft - box.left > edgeSlack ||
+                    box.right - unionRight > edgeSlack ||
+                    unionTop - box.top > edgeSlack ||
+                    box.bottom - unionBottom > edgeSlack
+                coveredArea < boxArea * 7 / 10 || missingEdge
             }
-            val polygons = if (matched.isEmpty()) {
+            val lines = if (incompleteWords) emptyList() else matched.map { it.box }
+            val polygons = if (incompleteWords) {
                 listOf(p.block.outline())
             } else {
-                val wordPolys = matched.map { it.corners.takeIf { c -> c.size == 8 } ?: emptyList() }
-                if (lines.size > matched.size) wordPolys + listOf(p.block.outline()) else wordPolys
+                matched.map { it.corners.takeIf { c -> c.size == 8 } ?: emptyList() }
             }
             AscentErasePlan.Block(
                 box = box.toEraseBox(),
                 lines = lines.map { it.toEraseBox() },
                 paper = balloon?.ground ?: p.background,
                 vertical = p.block.verticalSource,
-                onArt = balloon == null && !TextEraser.isFlat(out, p.area, p.background),
+                onArt = balloon == null && !TextEraser.isUniformFlat(out, p.area, p.background),
                 balloon = balloon?.bounds,
                 runs = balloon?.runs().orEmpty(),
                 polygons = polygons,

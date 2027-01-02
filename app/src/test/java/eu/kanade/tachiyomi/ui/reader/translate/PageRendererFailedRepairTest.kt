@@ -146,5 +146,23 @@ class PageRendererFailedRepairTest {
 
         rendered(source, RenderStyle()).contentEquals(source) shouldBe false
     }
+
+    @Test
+    fun isUniformFlatRejectsCrossingFloorLinesButAcceptsSolidBubbles() {
+        val solid = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888)
+        solid.eraseColor(Color.rgb(245, 245, 245))
+        val area = Rect(20, 20, 100, 60)
+        TextEraser.isUniformFlat(solid, area, Color.rgb(245, 245, 245)) shouldBe true
+
+        // Add crossing dark floor perspective lines right across the text ring (like STEP on wood floor).
+        for (y in 0 until 80) {
+            solid.setPixel(40, y, Color.rgb(80, 80, 80))
+            solid.setPixel(41, y, Color.rgb(80, 80, 80))
+            solid.setPixel(75, y, Color.rgb(80, 80, 80))
+            solid.setPixel(76, y, Color.rgb(80, 80, 80))
+        }
+        TextEraser.isUniformFlat(solid, area, Color.rgb(245, 245, 245)) shouldBe false
+        solid.recycle()
+    }
 }
 // KMK <--
