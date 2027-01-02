@@ -51,7 +51,7 @@ object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
     // KMK -->
-    const val VERSION = 38 // Ascent background erasure is restored.
+    const val VERSION = 39 // Neighbour-aware partial drawing.
     // KMK <--
 
     private const val PADDING_PX = 4
@@ -94,6 +94,7 @@ object PageRenderer {
         analysedPage: CaptionRegion.Page? = null,
         // KMK: (reading order, where and how large the block's translation went), for the diagnostics report
         onLayout: (Int, String) -> Unit = { _, _ -> },
+        neighbours: List<Rect> = emptyList(),
     ): Bitmap {
         val out = if (source.isMutable && source.config == Bitmap.Config.ARGB_8888) {
             source
@@ -146,9 +147,11 @@ object PageRenderer {
         val page = if (written.isEmpty()) null else analysedPage?.takeIf { it.matches(out) } ?: CaptionRegion.page(out)
         val rooms = written.map { room(page!!, it.area.toArea(), it.background, it.block.verticalSource, out.width) }
         val inBalloon = written.indices.filter { rooms[it].second }.map { written[it] }.toSet()
+        val others = neighbours.filter { other -> written.none { Rect.intersects(it.block.box, other) } }
+            .map { it.toArea() }
         val separated = separateAreas(
-            rooms.map { it.first },
-            written.map { it.block.box.toArea() },
+            rooms.map { it.first } + others,
+            written.map { it.block.box.toArea() } + others,
         )
         val textAreas = written.indices.associate {
             written[it] to Rect(separated[it].left, separated[it].top, separated[it].right, separated[it].bottom)

@@ -1143,6 +1143,7 @@ object PageTranslationService {
                                     priority = priority,
                                     analysedPage = analysedPage,
                                     publishStatus = publishStatus,
+                                    neighbours = blocks.map { it.box },
                                 )
                                 renderSuccessful = restored && renderSuccessful
                                 renderedBlockIds += reusedBlocks.map { it.id }
@@ -1247,6 +1248,7 @@ object PageTranslationService {
                                                 priority = priority,
                                                 analysedPage = analysedPage,
                                                 publishStatus = publishStatus,
+                                                neighbours = blocks.map { it.box },
                                             )
                                             if (!restored) renderSuccessful = false
                                             renderedBlockIds += partialBlocks.map { it.id }
@@ -1371,6 +1373,7 @@ object PageTranslationService {
                             analysedPage = analysedPage,
                             publishStatus = publishStatus,
                             metrics = metrics, // KMK
+                            neighbours = blocks.map { it.box },
                         ) && renderSuccessful
                     }
                     ensureVisiblePage(publishStatus, priority)
@@ -1436,6 +1439,7 @@ object PageTranslationService {
         analysedPage: CaptionRegion.Page?,
         publishStatus: Boolean,
         metrics: PageMetrics? = null, // KMK
+        neighbours: List<Rect> = emptyList(),
     ): Boolean {
         if (blocks.isEmpty()) return true
         ensureVisiblePage(publishStatus, priority)
@@ -1460,6 +1464,7 @@ object PageTranslationService {
                 },
                 onModelFailed = { modelFailed = true },
                 onLayout = { order, note -> metrics?.layout(order, note) }, // KMK
+                neighbours = neighbours,
             )
             return !modelFailed
         } finally {
