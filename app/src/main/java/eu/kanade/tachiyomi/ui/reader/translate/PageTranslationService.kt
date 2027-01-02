@@ -1373,7 +1373,7 @@ object PageTranslationService {
                             analysedPage = analysedPage,
                             publishStatus = publishStatus,
                             metrics = metrics, // KMK
-                            neighbours = blocks.map { it.box },
+                            neighbours = translatedBlocks.map { it.box },
                         ) && renderSuccessful
                     }
                     ensureVisiblePage(publishStatus, priority)
