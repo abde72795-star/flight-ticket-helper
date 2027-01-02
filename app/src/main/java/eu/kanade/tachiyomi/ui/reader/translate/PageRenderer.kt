@@ -51,7 +51,7 @@ object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
     // KMK -->
-    const val VERSION = 41 // Never paint a solid fallback box over non-flat artwork.
+    const val VERSION = 42 // Erase uncovered part of block box when word boxes are partial.
     // KMK <--
 
     private const val PADDING_PX = 4
@@ -245,18 +245,28 @@ object PageRenderer {
         val blocks = texts.map { p ->
             val box = p.block.box
             val balloon = CaptionRegion.balloonAt(page, box.toArea())
-            // Chromium Lens already supplies word rectangles. Use those as precise erase runs;
-            // fall back to the block rectangle inside AscentErasePlan when no word geometry exists.
+            // Chromium Lens already supplies word rectangles. Keep any word centered inside the block,
+            // and include the full block box when word boxes only cover a fraction of it (so missing
+            // glyphs like `碰` next to `一` or a second line like `生气` are never left behind).
             val matched = p.block.wordBoxes.filter { word ->
                 val line = word.box
-                line.left >= box.left - LINE_SLACK && line.top >= box.top - LINE_SLACK &&
-                    line.right <= box.right + LINE_SLACK && line.bottom <= box.bottom + LINE_SLACK
+                line.centerX() in (box.left - LINE_SLACK)..(box.right + LINE_SLACK) &&
+                    line.centerY() in (box.top - LINE_SLACK)..(box.bottom + LINE_SLACK)
             }
-            val lines = matched.map { it.box }
-            val polygons = if (matched.isNotEmpty()) {
-                matched.map { it.corners.takeIf { c -> c.size == 8 } ?: emptyList() }
+            val lines = if (matched.isEmpty()) {
+                emptyList()
             } else {
+                val union = Rect(matched.first().box)
+                matched.drop(1).forEach { union.union(it.box) }
+                val unionArea = union.width().coerceAtLeast(1).toLong() * union.height().coerceAtLeast(1)
+                val boxArea = box.width().coerceAtLeast(1).toLong() * box.height().coerceAtLeast(1)
+                if (unionArea < boxArea * 7 / 10) matched.map { it.box } + box else matched.map { it.box }
+            }
+            val polygons = if (matched.isEmpty()) {
                 listOf(p.block.outline())
+            } else {
+                val wordPolys = matched.map { it.corners.takeIf { c -> c.size == 8 } ?: emptyList() }
+                if (lines.size > matched.size) wordPolys + listOf(p.block.outline()) else wordPolys
             }
             AscentErasePlan.Block(
                 box = box.toEraseBox(),

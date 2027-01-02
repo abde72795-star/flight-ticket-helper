@@ -69,6 +69,35 @@ class PageRendererFailedRepairTest {
     }
 
     @Test
+    fun partialWordBoxesStillEraseUncoveredGlyphsInsideBlockBox() {
+        val bitmap = Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.rgb(202, 210, 213))
+        // Left glyph (uncovered by partial wordBoxes) + right dash (covered)
+        for (y in 25..55) for (x in 25..55) if (x in 35..41 || y in 37..43) bitmap.setPixel(x, y, Color.BLACK)
+        for (y in 38..42) for (x in 80..120) bitmap.setPixel(x, y, Color.BLACK)
+
+        val block = TranslatedBlock(
+            box = Rect(20, 20, 128, 60),
+            original = "碰一",
+            translated = "",
+            wordBoxes = listOf(OcrWordBox("一", "", Rect(78, 34, 124, 46))),
+        )
+        // Render with a non-blank translation and inspect only the left glyph center before text overrides it.
+        val translated = TranslatedBlock(
+            box = block.box,
+            original = block.original,
+            translated = "X",
+            wordBoxes = block.wordBoxes,
+        )
+        PageRenderer.render(bitmap, listOf(translated), RenderStyle(opacity = 0f))
+
+        // Uncovered black glyph stroke on the left (x=28, y=40 is horizontal bar far from centered 'X') is cleared!
+        val cleared = bitmap.getPixel(38, 28)
+        (Color.red(cleared) > 150) shouldBe true
+        bitmap.recycle()
+    }
+
+    @Test
     fun artworkIsLeftUntouchedWhenItsRepairFails() {
         val source = artwork()
 

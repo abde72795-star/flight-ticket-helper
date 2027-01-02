@@ -759,7 +759,7 @@ object PageTranslationService {
             "translation-language-stage=${preferences.translationLanguageStage().get()}",
             "translation-language-secondary=${preferences.translationSecondaryLanguage().get()}",
             "translation-language-tertiary=${preferences.translationTertiaryLanguage().get()}",
-            "ocr-pipeline=chromium-lens-crupload-protobuf-full-page-v2",
+            "ocr-pipeline=chromium-lens-crupload-protobuf-full-page-v3",
             "ocr-reading=chromium-lens-only-v1",
             "translation-quality=arabic-script-gate-v4-indexed-comic-accuracy",
             "translation-scheduling=progressive-400-700-700-context-v4",
@@ -1857,5 +1857,5 @@ object PageTranslationService {
     private const val NO_SOURCE_LANGUAGE_TEXT = "لا يوجد نص باللغة المصدر المختارة في هذه الصفحة" // KMK
     // KMK -->
     // KMK <--
-    private const val CLEAN_PATCH_VERSION = "ascent-plan-v3" // KMK: Shinpo UV rewritten, older patches are stale
+    private const val CLEAN_PATCH_VERSION = "ascent-plan-v4" // KMK: Shinpo UV rewritten, older patches are stale
 }

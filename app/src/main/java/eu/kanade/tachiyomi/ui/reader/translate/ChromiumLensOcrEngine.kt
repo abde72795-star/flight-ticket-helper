@@ -42,7 +42,7 @@ internal class ChromiumLensOcrEngine(
         .cookieJar(CookieJar.NO_COOKIES)
         .build()
 
-    override val id = "chromium-lens-crupload-protobuf-full-page-v2"
+    override val id = "chromium-lens-crupload-protobuf-full-page-v3"
 
     override suspend fun recognise(bitmap: Bitmap, sourceLanguage: String): List<TextBlock> {
         val started = SystemClock.elapsedRealtime()
@@ -57,20 +57,21 @@ internal class ChromiumLensOcrEngine(
         } else {
             detected.mapNotNull { block -> scaleBack(block, scaleX, scaleY, bitmap.width, bitmap.height) }
         }
-        // Google Lens sometimes drops entire speech bubbles containing trailing ellipsis dots (`……`)
-        // while still returning content_language=zh-Hani. Retry only flat unread bubbles with removed
-        // isolated dots on a throwaway crop via the exact same Chromium Lens endpoint (zero local OCR).
-        val recovered = retryMissedEllipsisBubbles(bitmap, primary, ocrLanguage)
-        val result = if (recovered.isEmpty()) {
+        // Google Lens drops entire speech bubbles containing trailing ellipsis dots (`……`) —
+        // including inside merged double bubbles and spiky bubbles — while still reporting
+        // content_language=zh-Hani. Strip aligned ellipsis dots on a single throwaway copy of the
+        // page and merge back only the newly recovered real-text blocks (zero local OCR).
+        val recovered = retryWithoutEllipsisDots(bitmap, primary, ocrLanguage)
+        val result = if (recovered.size == primary.size && recovered.indices.all { recovered[it] === primary[it] }) {
             primary
         } else {
-            (primary + recovered)
+            recovered
                 .sortedWith(compareBy({ it.box.top }, { it.box.left }))
                 .mapIndexed { index, block -> block.copy(readingOrder = index) }
         }
         logcat(LogPriority.INFO) {
             "Chromium Lens OCR: ${bitmap.width}x${bitmap.height}, sent=${encoded.width}x${encoded.height}, " +
-                "paragraphs=${primary.size}, recovered=${recovered.size}, elapsed=${SystemClock.elapsedRealtime() - started}ms"
+                "primary=${primary.size}, total=${result.size}, elapsed=${SystemClock.elapsedRealtime() - started}ms"
         }
         return result
     }
@@ -120,96 +121,45 @@ internal class ChromiumLensOcrEngine(
         }
     }
 
-    private suspend fun retryMissedEllipsisBubbles(
+    private suspend fun retryWithoutEllipsisDots(
         bitmap: Bitmap,
-        existing: List<TextBlock>,
+        primary: List<TextBlock>,
         ocrLanguage: String,
     ): List<TextBlock> {
-        val candidates = try {
-            val scale = max(1, bitmap.width / MISSED_SCAN_WIDTH)
-            val sw = max(1, bitmap.width / scale)
-            val sh = max(1, bitmap.height / scale)
-            val small = if (sw == bitmap.width && sh == bitmap.height) {
-                bitmap
-            } else {
-                Bitmap.createScaledBitmap(bitmap, sw, sh, true)
-            }
-            val pixels = IntArray(sw * sh)
-            try {
-                small.getPixels(pixels, 0, sw, 0, 0, sw, sh)
-            } finally {
-                if (small !== bitmap) small.recycle()
-            }
-            val hitBoxes = existing.map { intArrayOf(it.box.left, it.box.top, it.box.right, it.box.bottom) }
-            ChromiumLensBubbleRetry.findCandidates(pixels, sw, sh, bitmap.width, bitmap.height, scale, hitBoxes)
-                .take(MAX_MISSED_BUBBLES)
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 64 || h < 64 || w.toLong() * h > MAX_ELLIPSIS_SCAN_PIXELS) return primary
+        val cleaned = try {
+            val pixels = IntArray(w * h)
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            ChromiumLensEllipsisRetry.stripAlignedEllipses(pixels, w, h)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Throwable) {
-            return emptyList()
+            return primary
         }
-        if (candidates.isEmpty()) return emptyList()
+        if (cleaned.dots.size < MIN_ELLIPSIS_DOTS) return primary
 
-        val recovered = ArrayList<TextBlock>()
-        for (bubble in candidates) {
-            val cw = bubble.right - bubble.left
-            val ch = bubble.bottom - bubble.top
-            if (cw < 32 || ch < 32) continue
-            val cropPixels = IntArray(cw * ch)
-            bitmap.getPixels(cropPixels, 0, cw, bubble.left, bubble.top, cw, ch)
-            val paper = ChromiumLensBubbleRetry.paperColour(cropPixels, cw, ch) ?: continue
-            if (ChromiumLensBubbleRetry.interiorInkCount(cropPixels, cw, ch, paper) < MIN_BUBBLE_INK) continue
-            val maxDot = (bitmap.width / 56).coerceIn(10, 28)
-            val cleaned = ChromiumLensBubbleRetry.stripIsolatedDots(cropPixels, cw, ch, paper, maxDot)
-            if (cleaned.dots.size < MIN_ELLIPSIS_DOTS) continue
-
-            val cropBitmap = Bitmap.createBitmap(cleaned.pixels, cw, ch, Bitmap.Config.ARGB_8888)
-            val (blocks, encodedWidth, encodedHeight) = try {
-                val encoded = encodePage(cropBitmap)
-                Triple(queryLens(encoded, ocrLanguage), encoded.width, encoded.height)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Throwable) {
-                Triple(emptyList(), cw, ch)
-            } finally {
-                cropBitmap.recycle()
-            }
-            if (blocks.isEmpty()) continue
-            val sx = cw.toFloat() / encodedWidth
-            val sy = ch.toFloat() / encodedHeight
-            val rescaled = if (sx == 1f && sy == 1f) {
-                blocks
+        val cleanBitmap = Bitmap.createBitmap(cleaned.pixels, w, h, Bitmap.Config.ARGB_8888)
+        val secondary = try {
+            val encoded = encodePage(cleanBitmap)
+            val detected = queryLens(encoded, ocrLanguage)
+            val sx = w.toFloat() / encoded.width
+            val sy = h.toFloat() / encoded.height
+            if (sx == 1f && sy == 1f) {
+                detected
             } else {
-                blocks.mapNotNull { scaleBack(it, sx, sy, cw, ch) }
+                detected.mapNotNull { block -> scaleBack(block, sx, sy, w, h) }
             }
-            for (block in rescaled) {
-                val expanded = ChromiumLensBubbleRetry.expandForDots(
-                    intArrayOf(block.box.left, block.box.top, block.box.right, block.box.bottom),
-                    cleaned.dots,
-                )
-                val moved = block.offsetBy(bubble.left, bubble.top)
-                val finalBox = Rect(
-                    (expanded[0] + bubble.left).coerceIn(0, bitmap.width),
-                    (expanded[1] + bubble.top).coerceIn(0, bitmap.height),
-                    (expanded[2] + bubble.left).coerceIn(0, bitmap.width),
-                    (expanded[3] + bubble.top).coerceIn(0, bitmap.height),
-                )
-                recovered += if (finalBox == moved.box) {
-                    moved
-                } else {
-                    moved.copy(
-                        box = finalBox,
-                        corners = TextGeometry.rectCorners(
-                            finalBox.left.toFloat(),
-                            finalBox.top.toFloat(),
-                            finalBox.right.toFloat(),
-                            finalBox.bottom.toFloat(),
-                        ),
-                    )
-                }
-            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            return primary
+        } finally {
+            cleanBitmap.recycle()
         }
-        return recovered
+        if (secondary.isEmpty()) return primary
+        return ChromiumLensEllipsisRetry.mergeRecovered(primary, secondary, cleaned.dots, w, h)
     }
 
     private fun scaleBack(
@@ -289,21 +239,25 @@ internal class ChromiumLensOcrEngine(
         const val MAX_IMAGE_PIXELS = 2_000_000L
         const val MAX_IMAGE_EDGE = 2200
         const val JPEG_QUALITY = 94
-        const val MISSED_SCAN_WIDTH = 300
-        const val MAX_MISSED_BUBBLES = 4
-        const val MIN_BUBBLE_INK = 80
+        const val MAX_ELLIPSIS_SCAN_PIXELS = 6_000_000L
         const val MIN_ELLIPSIS_DOTS = 2
     }
 }
 
 /**
- * Pure pixel-geometry helper (zero OCR) that locates bright flat speech bubbles Chromium Lens skipped
- * and removes isolated ellipsis dot sequences (`……`) on a throwaway crop so Lens reads the text.
+ * Pure pixel-geometry helper (zero OCR) that strips horizontally aligned ellipsis dots (`……`)
+ * on bright flat bubbles across a full page before a single extra Chromium Lens request, then
+ * merges back only the newly recovered real-text blocks (works on merged double bubbles,
+ * spiky bubbles, and punctuation-only primary hits).
  */
-internal object ChromiumLensBubbleRetry {
-    data class Bubble(val left: Int, val top: Int, val right: Int, val bottom: Int)
-    data class Dot(val left: Int, val top: Int, val right: Int, val bottom: Int)
-    data class CleanedCrop(val pixels: IntArray, val dots: List<Dot>)
+internal object ChromiumLensEllipsisRetry {
+    data class Dot(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        val centerX: Int get() = (left + right) / 2
+        val centerY: Int get() = (top + bottom) / 2
+        val diameter: Int get() = max(right - left, bottom - top)
+    }
+
+    data class CleanedPage(val pixels: IntArray, val dots: List<Dot>)
 
     private fun luma(p: Int): Int = (((p shr 16) and 0xFF) * 299 + ((p shr 8) and 0xFF) * 587 + (p and 0xFF) * 114) / 1000
     private fun dist(a: Int, b: Int): Int =
@@ -311,193 +265,123 @@ internal object ChromiumLensBubbleRetry {
             abs(((a shr 8) and 0xFF) - ((b shr 8) and 0xFF)) +
             abs((a and 0xFF) - (b and 0xFF))
 
-    fun findCandidates(
-        pixels: IntArray,
-        sw: Int,
-        sh: Int,
-        fullWidth: Int,
-        fullHeight: Int,
-        scale: Int,
-        existingBoxes: List<IntArray>,
-    ): List<Bubble> {
-        val seen = BooleanArray(sw * sh)
-        val queue = IntArray(sw * sh)
-        val minPixels = (sw * sh * 0.008).toInt()
-        val maxPixels = (sw * sh * 0.25).toInt()
-        val found = ArrayList<Bubble>()
-        for (sy in 0 until sh) {
-            for (sx in 0 until sw) {
-                val start = sy * sw + sx
-                if (seen[start] || luma(pixels[start]) < 145) continue
-                val seed = pixels[start]
-                var head = 0
-                var tail = 0
-                queue[tail++] = start
-                seen[start] = true
-                var minX = sx
-                var maxX = sx
-                var minY = sy
-                var maxY = sy
-                var touchesEdge = false
-                while (head < tail) {
-                    val i = queue[head++]
-                    val x = i % sw
-                    val y = i / sw
-                    if (x < minX) minX = x
-                    if (x > maxX) maxX = x
-                    if (y < minY) minY = y
-                    if (y > maxY) maxY = y
-                    if (x == 0 || y == 0 || x == sw - 1 || y == sh - 1) touchesEdge = true
-                    if (x > 0) {
-                        val j = i - 1
-                        if (!seen[j] && luma(pixels[j]) >= 140 && dist(pixels[j], seed) <= 45) {
-                            seen[j] = true
-                            queue[tail++] = j
-                        }
-                    }
-                    if (x < sw - 1) {
-                        val j = i + 1
-                        if (!seen[j] && luma(pixels[j]) >= 140 && dist(pixels[j], seed) <= 45) {
-                            seen[j] = true
-                            queue[tail++] = j
-                        }
-                    }
-                    if (y > 0) {
-                        val j = i - sw
-                        if (!seen[j] && luma(pixels[j]) >= 140 && dist(pixels[j], seed) <= 45) {
-                            seen[j] = true
-                            queue[tail++] = j
-                        }
-                    }
-                    if (y < sh - 1) {
-                        val j = i + sw
-                        if (!seen[j] && luma(pixels[j]) >= 140 && dist(pixels[j], seed) <= 45) {
-                            seen[j] = true
-                            queue[tail++] = j
-                        }
-                    }
-                }
-                if (touchesEdge || tail < minPixels || tail > maxPixels) continue
-                val area = (maxX - minX + 1) * (maxY - minY + 1)
-                if (tail < area * 0.45) continue
-                val fx0 = (minX * scale).coerceIn(0, fullWidth)
-                val fy0 = (minY * scale).coerceIn(0, fullHeight)
-                val fx1 = ((maxX + 1) * scale).coerceIn(fx0, fullWidth)
-                val fy1 = ((maxY + 1) * scale).coerceIn(fy0, fullHeight)
-                if (existingBoxes.any { it[0] < fx1 && it[2] > fx0 && it[1] < fy1 && it[3] > fy0 }) continue
-                found += Bubble(fx0, fy0, fx1, fy1)
-            }
-        }
-        return found
-    }
+    fun hasReadableText(text: String): Boolean = text.any { it.isLetterOrDigit() }
 
-    fun paperColour(pixels: IntArray, width: Int, height: Int): Int? {
-        var sr = 0L
-        var sg = 0L
-        var sb = 0L
-        var count = 0L
-        for (y in 0 until height step 2) {
-            for (x in 0 until width step 2) {
-                val c = pixels[y * width + x]
-                if (luma(c) >= 145) {
-                    sr += (c shr 16) and 0xFF
-                    sg += (c shr 8) and 0xFF
-                    sb += c and 0xFF
-                    count++
-                }
-            }
-        }
-        if (count == 0L) return null
-        return (0xFF shl 24) or ((sr / count).toInt() shl 16) or ((sg / count).toInt() shl 8) or (sb / count).toInt()
-    }
-
-    fun interiorInkCount(pixels: IntArray, width: Int, height: Int, paper: Int): Int {
-        var count = 0
-        for (y in 10 until height - 10) {
-            val row = y * width
-            for (x in 10 until width - 10) {
-                val c = pixels[row + x]
-                if (dist(c, paper) > 95 && luma(c) < 100) {
-                    var sides = 0
-                    if (dist(pixels[row + x - 10], paper) <= 50) sides++
-                    if (dist(pixels[row + x + 10], paper) <= 50) sides++
-                    if (dist(pixels[(y - 10) * width + x], paper) <= 50) sides++
-                    if (dist(pixels[(y + 10) * width + x], paper) <= 50) sides++
-                    if (sides >= 2) count++
-                }
-            }
-        }
-        return count
-    }
-
-    fun stripIsolatedDots(pixels: IntArray, width: Int, height: Int, paper: Int, maxDot: Int = 16): CleanedCrop {
+    fun stripAlignedEllipses(pixels: IntArray, width: Int, height: Int): CleanedPage {
         val out = pixels.copyOf()
         val seen = BooleanArray(width * height)
-        val queue = IntArray(width * height)
-        val dots = ArrayList<Dot>()
+        val queue = IntArray(1024)
+        val maxDot = (width / 56).coerceIn(8, 24)
         val maxArea = maxDot * maxDot * 4 / 5
-        for (i in pixels.indices) {
-            if (seen[i] || dist(pixels[i], paper) <= 65) continue
-            var head = 0
-            var tail = 0
-            queue[tail++] = i
-            seen[i] = true
-            var x0 = i % width
-            var x1 = x0
-            var y0 = i / width
-            var y1 = y0
-            while (head < tail) {
-                val p = queue[head++]
-                val px = p % width
-                val py = p / width
-                if (px < x0) x0 = px
-                if (px > x1) x1 = px
-                if (py < y0) y0 = py
-                if (py > y1) y1 = py
-                for (dy in -1..1) {
-                    val ny = py + dy
-                    if (ny !in 0 until height) continue
-                    for (dx in -1..1) {
-                        val nx = px + dx
-                        if (nx !in 0 until width) continue
-                        val j = ny * width + nx
-                        if (!seen[j] && dist(pixels[j], paper) > 65) {
-                            seen[j] = true
-                            queue[tail++] = j
+        val candidates = ArrayList<Pair<Dot, Int>>()
+
+        for (y in 4 until height - 4) {
+            for (x in 4 until width - 4) {
+                val i = y * width + x
+                if (seen[i] || luma(pixels[i]) >= 100) continue
+                var head = 0
+                var tail = 0
+                queue[tail++] = i
+                seen[i] = true
+                var x0 = x
+                var x1 = x
+                var y0 = y
+                var y1 = y
+                var overflow = false
+                while (head < tail) {
+                    val p = queue[head++]
+                    val cx = p % width
+                    val cy = p / width
+                    if (cx < x0) x0 = cx
+                    if (cx > x1) x1 = cx
+                    if (cy < y0) y0 = cy
+                    if (cy > y1) y1 = cy
+                    for (dy in -1..1) {
+                        val ny = cy + dy
+                        if (ny !in 0 until height) continue
+                        for (dx in -1..1) {
+                            val nx = cx + dx
+                            if (nx !in 0 until width) continue
+                            val j = ny * width + nx
+                            if (!seen[j] && luma(pixels[j]) < 120) {
+                                seen[j] = true
+                                if (tail >= queue.size) {
+                                    overflow = true
+                                } else {
+                                    queue[tail++] = j
+                                }
+                            }
                         }
                     }
                 }
-            }
-            val bw = x1 - x0 + 1
-            val bh = y1 - y0 + 1
-            if (tail in 4..maxArea && bw <= maxDot && bh <= maxDot && abs(bw - bh) <= 6) {
-                var isolated = true
-                for (y in max(0, y0 - 5)..min(height - 1, y1 + 5)) {
-                    for (x in max(0, x0 - 5)..min(width - 1, x1 + 5)) {
-                        if (x in (x0 - 1)..(x1 + 1) && y in (y0 - 1)..(y1 + 1)) continue
-                        if (dist(pixels[y * width + x], paper) > 65) {
-                            isolated = false
-                            break
+                if (overflow) continue
+                val bw = x1 - x0 + 1
+                val bh = y1 - y0 + 1
+                if (tail !in 4..maxArea || bw > maxDot || bh > maxDot || abs(bw - bh) > max(3, maxDot / 3)) continue
+
+                var sr = 0L
+                var sg = 0L
+                var sb = 0L
+                var sc = 0L
+                var bad = 0L
+                val rx0 = max(0, x0 - 5)
+                val rx1 = min(width - 1, x1 + 5)
+                val ry0 = max(0, y0 - 5)
+                val ry1 = min(height - 1, y1 + 5)
+                for (yy in ry0..ry1) {
+                    for (xx in rx0..rx1) {
+                        if (xx in (x0 - 2)..(x1 + 2) && yy in (y0 - 2)..(y1 + 2)) continue
+                        val c = pixels[yy * width + xx]
+                        if (luma(c) < 140) {
+                            bad++
+                        } else {
+                            sr += (c shr 16) and 0xFF
+                            sg += (c shr 8) and 0xFF
+                            sb += c and 0xFF
+                            sc++
                         }
                     }
-                    if (!isolated) break
                 }
-                if (isolated) {
-                    val l = max(0, x0 - 3)
-                    val t = max(0, y0 - 3)
-                    val r = min(width, x1 + 4)
-                    val b = min(height, y1 + 4)
-                    for (y in t until b) {
-                        for (x in l until r) out[y * width + x] = paper
+                if (sc == 0L || bad > sc / 10L) continue
+                val paper = (0xFF shl 24) or ((sr / sc).toInt() shl 16) or ((sg / sc).toInt() shl 8) or (sb / sc).toInt()
+                var far = 0L
+                for (yy in ry0..ry1) {
+                    for (xx in rx0..rx1) {
+                        if (xx in (x0 - 2)..(x1 + 2) && yy in (y0 - 2)..(y1 + 2)) continue
+                        if (dist(pixels[yy * width + xx], paper) > 65) far++
                     }
-                    dots += Dot(l, t, r, b)
                 }
+                if (far > (sc + bad) / 8L) continue
+                candidates += Dot(x0, y0, x1 + 1, y1 + 1) to paper
             }
         }
-        return CleanedCrop(out, dots)
+
+        val erased = ArrayList<Dot>()
+        for (i in candidates.indices) {
+            val (a, paper) = candidates[i]
+            val dia = a.diameter.coerceAtLeast(1)
+            val hasAlignedMate = candidates.indices.any { j ->
+                if (i == j) return@any false
+                val b = candidates[j].first
+                val bd = b.diameter.coerceAtLeast(1)
+                abs(a.centerY - b.centerY) <= max(4, dia) &&
+                    abs(dia - bd) <= max(3, dia / 2) &&
+                    abs(a.centerX - b.centerX) in dia..(dia * 5)
+            }
+            if (!hasAlignedMate) continue
+            val l = max(0, a.left - 3)
+            val t = max(0, a.top - 3)
+            val r = min(width, a.right + 3)
+            val b = min(height, a.bottom + 3)
+            for (yy in t until b) {
+                for (xx in l until r) out[yy * width + xx] = paper
+            }
+            erased += Dot(l, t, r, b)
+        }
+        return CleanedPage(out, erased)
     }
 
-    /** Expands a recovered text box to include ellipsis dots sitting on the same horizontal line. */
+    /** Expands a recovered text box horizontally to cover adjacent stripped ellipsis dots. */
     fun expandForDots(box: IntArray, dots: List<Dot>): IntArray {
         val h = max(1, box[3] - box[1])
         val maxGap = max(24, h * 3)
@@ -506,8 +390,7 @@ internal object ChromiumLensBubbleRetry {
         var right = box[2]
         var bottom = box[3]
         for (dot in dots) {
-            val dotCenterY = (dot.top + dot.bottom) / 2
-            val overlapsY = dotCenterY in (box[1] - h / 2)..(box[3] + h / 2)
+            val overlapsY = dot.centerY in (box[1] - h / 2)..(box[3] + h / 2)
             val nearX = dot.left <= right + maxGap && dot.right >= left - maxGap
             if (overlapsY && nearX) {
                 left = min(left, dot.left)
@@ -517,6 +400,58 @@ internal object ChromiumLensBubbleRetry {
             }
         }
         return intArrayOf(left, top, right, bottom)
+    }
+
+    private fun overlapRatio(a: Rect, b: Rect): Float {
+        val ox = min(a.right, b.right) - max(a.left, b.left)
+        val oy = min(a.bottom, b.bottom) - max(a.top, b.top)
+        if (ox <= 0 || oy <= 0) return 0f
+        val areaA = (a.width().coerceAtLeast(1).toLong() * a.height().coerceAtLeast(1)).toFloat()
+        return (ox.toLong() * oy).toFloat() / areaA
+    }
+
+    fun mergeRecovered(
+        primary: List<TextBlock>,
+        secondary: List<TextBlock>,
+        dots: List<Dot>,
+        width: Int,
+        height: Int,
+    ): List<TextBlock> {
+        val keptPrimary = primary.filter { hasReadableText(it.text) }.toMutableList()
+        val added = ArrayList<TextBlock>()
+        for (candidate in secondary) {
+            if (!hasReadableText(candidate.text)) continue
+            if (keptPrimary.any { overlapRatio(candidate.box, it.box) >= 0.35f }) continue
+            val expanded = expandForDots(
+                intArrayOf(candidate.box.left, candidate.box.top, candidate.box.right, candidate.box.bottom),
+                dots,
+            )
+            val finalBox = Rect(
+                expanded[0].coerceIn(0, width),
+                expanded[1].coerceIn(0, height),
+                expanded[2].coerceIn(0, width),
+                expanded[3].coerceIn(0, height),
+            )
+            added += if (finalBox == candidate.box) {
+                candidate
+            } else {
+                candidate.copy(
+                    box = finalBox,
+                    corners = TextGeometry.rectCorners(
+                        finalBox.left.toFloat(),
+                        finalBox.top.toFloat(),
+                        finalBox.right.toFloat(),
+                        finalBox.bottom.toFloat(),
+                    ),
+                )
+            }
+        }
+        if (added.isEmpty()) return primary
+        // Drop punctuation-only primary blocks (like `...` / `..`) when a recovered block covers them.
+        val punctuationPrimary = primary.filter { block ->
+            !hasReadableText(block.text) && added.none { Rect.intersects(it.box, block.box) }
+        }
+        return keptPrimary + punctuationPrimary + added
     }
 }
 
