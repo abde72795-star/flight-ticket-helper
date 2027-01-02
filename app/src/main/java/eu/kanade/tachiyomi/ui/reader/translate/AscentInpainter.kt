@@ -148,7 +148,11 @@ internal object AscentInpainter {
         return BalloonField.Box(left, top, right, bottom)
     }
 
-    /** The colours around the lettering: a ring outside [rect], or a grid inside it when the ring is short. */
+    /**
+     * The colours around the lettering: a ring just outside the text mask (so wide push-pull context
+     * never drags in an unrelated neighbouring panel or wall), falling back to a ring outside [rect]
+     * or a grid inside it when the tight ring leaves too few samples.
+     */
     private fun groundColours(
         canvas: Canvas,
         rect: BalloonField.Box,
@@ -163,21 +167,50 @@ internal object AscentInpainter {
             if (allowed != null && !allowed.contains(x, y)) return
             samples.add(canvas.pixel(x, y))
         }
-        val stepX = max(1, rect.width / 64)
-        val stepY = max(1, rect.height / 32)
-        for (d in 1..3) {
-            var x = rect.left - d
-            while (x <= rect.right + d) {
-                take(x, rect.top - d)
-                take(x, rect.bottom - 1 + d)
-                x += stepX
+        fun sampleRing(box: BalloonField.Box, distances: IntArray) {
+            val stepX = max(1, box.width / 64)
+            val stepY = max(1, box.height / 32)
+            for (d in distances) {
+                var x = box.left - d
+                while (x <= box.right + d) {
+                    take(x, box.top - d)
+                    take(x, box.bottom - 1 + d)
+                    x += stepX
+                }
+                var y = box.top - d
+                while (y <= box.bottom + d) {
+                    take(box.left - d, y)
+                    take(box.right - 1 + d, y)
+                    y += stepY
+                }
             }
-            var y = rect.top - d
-            while (y <= rect.bottom + d) {
-                take(rect.left - d, y)
-                take(rect.right - 1 + d, y)
-                y += stepY
+        }
+        var minX = rect.width
+        var minY = rect.height
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until rect.height) {
+            val row = y * rect.width
+            for (x in 0 until rect.width) {
+                if (!text[row + x]) continue
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
             }
+        }
+        if (maxX >= minX && maxY >= minY) {
+            val textBox = BalloonField.Box(
+                rect.left + minX,
+                rect.top + minY,
+                rect.left + maxX + 1,
+                rect.top + maxY + 1,
+            )
+            sampleRing(textBox, intArrayOf(2, 4, 6))
+        }
+        if (samples.size < 12) {
+            samples.clear()
+            sampleRing(rect, intArrayOf(1, 2, 3))
         }
         if (samples.size < 12) {
             samples.clear()
