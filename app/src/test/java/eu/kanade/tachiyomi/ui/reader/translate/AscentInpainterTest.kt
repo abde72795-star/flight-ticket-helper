@@ -125,6 +125,12 @@ class AscentInpainterTest {
         for (y in 200 until 400) {
             page.pixel(260, y) shouldBe 0xFFB89CB8.toInt()
         }
+        // The artwork edge just inside the left side of the SFX box stays bright, never filled black.
+        for (y in 250 until 350) {
+            page.pixel(308, y) shouldBe 0xFFB89CB8.toInt()
+        }
+        // The white SFX strokes on the black panel side are erased.
+        (page.pixel(415, 300) and 255) shouldBe 0
     }
 
     private companion object {

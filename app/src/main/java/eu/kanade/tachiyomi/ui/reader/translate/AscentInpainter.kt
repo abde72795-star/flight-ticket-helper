@@ -191,16 +191,17 @@ internal object AscentInpainter {
             val firstRingShare = tones?.let { t ->
                 ring.sumOf { if (distance(it[0], t.first) <= 110) it[1] else 0 }.toFloat() / samples.size
             } ?: 1f
-            if (tones != null && firstRingShare < 0.3f) {
-                val kept = ring.filterNot { nearTone(tones, it[0], 110) }.map { it[0] }
+            if (tones != null && firstRingShare < 0.15f) {
+                val kept = ring.filterNot { nearTone(tones, it[0], 110) && it[1] < samples.size * 0.15f }.map { it[0] }
                 return (kept + (tones.second or OPAQUE)).toIntArray()
             }
         }
-        // A colour of the ring that is also common inside the text is lettering, unless it rules the ring.
+        // A colour of the ring that is also common inside the text is lettering, unless it covers a
+        // meaningful side of the ring (e.g. artwork bordering a dark panel behind an SFX).
         val common = cluster(110, inside).filter { it[1] >= inside.size * 0.1f }
         var picked = ring.filter { colour ->
             val share = ring.sumOf { if (distance(it[0], colour[0]) <= 110) it[1] else 0 }
-            share.toFloat() / samples.size >= 0.3f ||
+            share.toFloat() / samples.size >= 0.15f ||
                 common.isEmpty() ||
                 common.none { distance(it[0], colour[0]) <= 110 }
         }

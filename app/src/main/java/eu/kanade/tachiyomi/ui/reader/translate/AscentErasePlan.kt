@@ -81,9 +81,10 @@ internal object AscentErasePlan {
         val region = union(balloon, block.box)
         val inset = max(2, (min(region.width, region.height) * 0.03f).toInt())
         val inside = Inside(region, block.runs)
-        // A text whose box lies mostly outside a detected region (e.g. a large SFX beside a dark panel
-        // background) is lettering on artwork, not dialogue inside a balloon.
-        if (lines.all { inside.pointsOutside(it) >= 5 }) {
+        // A text whose lines cross outside a detected region (e.g. a large SFX straddling artwork and
+        // a dark panel background) must sample all surrounding colours with artwork safety limits,
+        // never the region's single background colour alone.
+        if (lines.any { inside.pointsOutside(it) >= 3 }) {
             return eraseOnArt(canvas, block, lines, artPadded, artPad, size)
         }
         work = intersect(work, grow(region, -inset)) ?: return false

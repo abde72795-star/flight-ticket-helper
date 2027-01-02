@@ -51,7 +51,7 @@ object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
     // KMK -->
-    const val VERSION = 40 // Tighter erase bounds on large SFX and balloon overflow.
+    const val VERSION = 41 // Never paint a solid fallback box over non-flat artwork.
     // KMK <--
 
     private const val PADDING_PX = 4
@@ -182,11 +182,10 @@ object PageRenderer {
                     continue
                 }
                 onModelFailed()
-                // A block of an estimated colour destroys a drawing; outside a caption the original stays.
-                if (!CaptionRegion.inCaption(page!!, p.area.toArea(), p.background)) {
-                    keptOriginal.add(p)
-                    continue
-                }
+                // A block of an estimated colour destroys a drawing; when both erasers refuse on non-flat
+                // artwork, keep the original untouched instead of painting a solid box (even beside a dark panel).
+                keptOriginal.add(p)
+                continue
             }
             // KMK <--
             fill.color = p.background
