@@ -10,38 +10,42 @@ permissions:
 
 jobs:
   import-source:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'BOOTSTRAP-COPY:')
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout chromium-lens branch
+      - name: Check out destination
         uses: actions/checkout@v4
         with:
-          ref: experiment/shinpo-vch-chromium-lens
-          fetch-depth: 0
-
-      - name: Copy full AscentEraser from balloon-field-ascent
+          fetch-depth: 1
+      - name: Import exact source commit, excluding the signing keystore
+        env:
+          SOURCE_TOKEN: ${{ secrets.SOURCE_TOKEN }}
         run: |
           set -euo pipefail
-          FILE_PATH="app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/AscentEraser.kt"
-          git fetch origin claude/balloon-field-ascent
-          git show origin/claude/balloon-field-ascent:"$FILE_PATH" > "$FILE_PATH"
-          SIZE=$(wc -c < "$FILE_PATH")
-          echo "Copied size: $SIZE bytes"
-          test "$SIZE" -ge 50000
-          sha256sum "$FILE_PATH"
+          if [ -z "${SOURCE_TOKEN:-}" ]; then
+            echo "::error::Repository secret SOURCE_TOKEN is missing."
+            exit 1
+          fi
 
-      - name: Commit and push to chromium-lens
-        run: |
-          set -euo pipefail
-          FILE_PATH="app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/AscentEraser.kt"
+          helper="$RUNNER_TEMP/token-copy.yml"
+          cp .github/workflows/token-copy.yml "$helper"
+
+          git init "$RUNNER_TEMP/source"
+          git -C "$RUNNER_TEMP/source" remote add origin "https://x-access-token:${SOURCE_TOKEN}@github.com/abde72795-star/Kodomo-Stable-Baseline.git"
+          git -C "$RUNNER_TEMP/source" fetch --depth=1 origin 03b3220d41bd4e862066afa6a9fdc86fd2153833
+          git -C "$RUNNER_TEMP/source" checkout --detach FETCH_HEAD
+
+          rsync -a --delete \
+            --exclude='.git/' \
+            --exclude='app/kodomo-experimental.keystore' \
+            "$RUNNER_TEMP/source/" "$GITHUB_WORKSPACE/"
+
+          mkdir -p .github/workflows
+          cp "$helper" .github/workflows/token-copy.yml
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$FILE_PATH"
-          if git diff --cached --quiet; then
-            echo "Already matches source"
-            exit 0
-          fi
-          git commit -m "fix(translate): restore full Claude AscentEraser from balloon-field-ascent
-
-Transfer only background-erasure system. Chromium Lens OCR unchanged."
-          git push origin HEAD:experiment/shinpo-vch-chromium-lens
+          git add -A
+          git commit -m "Import exact source 03b3220d without private signing keystore"
+          git remote set-url origin "https://x-access-token:${SOURCE_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push origin HEAD:refs/heads/exp/ai-tools
