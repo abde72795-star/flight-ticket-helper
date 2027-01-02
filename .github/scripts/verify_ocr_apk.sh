@@ -37,23 +37,7 @@ for apk in "${APKS[@]}"; do
     exit 1
   fi
 
-  local_ocr_runtime="$(grep -Ei '^lib/[^/]*(ocr|onnxruntime|opencv|paddle|ppocr|ncnn)[^/]*\.so <<<"$listing" || true)"
-  if [[ -n "$local_ocr_runtime" ]]; then
-    echo "A local OCR runtime is still packaged in $apk:" >&2
-    echo "$local_ocr_runtime" >&2
-    exit 1
-  fi
-
-  local_ocr_models="$(grep -Ei '(^|/)([^/]+\.(onnx|tflite)|[^/]+\.ncnn\.(param|bin)|ocr-model-manifest\.json)$' <<<"$listing" || true)"
-  if [[ -n "$local_ocr_models" ]]; then
-    echo "Local OCR model files are still packaged in $apk:" >&2
-    echo "$local_ocr_models" >&2
-    exit 1
-  fi
-
-  echo "APK checks passed: Chromium Lens source present; no local OCR runtime or model bundled."
-done
- <<<"$listing" || true)"
+  local_ocr_runtime="$(grep -Ei '^lib/[^/]*(ocr|onnxruntime|opencv|paddle|ppocr|ncnn)[^/]*\.so' <<<"$listing" || true)"
   if [[ -n "$local_ocr_runtime" ]]; then
     echo "A local OCR runtime is still packaged in $apk:" >&2
     echo "$local_ocr_runtime" >&2
