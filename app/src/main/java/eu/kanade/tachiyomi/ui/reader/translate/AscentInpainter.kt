@@ -248,10 +248,17 @@ internal object AscentInpainter {
             } ?: 0f
             // Trust the two-tone split only when its lettering tone is absent from the ring AND its
             // ground tone genuinely matches the surrounding ring (avoids bleached ground means when
-            // white-filled or white-outlined SFX letters are present).
+            // white-filled or white-outlined SFX letters are present). Also skip adding tones.second
+            // when a kept ring colour is already within cluster tolerance (40) of it, so a pastel
+            // outline blended into Otsu's ground half cannot pull the ground threshold toward ink.
             if (tones != null && firstRingShare < 0.15f && secondRingShare >= 0.2f) {
                 val kept = ring.filterNot { nearTone(tones, it[0], 110) && it[1] < samples.size * 0.15f }.map { it[0] }
-                return (kept + (tones.second or OPAQUE)).toIntArray()
+                val extra = if (kept.any { distance(it, tones.second) <= 40 }) {
+                    emptyList()
+                } else {
+                    listOf(tones.second or OPAQUE)
+                }
+                return (kept + extra).toIntArray()
             }
         }
         // A colour of the ring that is also common inside the text is lettering, unless it covers a
