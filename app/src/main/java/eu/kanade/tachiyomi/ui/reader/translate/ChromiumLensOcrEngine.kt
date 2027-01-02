@@ -15,7 +15,6 @@ import tachiyomi.core.common.util.system.logcat
 import java.io.ByteArrayOutputStream
 import java.security.SecureRandom
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
@@ -273,14 +272,20 @@ internal object ChromiumLensEllipsisRetry {
         val queue = IntArray(1024)
         val maxDot = (width / 56).coerceIn(8, 24)
         val maxArea = maxDot * maxDot * 4 / 5
-        val candidates = ArrayList<Pair<Dot, Int>>()
+        val candidates = ArrayList<Triple<Dot, Int, Int>>()
 
         for (y in 4 until height - 4) {
             for (x in 4 until width - 4) {
                 val i = y * width + x
-                if (seen[i] || luma(pixels[i]) >= 100) continue
+                if (seen[i]) continue
                 var head = 0
                 var tail = 0
+                val lum = luma(pixels[i])
+                val polarity = when {
+                    lum < 100 -> 1 // dark dots on a light bubble
+                    lum > 155 -> -1 // bright/white dots on a dark/black bubble (e.g. `假的……`)
+                    else -> continue
+                }
                 queue[tail++] = i
                 seen[i] = true
                 var x0 = x
@@ -303,12 +308,16 @@ internal object ChromiumLensEllipsisRetry {
                             val nx = cx + dx
                             if (nx !in 0 until width) continue
                             val j = ny * width + nx
-                            if (!seen[j] && luma(pixels[j]) < 120) {
-                                seen[j] = true
-                                if (tail >= queue.size) {
-                                    overflow = true
-                                } else {
-                                    queue[tail++] = j
+                            if (!seen[j]) {
+                                val jl = luma(pixels[j])
+                                val same = if (polarity == 1) jl < 120 else jl > 135
+                                if (same) {
+                                    seen[j] = true
+                                    if (tail >= queue.size) {
+                                        overflow = true
+                                    } else {
+                                        queue[tail++] = j
+                                    }
                                 }
                             }
                         }
@@ -332,7 +341,9 @@ internal object ChromiumLensEllipsisRetry {
                     for (xx in rx0..rx1) {
                         if (xx in (x0 - 2)..(x1 + 2) && yy in (y0 - 2)..(y1 + 2)) continue
                         val c = pixels[yy * width + xx]
-                        if (luma(c) < 140) {
+                        val cl = luma(c)
+                        val isInk = if (polarity == 1) cl < 140 else cl > 115
+                        if (isInk) {
                             bad++
                         } else {
                             sr += (c shr 16) and 0xFF
@@ -352,16 +363,16 @@ internal object ChromiumLensEllipsisRetry {
                     }
                 }
                 if (far > (sc + bad) / 8L) continue
-                candidates += Dot(x0, y0, x1 + 1, y1 + 1) to paper
+                candidates += Triple(Dot(x0, y0, x1 + 1, y1 + 1), paper, polarity)
             }
         }
 
         val erased = ArrayList<Dot>()
         for (i in candidates.indices) {
-            val (a, paper) = candidates[i]
+            val (a, paper, polarity) = candidates[i]
             val dia = a.diameter.coerceAtLeast(1)
             val hasAlignedMate = candidates.indices.any { j ->
-                if (i == j) return@any false
+                if (i == j || candidates[j].third != polarity) return@any false
                 val b = candidates[j].first
                 val bd = b.diameter.coerceAtLeast(1)
                 abs(a.centerY - b.centerY) <= max(4, dia) &&
@@ -622,8 +633,12 @@ internal object ChromiumLensProtocol {
         val sy = if (coordinateType == 2) 1f else imageHeight.toFloat()
         val cosine = cos(radians)
         val sine = sin(radians)
-        val halfWidth = boxWidth / 2f
-        val halfHeight = boxHeight / 2f
+        // Rotate in pixel space (not normalized space) so tall webtoons (e.g. 900x2000) never
+        // shear quads or inflate angles by H/W (e.g. turning -12° into -34°).
+        val centerX = cx * sx
+        val centerY = cy * sy
+        val halfWidth = boxWidth * sx / 2f
+        val halfHeight = boxHeight * sy / 2f
         val local = listOf(
             -halfWidth to -halfHeight,
             halfWidth to -halfHeight,
@@ -631,8 +646,8 @@ internal object ChromiumLensProtocol {
             -halfWidth to halfHeight,
         )
         val corners = local.flatMap { (u, v) ->
-            val x = (cx + u * cosine - v * sine) * sx
-            val y = (cy + u * sine + v * cosine) * sy
+            val x = centerX + u * cosine - v * sine
+            val y = centerY + u * sine + v * cosine
             listOf(x, y)
         }
         val xs = corners.filterIndexed { index, _ -> index % 2 == 0 }
@@ -647,7 +662,7 @@ internal object ChromiumLensProtocol {
         val bottom = ceil(maxY).toInt().coerceIn(top, imageHeight)
         if (right <= left || bottom <= top) return null
 
-        var degrees = Math.toDegrees(atan2(sine.toDouble() * sy, cosine.toDouble() * sx)) % 180.0
+        var degrees = Math.toDegrees(radians.toDouble()) % 180.0
         if (degrees > 90.0) degrees -= 180.0
         if (degrees <= -90.0) degrees += 180.0
         val angle = if (abs(degrees) < TextGeometry.MIN_TILT.toDouble() || abs(degrees) > TextGeometry.MAX_TILT.toDouble()) 0f else degrees.toFloat()

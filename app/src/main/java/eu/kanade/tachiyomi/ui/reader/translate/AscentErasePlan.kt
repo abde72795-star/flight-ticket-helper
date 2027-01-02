@@ -218,16 +218,34 @@ internal object AscentErasePlan {
         size: Int,
     ): Boolean {
         var rebuilt = 0
+        val refused = ArrayList<Int>()
         for (i in lines.indices) {
             val line = artPadded[i]
             val quad = grownQuad(block, i, artPad)
-            rebuilt += AscentInpainter.erase(
+            val erased = AscentInpainter.erase(
                 canvas,
                 grow(line, 4),
                 size,
                 geometry = { x, y -> if (quad != null) inQuad(x, y, quad) else line.holds(x, y) },
                 strokeLimit = 0.55f,
             )
+            if (erased > 0) rebuilt += erased else refused += i
+        }
+        // If sibling words of the same block erased cleanly on this artwork, a refused dense glyph
+        // (e.g. bold white-on-dark CJK `的` around 56% ink) must not be left untouched under the
+        // Arabic translation; retry it with a slightly wider ink cap.
+        if (rebuilt > 0 && refused.isNotEmpty()) {
+            for (i in refused) {
+                val line = artPadded[i]
+                val quad = grownQuad(block, i, artPad)
+                rebuilt += AscentInpainter.erase(
+                    canvas,
+                    grow(line, 4),
+                    size,
+                    geometry = { x, y -> if (quad != null) inQuad(x, y, quad) else line.holds(x, y) },
+                    strokeLimit = 0.72f,
+                )
+            }
         }
         return rebuilt != 0
     }

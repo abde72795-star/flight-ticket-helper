@@ -127,6 +127,47 @@ class ChromiumLensProtocolTest {
     }
 
     @Test
+    fun `strips aligned white ellipsis dots on dark bubbles without touching light strokes`() {
+        val w = 200
+        val h = 100
+        val dark = 0xFF060608.toInt()
+        val white = 0xFFF2F2F2.toInt()
+        val pixels = IntArray(w * h) { dark }
+        for (y in 25..65) for (x in 20..32) pixels[y * w + x] = white
+        for (k in 0 until 6) {
+            val dx = 60 + k * 14
+            for (y in 44..49) for (x in dx..dx + 5) pixels[y * w + x] = white
+        }
+
+        val cleaned = ChromiumLensEllipsisRetry.stripAlignedEllipses(pixels, w, h)
+
+        assertEquals(6, cleaned.dots.size)
+        assertEquals(white, cleaned.pixels[45 * w + 25]) // bright glyph stroke preserved
+        assertEquals(dark, cleaned.pixels[46 * w + 62]) // white ellipsis dot erased on dark bubble
+    }
+
+    @Test
+    fun `preserves true pixel-space tilt angle on tall webtoon aspect ratios`() {
+        val radians = -0.295f // ~ -16.9° (real SQUELCH slope)
+        val geometry = geometry(0.5f, 0.5f, 0.4f, 0.08f, radians)
+        val word = message(
+            stringField(2, "SQUELCH"),
+            stringField(3, ""),
+            messageField(4, geometry),
+        )
+        val line = message(messageField(1, word), messageField(2, geometry))
+        val paragraph = message(messageField(2, line), messageField(3, geometry))
+        val response = message(messageField(2, message(messageField(3, message(messageField(1, message(messageField(1, paragraph))))))))
+
+        val block = ChromiumLensProtocol.parseResponse(response, 900, 2000).single()
+
+        // Must stay ~ -16.9°, NOT inflated by H/W = 2.22 to ~ -34°!
+        assertEquals(-16.9f, block.angle, 0.5f)
+        // Top edge angle of corners must match block.angle without aspect-ratio shear.
+        assertEquals(-16.9f, TextGeometry.angleOf(block.corners), 0.5f)
+    }
+
+    @Test
     fun `mergeRecovered keeps real text replaces punctuation hits and expands over dots`() {
         val existing = TextBlock(android.graphics.Rect(10, 200, 180, 260), "هل يمكنك؟")
         val junkDots = TextBlock(android.graphics.Rect(100, 40, 160, 70), "...")

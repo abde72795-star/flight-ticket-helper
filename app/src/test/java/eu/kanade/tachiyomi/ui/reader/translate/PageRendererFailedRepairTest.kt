@@ -98,6 +98,32 @@ class PageRendererFailedRepairTest {
     }
 
     @Test
+    fun missingMiddleWordBetweenOuterWordBoxesIsStillErased() {
+        val bitmap = Bitmap.createBitmap(200, 80, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.rgb(202, 210, 213))
+        // Left char (covered), middle char (MISSING from wordBoxes!), right bang (covered)
+        for (y in 20..60) for (x in 20..50) if (x in 30..40 || y in 36..44) bitmap.setPixel(x, y, Color.BLACK)
+        for (y in 20..60) for (x in 85..115) if (x in 95..105 || y in 22..30) bitmap.setPixel(x, y, Color.BLACK)
+        for (y in 20..60) for (x in 155..170) bitmap.setPixel(x, y, Color.BLACK)
+
+        val block = TranslatedBlock(
+            box = Rect(18, 18, 174, 62),
+            original = "假的！",
+            translated = "X",
+            wordBoxes = listOf(
+                OcrWordBox("假", "", Rect(20, 20, 50, 60)),
+                OcrWordBox("！", "", Rect(155, 20, 170, 60)),
+            ),
+        )
+        PageRenderer.render(bitmap, listOf(block), RenderStyle(opacity = 0f))
+
+        // Middle missing glyph (`的` at x=100, y=26) must be erased back to paper grey!
+        val cleared = bitmap.getPixel(100, 26)
+        (Color.red(cleared) > 150) shouldBe true
+        bitmap.recycle()
+    }
+
+    @Test
     fun artworkIsLeftUntouchedWhenItsRepairFails() {
         val source = artwork()
 

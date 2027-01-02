@@ -51,7 +51,7 @@ object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
     // KMK -->
-    const val VERSION = 43 // Keep translations centred on original text and rotate around inner rect.
+    const val VERSION = 44 // Pixel-space Lens quads/angles, dual-polarity ellipsis retry, gap-aware word coverage.
     // KMK <--
 
     private const val PADDING_PX = 4
@@ -256,11 +256,14 @@ object PageRenderer {
             val lines = if (matched.isEmpty()) {
                 emptyList()
             } else {
-                val union = Rect(matched.first().box)
-                matched.drop(1).forEach { union.union(it.box) }
-                val unionArea = union.width().coerceAtLeast(1).toLong() * union.height().coerceAtLeast(1)
+                // Check total covered word area (not union!) so a missing middle glyph like `的`
+                // between `假` and `!` still triggers adding `box` instead of staying untouched
+                // beneath the Arabic translation.
                 val boxArea = box.width().coerceAtLeast(1).toLong() * box.height().coerceAtLeast(1)
-                if (unionArea < boxArea * 7 / 10) matched.map { it.box } + box else matched.map { it.box }
+                val coveredArea = matched.sumOf { word ->
+                    word.box.width().coerceAtLeast(1).toLong() * word.box.height().coerceAtLeast(1)
+                }
+                if (coveredArea < boxArea * 7 / 10) matched.map { it.box } + box else matched.map { it.box }
             }
             val polygons = if (matched.isEmpty()) {
                 listOf(p.block.outline())
