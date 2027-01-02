@@ -24,7 +24,13 @@ internal object AscentErasePlan {
         val balloon: BalloonField.Box? = null,
         /** The balloon's inside as {y, x0, x1 inclusive} runs. */
         val runs: List<IntArray> = emptyList(),
+        /** Optional exact OCR outlines (8 floats per entry, aligned with [lines] or [box]). */
+        val polygons: List<List<Float>> = emptyList(),
     )
+
+    private const val MAX_ART_PAD = 12
+    private const val MAX_BALLOON_PAD = 24
+    private const val MAX_OVERFLOW_PAD = 8
 
     /** Erases every block and returns, for each, whether anything was rebuilt. */
     fun erase(canvas: AscentInpainter.Canvas, blocks: List<Block>): BooleanArray {
@@ -43,9 +49,12 @@ internal object AscentErasePlan {
 
     private fun erase(canvas: AscentInpainter.Canvas, block: Block, secondPasses: MutableList<() -> Unit>): Boolean {
         val size = textSize(block)
-        val pad = max(2, ((if (block.onArt) 0.12f else 0.3f) * size).toInt())
+        val artPad = (0.12f * size).toInt().coerceIn(2, MAX_ART_PAD)
+        val pad = if (block.onArt) artPad else (0.3f * size).toInt().coerceIn(2, MAX_BALLOON_PAD)
+        val overflowPad = (0.08f * size).toInt().coerceIn(2, MAX_OVERFLOW_PAD)
         val lines = block.lines.ifEmpty { listOf(block.box) }
         val padded = lines.map { grow(it, pad) }
+        val artPadded = lines.map { grow(it, artPad) }
         val balloon = block.balloon.takeIf { block.runs.isNotEmpty() }
         val reach = when {
             block.onArt -> 0.25f
@@ -65,24 +74,19 @@ internal object AscentErasePlan {
                     paper = block.paper,
                 ) != 0
             }
-            var rebuilt = 0
-            for (line in padded) {
-                rebuilt += AscentInpainter.erase(
-                    canvas,
-                    grow(line, 4),
-                    size,
-                    geometry = { x, y -> line.holds(x, y) },
-                    strokeLimit = 0.55f,
-                )
-            }
-            return rebuilt != 0
+            return eraseOnArt(canvas, block, lines, artPadded, artPad, size)
         }
 
         // Stay off the balloon's own outline.
         val region = union(balloon, block.box)
         val inset = max(2, (min(region.width, region.height) * 0.03f).toInt())
-        work = intersect(work, grow(region, -inset)) ?: return false
         val inside = Inside(region, block.runs)
+        // A text whose box lies mostly outside a detected region (e.g. a large SFX beside a dark panel
+        // background) is lettering on artwork, not dialogue inside a balloon.
+        if (lines.all { inside.pointsOutside(it) >= 5 }) {
+            return eraseOnArt(canvas, block, lines, artPadded, artPad, size)
+        }
+        work = intersect(work, grow(region, -inset)) ?: return false
         val core = work
 
         val stretched = if (block.vertical) {
@@ -94,8 +98,10 @@ internal object AscentErasePlan {
             stretched.forEach { work = union(work, it) }
             work = intersect(work, grow(region, -inset)) ?: work
         }
-        // Lines that stick out of the balloon are cleaned outside it too.
-        val overflowing = lines.indices.filter { inside.pointsOutside(lines[it]) >= 3 }.map { padded[it] }
+        // Lines that stick out of the balloon are cleaned outside it with a tight art margin only.
+        val overflowIndexes = lines.indices.filter { inside.pointsOutside(lines[it]) >= 3 }
+        val overflowing = overflowIndexes.map { index -> grow(lines[index], overflowPad) }
+        val overflowQuads = overflowIndexes.map { index -> grownQuad(block, index, overflowPad) }
         overflowing.forEach { work = union(work, it) }
 
         val rebuilt = AscentInpainter.erase(
@@ -104,13 +110,22 @@ internal object AscentErasePlan {
             size,
             geometry = { x, y ->
                 lines.any { it.holds(x, y) } ||
-                    overflowing.any { it.holds(x, y) } ||
+                    overflowing.indices.any { k ->
+                        val quad = overflowQuads[k]
+                        if (quad != null) inQuad(x, y, quad) else overflowing[k].holds(x, y)
+                    } ||
                     (inside.onRun(x, y) && (core.holds(x, y) || stretched.any { it.holds(x, y) }))
             },
             allowed = { x, y ->
-                lines.any { it.holds(x, y) } || inside.within(x, y) || overflowing.any { it.holds(x, y) }
+                lines.any { it.holds(x, y) } ||
+                    inside.within(x, y) ||
+                    overflowing.indices.any { k ->
+                        val quad = overflowQuads[k]
+                        if (quad != null) inQuad(x, y, quad) else overflowing[k].holds(x, y)
+                    }
             },
             quietGround = { x, y -> inside.onRun(x, y) && padded.none { it.holds(x, y) } },
+            strokeLimit = if (overflowing.isNotEmpty()) 0.55f else 1f,
         )
         if (rebuilt == 0) return false
 
@@ -176,6 +191,52 @@ internal object AscentErasePlan {
             }
             return count
         }
+    }
+
+    private fun eraseOnArt(
+        canvas: AscentInpainter.Canvas,
+        block: Block,
+        lines: List<BalloonField.Box>,
+        artPadded: List<BalloonField.Box>,
+        artPad: Int,
+        size: Int,
+    ): Boolean {
+        var rebuilt = 0
+        for (i in lines.indices) {
+            val line = artPadded[i]
+            val quad = grownQuad(block, i, artPad)
+            rebuilt += AscentInpainter.erase(
+                canvas,
+                grow(line, 4),
+                size,
+                geometry = { x, y -> if (quad != null) inQuad(x, y, quad) else line.holds(x, y) },
+                strokeLimit = 0.55f,
+            )
+        }
+        return rebuilt != 0
+    }
+
+    private fun grownQuad(block: Block, index: Int, pad: Int): List<Float>? {
+        val corners = block.polygons.getOrNull(index)?.takeIf { it.size == 8 } ?: return null
+        val angle = TextGeometry.angleOf(corners)
+        if (angle == 0f) return null
+        return TextGeometry.orientedBounds(corners, angle, pad.toFloat())
+    }
+
+    private fun inQuad(x: Int, y: Int, q: List<Float>): Boolean {
+        val px = x + 0.5f
+        val py = y + 0.5f
+        var positive = false
+        var negative = false
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4
+            val cross = (q[j * 2] - q[i * 2]) * (py - q[i * 2 + 1]) -
+                (q[j * 2 + 1] - q[i * 2 + 1]) * (px - q[i * 2])
+            if (cross > 0f) positive = true
+            if (cross < 0f) negative = true
+            if (positive && negative) return false
+        }
+        return true
     }
 
     /** [line] extended up and down to the balloon's ends in its columns, by at most [limit]. */

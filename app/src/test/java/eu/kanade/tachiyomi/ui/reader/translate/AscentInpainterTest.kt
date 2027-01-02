@@ -96,6 +96,37 @@ class AscentInpainterTest {
         far shouldBe 0
     }
 
+    @Test
+    fun `large overflowing SFX beside a dark panel does not wipe artwork far outside its box`() {
+        val page = Page(700, 600)
+        // Left side bright artwork (purple/light robe), right side solid black panel background.
+        page.fill(0, 0, 320, 600, 0xFFB89CB8.toInt())
+        page.fill(320, 0, 700, 600, gray(0))
+        // White SFX glyph mostly straddling the right side of the artwork edge.
+        page.fill(340, 200, 500, 230, gray(255))
+        page.fill(400, 200, 430, 400, gray(255))
+
+        val balloonBox = BalloonField.Box(320, 0, 700, 600)
+        val runs = (0 until 600).map { y -> intArrayOf(y, 320, 699) }
+        val sfxBox = BalloonField.Box(300, 180, 520, 420)
+        val block = AscentErasePlan.Block(
+            box = sfxBox,
+            lines = listOf(sfxBox),
+            paper = gray(0),
+            vertical = false,
+            onArt = false,
+            balloon = balloonBox,
+            runs = runs,
+        )
+
+        AscentErasePlan.erase(page, listOf(block))
+
+        // Pixels well to the left of the SFX box (where an uncapped 0.3*size pad ~66px used to reach) stay untouched.
+        for (y in 200 until 400) {
+            page.pixel(260, y) shouldBe 0xFFB89CB8.toInt()
+        }
+    }
+
     private companion object {
         val PINK = 0xFFFFD0D0.toInt()
         fun gray(value: Int) = (0xFF shl 24) or (value shl 16) or (value shl 8) or value

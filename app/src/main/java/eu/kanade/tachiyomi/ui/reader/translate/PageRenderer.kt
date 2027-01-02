@@ -51,7 +51,7 @@ object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
     // KMK -->
-    const val VERSION = 39 // Neighbour-aware partial drawing.
+    const val VERSION = 40 // Tighter erase bounds on large SFX and balloon overflow.
     // KMK <--
 
     private const val PADDING_PX = 4
@@ -248,9 +248,16 @@ object PageRenderer {
             val balloon = CaptionRegion.balloonAt(page, box.toArea())
             // Chromium Lens already supplies word rectangles. Use those as precise erase runs;
             // fall back to the block rectangle inside AscentErasePlan when no word geometry exists.
-            val lines = p.block.wordBoxes.map { it.box }.filter { line ->
+            val matched = p.block.wordBoxes.filter { word ->
+                val line = word.box
                 line.left >= box.left - LINE_SLACK && line.top >= box.top - LINE_SLACK &&
                     line.right <= box.right + LINE_SLACK && line.bottom <= box.bottom + LINE_SLACK
+            }
+            val lines = matched.map { it.box }
+            val polygons = if (matched.isNotEmpty()) {
+                matched.map { it.corners.takeIf { c -> c.size == 8 } ?: emptyList() }
+            } else {
+                listOf(p.block.outline())
             }
             AscentErasePlan.Block(
                 box = box.toEraseBox(),
@@ -260,6 +267,7 @@ object PageRenderer {
                 onArt = balloon == null && !TextEraser.isFlat(out, p.area, p.background),
                 balloon = balloon?.bounds,
                 runs = balloon?.runs().orEmpty(),
+                polygons = polygons,
             )
         }
         val erased = AscentErasePlan.erase(BitmapCanvas(out), blocks)
