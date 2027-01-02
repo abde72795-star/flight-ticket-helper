@@ -71,6 +71,39 @@ class TextLayoutTest {
         merged.map { it.text } shouldBe listOf("今天晚上我们回家")
     }
 
+
+    @Test
+    fun `horizontal line grouping preserves Lens word geometry`() {
+        val first = OcrWordBox("你好", "", Rect(10, 10, 45, 30))
+        val second = OcrWordBox("friend", "", Rect(55, 10, 100, 30))
+        val merged = TextLayout.mergeLines(
+            listOf(
+                TextBlock(Rect(10, 10, 50, 30), "你好", wordBoxes = listOf(first)),
+                TextBlock(Rect(55, 10, 105, 30), "friend", wordBoxes = listOf(second)),
+            ),
+        )
+
+        merged.single().wordBoxes.map { it.text } shouldBe listOf("你好", "friend")
+        merged.single().wordBoxes.map { it.box.left } shouldBe listOf(10, 55)
+    }
+
+    @Test
+    fun `vertical column grouping preserves Lens word geometry`() {
+        val left = OcrWordBox("我们", "", Rect(100, 50, 140, 250))
+        val right = OcrWordBox("今天", "", Rect(150, 50, 190, 250))
+        val merged = TextLayout.mergeVerticalColumns(
+            TextLayout.mergeLines(
+                listOf(
+                    TextBlock(Rect(100, 50, 140, 250), "我们", wordBoxes = listOf(left)),
+                    TextBlock(Rect(150, 50, 190, 250), "今天", wordBoxes = listOf(right)),
+                ),
+                joinStacked = true,
+            ),
+        )
+
+        merged.single().wordBoxes.map { it.text } shouldBe listOf("今天", "我们")
+    }
+
     @Test
     fun `translation normalization keeps CJK compact and mixed scripts readable`() {
         TextLayout.normalizeForTranslation("你好世界\n朋友") shouldBe "你好世界朋友"

@@ -44,7 +44,7 @@ object TextLayout {
             // KMK -->
             val (box, angle, outline) = mergedGeometry(ordered)
             val text = ordered.joinToString(separator = "\n") { it.text.trim() }
-            TextBlock(box, text, confidence = aggregateConfidence(ordered), angle = angle, corners = outline)
+            TextBlock(box, text, confidence = aggregateConfidence(ordered), angle = angle, corners = outline, wordBoxes = ordered.flatMap { it.wordBoxes })
             // KMK <--
         }
         return orderBlocks(merged + columns) // KMK
@@ -93,7 +93,7 @@ object TextLayout {
             }
             // KMK -->
             val (_, angle, outline) = mergedGeometry(ordered)
-            TextBlock(bounds, text.toString(), confidence = aggregateConfidence(ordered), angle = angle, corners = outline)
+            TextBlock(bounds, text.toString(), confidence = aggregateConfidence(ordered), angle = angle, corners = outline, wordBoxes = ordered.flatMap { it.wordBoxes })
             // KMK <--
         }
     }
@@ -129,6 +129,7 @@ object TextLayout {
         val bottom: Int,
         val text: String,
         val confidence: Float? = null,
+        val wordBoxes: List<OcrWordBox> = emptyList(),
     ) {
         val width get() = right - left
         val height get() = bottom - top
@@ -161,6 +162,7 @@ object TextLayout {
                 bottom = ordered.maxOf { it.bottom },
                 text = ordered.joinToString(separator = "") { it.text.replace("\n", "").trim() },
                 confidence = aggregateTextConfidence(ordered.map { it.text to it.confidence }),
+                wordBoxes = ordered.flatMap { it.wordBoxes },
             )
         }.sortedByDescending { it.centerX }
     }
@@ -210,14 +212,15 @@ object TextLayout {
                 ordered.joinToString(separator = "") { it.text.replace("\n", "").trim() },
                 verticalSource = true,
                 confidence = aggregateConfidence(ordered),
+                wordBoxes = ordered.flatMap { it.wordBoxes },
             )
         }
         val merged = mergeVerticalColumnSegments(
-            columns = columnBlocks.map { VerticalTextColumn(it.box.left, it.box.top, it.box.right, it.box.bottom, it.text, it.confidence) },
+            columns = columnBlocks.map { VerticalTextColumn(it.box.left, it.box.top, it.box.right, it.box.bottom, it.text, it.confidence, it.wordBoxes) },
             sameSpeechRegion = { a, b ->
                 sameSpeechRegion(
-                    TextBlock(android.graphics.Rect(a.left, a.top, a.right, a.bottom), a.text),
-                    TextBlock(android.graphics.Rect(b.left, b.top, b.right, b.bottom), b.text),
+                    TextBlock(android.graphics.Rect(a.left, a.top, a.right, a.bottom), a.text, wordBoxes = a.wordBoxes),
+                    TextBlock(android.graphics.Rect(b.left, b.top, b.right, b.bottom), b.text, wordBoxes = b.wordBoxes),
                 )
             },
         ).map {
@@ -226,6 +229,7 @@ object TextLayout {
                 it.text,
                 verticalSource = true,
                 confidence = it.confidence,
+                wordBoxes = it.wordBoxes,
             )
         }
         return orderBlocks(nonVertical + merged)
