@@ -134,6 +134,7 @@ jobs:
 
               echo "Gradle command failed (exit=$status); compiler diagnostics:"
               grep -n -E '(^e: |^w: |Unresolved reference|Conflicting declarations|Redeclaration|Overload resolution ambiguity|Type mismatch|No value passed|Too many arguments|Not enough information|Expecting |Cannot access)' "$log_file" | head -n 140 || true
+              grep -n -B 1 -A 4 -E '(FAILED$|AssertionError|AssertionFailedError)' "$log_file" | head -n 80 || true
               echo "Gradle diagnostic tail:"
               tail -n 180 "$log_file"
               if ! grep -Eiq 'HTTP (429|5[0-9][0-9])|Too Many Requests|Service Unavailable|temporarily unavailable|Connection reset|Connection timed out|Read timed out|UnknownHostException|Could not (GET|HEAD)' "$log_file"; then

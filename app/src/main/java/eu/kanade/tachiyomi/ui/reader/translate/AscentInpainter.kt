@@ -188,7 +188,10 @@ internal object AscentInpainter {
 
         if (quietGround == null) {
             val tones = twoTone(pixels, rect.width, text)
-            if (tones != null) {
+            val firstRingShare = tones?.let { t ->
+                ring.sumOf { if (distance(it[0], t.first) <= 110) it[1] else 0 }.toFloat() / samples.size
+            } ?: 1f
+            if (tones != null && firstRingShare < 0.3f) {
                 val kept = ring.filterNot { nearTone(tones, it[0], 110) }.map { it[0] }
                 return (kept + (tones.second or OPAQUE)).toIntArray()
             }
