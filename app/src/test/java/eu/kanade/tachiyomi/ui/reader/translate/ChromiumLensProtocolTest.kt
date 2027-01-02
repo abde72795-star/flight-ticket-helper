@@ -94,6 +94,55 @@ class ChromiumLensProtocolTest {
         assertEquals(0, blocks.single().readingOrder)
     }
 
+    @Test
+    fun `finds unread flat speech bubble and skips one already covered by Lens`() {
+        val sw = 100
+        val sh = 100
+        val pixels = IntArray(sw * sh) { 0xFF000000.toInt() }
+        // Bubble 1 (already read): light grey ellipse-ish rect
+        for (y in 10..28) for (x in 10..40) pixels[y * sw + x] = 0xFFB0B8BC.toInt()
+        // Bubble 2 (missed): light grey rect
+        for (y in 55..75) for (x in 50..85) pixels[y * sw + x] = 0xFFB0B8BC.toInt()
+
+        val found = ChromiumLensBubbleRetry.findCandidates(
+            pixels = pixels,
+            sw = sw,
+            sh = sh,
+            fullWidth = sw * 3,
+            fullHeight = sh * 3,
+            scale = 3,
+            existingBoxes = listOf(intArrayOf(45, 45, 90, 65)),
+        )
+
+        assertEquals(1, found.size)
+        assertEquals(150, found.single().left)
+        assertEquals(165, found.single().top)
+    }
+
+    @Test
+    fun `strips isolated ellipsis dots while keeping text stroke intact and expands box over dots`() {
+        val w = 160
+        val h = 80
+        val paper = 0xFFB0B8BC.toInt()
+        val ink = 0xFF101010.toInt()
+        val pixels = IntArray(w * h) { paper }
+        // A tall glyph stroke on the left
+        for (y in 20..60) for (x in 20..30) pixels[y * w + x] = ink
+        // Six small isolated ellipsis dots on the right
+        for (k in 0 until 6) {
+            val dx = 60 + k * 14
+            for (y in 44..48) for (x in dx..dx + 4) pixels[y * w + x] = ink
+        }
+
+        val cleaned = ChromiumLensBubbleRetry.stripIsolatedDots(pixels, w, h, paper)
+
+        assertEquals(6, cleaned.dots.size)
+        assertEquals(ink, cleaned.pixels[40 * w + 25]) // glyph stroke preserved
+        assertEquals(paper, cleaned.pixels[46 * w + 62]) // dot erased
+        val expanded = ChromiumLensBubbleRetry.expandForDots(intArrayOf(20, 20, 35, 60), cleaned.dots)
+        assertTrue(expanded[2] >= 134)
+    }
+
     private data class WireField(
         val number: Int,
         val wireType: Int,

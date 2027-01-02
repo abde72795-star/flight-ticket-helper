@@ -759,7 +759,7 @@ object PageTranslationService {
             "translation-language-stage=${preferences.translationLanguageStage().get()}",
             "translation-language-secondary=${preferences.translationSecondaryLanguage().get()}",
             "translation-language-tertiary=${preferences.translationTertiaryLanguage().get()}",
-            "ocr-pipeline=chromium-lens-crupload-protobuf-full-page-v1",
+            "ocr-pipeline=chromium-lens-crupload-protobuf-full-page-v2",
             "ocr-reading=chromium-lens-only-v1",
             "translation-quality=arabic-script-gate-v4-indexed-comic-accuracy",
             "translation-scheduling=progressive-400-700-700-context-v4",
