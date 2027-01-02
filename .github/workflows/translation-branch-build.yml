@@ -43,6 +43,7 @@ permissions:
   actions: read
 
 concurrency:
+  # Give every pushed revision its own group: GitHub otherwise replaces older pending runs.
   group: shinpo-final-ocr-inpaint-${{ github.ref }}
   cancel-in-progress: true
 
@@ -57,29 +58,6 @@ jobs:
           fetch-depth: 0
           submodules: false
 
-      - name: Restore full Claude AscentEraser from balloon-field-ascent
-        if: github.ref_name == 'experiment/shinpo-vch-chromium-lens'
-        shell: bash
-        run: |
-          set -euo pipefail
-          FILE_PATH="app/src/main/java/eu/kanade/tachiyomi/ui/reader/translate/AscentEraser.kt"
-          git fetch origin claude/balloon-field-ascent
-          git show origin/claude/balloon-field-ascent:"$FILE_PATH" > "$FILE_PATH"
-          SIZE=$(wc -c < "$FILE_PATH")
-          echo "Copied size: $SIZE bytes"
-          test "$SIZE" -ge 50000
-          sha256sum "$FILE_PATH"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$FILE_PATH"
-          if git diff --cached --quiet; then
-            echo "AscentEraser already matches source"
-          else
-            git commit -m "fix(translate): restore full Claude AscentEraser from balloon-field-ascent"
-            git push origin HEAD:experiment/shinpo-vch-chromium-lens
-            echo "Pushed full AscentEraser"
-          fi
-
       - name: Set up JDK
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         with:
@@ -89,6 +67,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
         with:
+          # Keep Gradle wrapper, dependency and build caches between workflow runs.
           cache-disabled: false
           cache-read-only: false
 
@@ -124,17 +103,21 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          # KMK -->
+          # Log memory and disk every 30s, so a runner shutdown can be diagnosed from the log.
           ( while true; do
               echo "[monitor $(date -u +%T)] $(free -m | awk '/^Mem:/{print "mem_used="$3"MB mem_avail="$7"MB"} /^Swap:/{print "swap_used="$3"MB"}' | tr '\n' ' ')disk_free=$(df -h --output=avail / | tail -1 | tr -d ' ')"
               sleep 30
             done ) &
           monitor_pid=$!
           trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
+          # Lower peak memory: one task at a time and smaller Gradle/Kotlin heaps (CI only).
           low_memory=(--no-parallel --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8" "-Pkotlin.daemon.jvmargs=-Xmx2g")
           if [[ "$GITHUB_REF_NAME" == "experiment/shinpo-vch-chromium-lens" ]]; then
             low_memory+=("-Pshinpo-vch-signing=true")
             echo "VCH-only Gradle signing property enabled."
           fi
+          # KMK <--
           retry_gradle() {
             local attempt=1 status=0 log_file="$RUNNER_TEMP/gradle-attempt.log"
             while (( attempt <= 3 )); do
@@ -148,6 +131,7 @@ jobs:
                 grep -E '(^> Task |BUILD SUCCESSFUL|Deprecated Gradle features)' "$log_file" | tail -n 18 || tail -n 18 "$log_file"
                 return 0
               fi
+
               echo "Gradle command failed (exit=$status); compiler diagnostics:"
               grep -n -E '(^e: |^w: |Unresolved reference|Conflicting declarations|Redeclaration|Overload resolution ambiguity|Type mismatch|No value passed|Too many arguments|Not enough information|Expecting |Cannot access)' "$log_file" | head -n 140 || true
               echo "Gradle diagnostic tail:"
@@ -164,11 +148,13 @@ jobs:
             done
             return "$status"
           }
+          # Normalize the inherited source tree before enforcing the formatting gate.
           retry_gradle spotlessApply --console=plain
           retry_gradle spotlessCheck --console=plain
           retry_gradle :app:compilePreviewKotlin --stacktrace --console=plain
           retry_gradle :app:testReleaseUnitTest --console=plain
           retry_gradle verifySqlDelightMigration --console=plain
+          # KMK: free the daemons' memory before packaging the APK.
           ./gradlew --stop
           retry_gradle assemblePreview --console=plain
 
