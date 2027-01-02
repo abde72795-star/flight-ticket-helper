@@ -83,6 +83,16 @@ internal object CaptionRegion {
         }
     }
 
+    /** The balloon around the text at [box], or null when no confident balloon owns it. */
+    fun balloonAt(page: Page, box: PageRenderer.Area): BalloonField.Balloon? {
+        val field = page.balloons ?: return null
+        val text = BalloonField.Box(box.left, box.top, box.right, box.bottom)
+        return synchronized(field) {
+            val balloon = field.lookup(text) ?: field.claim(text) ?: field.attach(text)
+            balloon?.takeIf { it.confidence >= MIN_BALLOON_CONFIDENCE }
+        }
+    }
+
     /** [box] and the result are in full-size page pixels; null when there is no enclosed flat area. */
     fun find(page: Page, box: PageRenderer.Area, background: Int): PageRenderer.Area? {
         val f = page.factor

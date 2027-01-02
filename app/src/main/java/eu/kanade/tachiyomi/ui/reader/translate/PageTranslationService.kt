@@ -1852,5 +1852,5 @@ object PageTranslationService {
     private const val NO_SOURCE_LANGUAGE_TEXT = "لا يوجد نص باللغة المصدر المختارة في هذه الصفحة" // KMK
     // KMK -->
     // KMK <--
-    private const val CLEAN_PATCH_VERSION = "hayai-v5-feather" // KMK: Shinpo UV rewritten, older patches are stale
+    private const val CLEAN_PATCH_VERSION = "ascent-plan-v1" // KMK: Shinpo UV rewritten, older patches are stale
 }

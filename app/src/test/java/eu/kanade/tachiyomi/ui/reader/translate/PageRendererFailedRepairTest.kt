@@ -34,6 +34,40 @@ class PageRendererFailedRepairTest {
         return result
     }
 
+
+    @Test
+    fun ascentErasePlanRunsBeforeTheVchFallbackEraser() {
+        val bitmap = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.WHITE)
+        for (y in 26..33) {
+            for (x in 20..60) {
+                if ((x - 20 == y - 26) || (x - 20 == 7 - (y - 26))) {
+                    bitmap.setPixel(x, y, Color.BLACK)
+                }
+            }
+        }
+
+        var fallbackCalls = 0
+        val block = TranslatedBlock(
+            box = Rect(18, 24, 63, 36),
+            original = "X",
+            translated = "OK",
+            wordBoxes = listOf(OcrWordBox("X", "", Rect(18, 24, 63, 36))),
+        )
+        PageRenderer.render(
+            bitmap,
+            listOf(block),
+            RenderStyle(),
+            modelErase = { _, _, _, _ ->
+                fallbackCalls++
+                false
+            },
+        )
+
+        fallbackCalls shouldBe 0
+        bitmap.recycle()
+    }
+
     @Test
     fun artworkIsLeftUntouchedWhenItsRepairFails() {
         val source = artwork()
