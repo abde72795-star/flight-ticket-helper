@@ -2,12 +2,16 @@ name: Temp copy AscentEraser
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - __never_match_temp_copy_ascent__
 
 permissions:
   contents: write
 
 jobs:
   copy-eraser:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout destination branch
@@ -15,7 +19,6 @@ jobs:
         with:
           ref: experiment/shinpo-vch-chromium-lens
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Copy AscentEraser.kt from claude/balloon-field-ascent
         run: |
