@@ -21,4 +21,18 @@ class PageRendererNeighbourTest {
         separated[0].right shouldBe 60
         separated[1].left shouldBe 60
     }
+
+    @Test
+    fun leakedRoomStaysCentredOnTheOriginalTextBox() {
+        val leaked = PageRenderer.Area(0, 0, 900, 1200)
+        val box = PageRenderer.Area(205, 942, 558, 1193)
+
+        val centred = PageRenderer.centred(leaked, box)
+
+        val centerX = (centred.left + centred.right) / 2
+        val centerY = (centred.top + centred.bottom) / 2
+        centerX shouldBe (box.left + box.right) / 2
+        centerY shouldBe (box.top + box.bottom) / 2
+        (centred.top >= 600) shouldBe true
+    }
 }

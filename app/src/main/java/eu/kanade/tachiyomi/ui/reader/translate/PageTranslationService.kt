@@ -1483,7 +1483,7 @@ object PageTranslationService {
 
     /** One source-text preparation path shared by diagnostics, early reads and final provider requests. */
     private fun prepareTranslationText(text: String, sourceLanguage: String): String =
-        LatinOcrFixer.fix(TextLayout.normalizeForTranslation(text), sourceLanguage)
+        ComicSfxGlossary.normalizeSource(LatinOcrFixer.fix(TextLayout.normalizeForTranslation(text), sourceLanguage))
 
     private fun describeBlocks(blocks: List<TextBlock>): String = blocks.joinToString("") {
         val confidence = it.confidence?.let { value -> String.format(Locale.US, "%.2f", value) } ?: "-"
@@ -1554,6 +1554,39 @@ object PageTranslationService {
         onBatchTranslated: suspend (Map<Int, String>) -> Unit = {},
     ): Outcome {
         if (texts.isEmpty()) return Outcome(emptyList(), false, "")
+        // Resolve exact comic SFX locally in 0ms before hitting any cloud translator so common
+        // sound effects sound natural in Arabic and never waste network requests.
+        val instant = texts.map { ComicSfxGlossary.lookup(it, target) }
+        val remoteIndexes = texts.indices.filter { instant[it] == null }
+        if (remoteIndexes.isEmpty()) {
+            val resolved = instant.map { it.orEmpty() }
+            onBatchTranslated(resolved.indices.associateWith { resolved[it] })
+            return Outcome(resolved, false, "SFX Glossary")
+        }
+        if (remoteIndexes.size < texts.size) {
+            val instantMap = texts.indices.filter { instant[it] != null }.associateWith { instant[it].orEmpty() }
+            if (instantMap.isNotEmpty()) onBatchTranslated(instantMap)
+            val remotePosition = remoteIndexes.withIndex().associate { (pos, index) -> index to pos }
+            val subOutcome = translateAll(
+                bitmap = bitmap,
+                blocks = remoteIndexes.map { blocks[it] },
+                texts = remoteIndexes.map { texts[it] },
+                source = source,
+                target = target,
+                priority = priority,
+                checkCurrentPage = checkCurrentPage,
+                startBatch = startBatch,
+                metrics = metrics,
+            ) { completed ->
+                val mapped = LinkedHashMap<Int, String>()
+                completed.forEach { (localIndex, value) -> mapped[remoteIndexes[localIndex]] = value }
+                onBatchTranslated(mapped)
+            }
+            val merged = texts.indices.map { index ->
+                instant[index] ?: remotePosition[index]?.let { subOutcome.texts.getOrNull(it) }.orEmpty()
+            }
+            return Outcome(merged, subOutcome.usedVision, subOutcome.profileName, subOutcome.batches)
+        }
         val wantsVision = preferences.engine().get() == TranslationEngine.AI.id && preferences.visionEnabled().get()
 
         data class Planned(val batch: TranslationBatch, val band: IntRange?)
@@ -1857,5 +1890,5 @@ object PageTranslationService {
     private const val NO_SOURCE_LANGUAGE_TEXT = "لا يوجد نص باللغة المصدر المختارة في هذه الصفحة" // KMK
     // KMK -->
     // KMK <--
-    private const val CLEAN_PATCH_VERSION = "ascent-plan-v4" // KMK: Shinpo UV rewritten, older patches are stale
+    private const val CLEAN_PATCH_VERSION = "ascent-plan-v5" // KMK: Shinpo UV rewritten, older patches are stale
 }

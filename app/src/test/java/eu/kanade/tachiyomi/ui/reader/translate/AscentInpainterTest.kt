@@ -133,6 +133,35 @@ class AscentInpainterTest {
         (page.pixel(415, 300) and 255) shouldBe 0
     }
 
+    @Test
+    fun `multi-word speech balloon erases interior words even when one edge word touches the border`() {
+        val page = Page(500, 300)
+        page.fill(0, 0, 500, 300, gray(210))
+        // Balloon covering most of the page, except left edge outside x < 40
+        val balloonBox = BalloonField.Box(40, 20, 480, 280)
+        val runs = (20 until 280).map { y -> intArrayOf(y, 40, 479) }
+        // Word 1 grazing left border (`SOMEONE'S`) + Word 2 strictly inside (`STAY OUT`)
+        page.fill(25, 160, 160, 200, gray(0))
+        page.fill(180, 90, 310, 130, gray(0))
+
+        val block = AscentErasePlan.Block(
+            box = BalloonField.Box(25, 90, 310, 200),
+            lines = listOf(
+                BalloonField.Box(25, 160, 160, 200),
+                BalloonField.Box(180, 90, 310, 130),
+            ),
+            paper = gray(210),
+            vertical = false,
+            onArt = false,
+            balloon = balloonBox,
+            runs = runs,
+        )
+
+        AscentErasePlan.erase(page, listOf(block))[0] shouldBe true
+        // Interior word (`STAY OUT`) must be erased cleanly back to paper grey!
+        ((page.pixel(245, 110) and 255) > 180) shouldBe true
+    }
+
     private companion object {
         val PINK = 0xFFFFD0D0.toInt()
         fun gray(value: Int) = (0xFF shl 24) or (value shl 16) or (value shl 8) or value

@@ -51,7 +51,7 @@ object PageRenderer {
 
     /** Part of the cache key, bump when the output of [render] changes. */
     // KMK -->
-    const val VERSION = 42 // Erase uncovered part of block box when word boxes are partial.
+    const val VERSION = 43 // Keep translations centred on original text and rotate around inner rect.
     // KMK <--
 
     private const val PADDING_PX = 4
@@ -145,7 +145,7 @@ object PageRenderer {
         // Two texts found in one bubble must not both take the whole of it.
         // The room comes from the cleaned bubble around the text, never from the shape of the OCR lines.
         val page = if (written.isEmpty()) null else analysedPage?.takeIf { it.matches(out) } ?: CaptionRegion.page(out)
-        val rooms = written.map { room(page!!, it.area.toArea(), it.background, it.block.verticalSource, out.width) }
+        val rooms = written.map { room(page!!, it.area.toArea(), it.block.box.toArea(), it.background, it.block.verticalSource, out.width) }
         val inBalloon = written.indices.filter { rooms[it].second }.map { written[it] }.toSet()
         val others = neighbours.filter { other -> written.none { Rect.intersects(it.block.box, other) } }
             .map { it.toArea() }
@@ -739,21 +739,39 @@ object PageRenderer {
     /** The place for the text, and whether it is the inside of a detected balloon or caption. */
     private fun room(
         page: CaptionRegion.Page,
-        box: Area,
+        area: Area,
+        textBox: Area,
         background: Int,
         vertical: Boolean,
         pageWidth: Int,
     ): Pair<Area, Boolean> {
-        val found = CaptionRegion.room(page, box, background)
+        val found = CaptionRegion.room(page, area, background)
         if (found != null) {
             // Keep clear of the outline.
             val x = ((found.right - found.left) * BUBBLE_MARGIN / 2).roundToInt()
             val y = ((found.bottom - found.top) * BUBBLE_MARGIN / 2).roundToInt()
             val inner = Area(found.left + x, found.top + y, found.right - x, found.bottom - y)
-            val enough = (inner.right - inner.left) >= (box.right - box.left) * 0.7f
-            if (enough) return inner to true
+            val enough = (inner.right - inner.left) >= (area.right - area.left) * 0.7f
+            if (enough) return centred(inner, textBox) to true
         }
-        return (if (vertical) widen(box, pageWidth) else box) to false
+        return (if (vertical) widen(textBox, pageWidth) else textBox) to false
+    }
+
+    /**
+     * The part of [room] centred on the original text [box]. A bubble painted like the page around it lets the
+     * measured room leak past a thin outline; centred and bounded by the text's own size, the translation stays
+     * where the original was instead of moving above or beside its bubble.
+     */
+    internal fun centred(room: Area, box: Area): Area {
+        val width = max(1, box.right - box.left)
+        val height = max(1, box.bottom - box.top)
+        val x = (box.left + box.right) / 2
+        val y = (box.top + box.bottom) / 2
+        val halfWidth = min(min(x - room.left, room.right - x), max(width * 8, height * 15 / 2) / 10)
+        val halfHeight = min(min(y - room.top, room.bottom - y), max(height * 5 / 4, width / 2))
+        val wide = max(halfWidth, width / 2)
+        val tall = max(halfHeight, height / 2)
+        return Area(x - wide, y - tall, x + wide, y + tall)
     }
 
     /** Without a caption around it, a narrow column is widened about its centre. */
@@ -894,9 +912,9 @@ object PageRenderer {
         val top = inner.centerY() - layout.height / 2f
         canvas.save()
         if (kotlin.math.abs(rotationDegrees) >= 1f) {
-            // Android canvas uses clockwise-positive angles; the estimator returns image-space
-            // slope, so a rising left-to-right baseline is correctly rotated counter-clockwise.
-            canvas.rotate(rotationDegrees, area.exactCenterX(), area.exactCenterY())
+            // Rotate around [inner], the actual clipped placement rect, so a shifted/grown room
+            // never swings translated lettering outside its own bubble.
+            canvas.rotate(rotationDegrees, inner.exactCenterX(), inner.exactCenterY())
         }
         // KMK: a grown Arabic room is never clipped back to the smaller bubble outline.
         val grownRoom = inner.width() > area.width() || inner.height() > area.height()

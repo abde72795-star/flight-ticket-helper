@@ -31,6 +31,7 @@ internal object AscentErasePlan {
     private const val MAX_ART_PAD = 12
     private const val MAX_BALLOON_PAD = 24
     private const val MAX_OVERFLOW_PAD = 8
+    private const val MAX_WORK_REACH = 28
 
     /** Erases every block and returns, for each, whether anything was rebuilt. */
     fun erase(canvas: AscentInpainter.Canvas, blocks: List<Block>): BooleanArray {
@@ -56,12 +57,8 @@ internal object AscentErasePlan {
         val padded = lines.map { grow(it, pad) }
         val artPadded = lines.map { grow(it, artPad) }
         val balloon = block.balloon.takeIf { block.runs.isNotEmpty() }
-        val reach = when {
-            block.onArt -> 0.25f
-            balloon != null -> 1.6f
-            else -> 0.45f
-        }
-        var work = grow(block.box, max(3, (size * reach).toInt()))
+        val reach = if (block.onArt) 0.25f else 0.45f
+        var work = grow(block.box, min(MAX_WORK_REACH, max(3, (size * reach).toInt())))
         padded.forEach { work = union(work, it) }
 
         if (balloon == null) {
@@ -81,14 +78,14 @@ internal object AscentErasePlan {
         val region = union(balloon, block.box)
         val inset = max(2, (min(region.width, region.height) * 0.03f).toInt())
         val inside = Inside(region, block.runs)
-        // A text whose lines cross outside a detected region (e.g. a large SFX straddling artwork and
-        // a dark panel background) must sample all surrounding colours with artwork safety limits,
-        // never the region's single background colour alone.
-        if (lines.any { inside.pointsOutside(it) >= 3 }) {
+        val overflowIndexes = lines.indices.filter { inside.pointsOutside(lines[it]) >= 3 }
+        // Only redirect to artwork mode when EVERY line crosses outside the detected region
+        // (e.g. a single large SFX straddling artwork and a dark panel). Never split a multi-word
+        // speech balloon into per-word artwork calls — that skips interior words like "STAY OUT".
+        if (overflowIndexes.size == lines.size) {
             return eraseOnArt(canvas, block, lines, artPadded, artPad, size)
         }
         work = intersect(work, grow(region, -inset)) ?: return false
-        val core = work
 
         val stretched = if (block.vertical) {
             lines.map { line -> stretch(line, region, inside, size * 4) }
@@ -99,36 +96,54 @@ internal object AscentErasePlan {
             stretched.forEach { work = union(work, it) }
             work = intersect(work, grow(region, -inset)) ?: work
         }
-        // Lines that stick out of the balloon are cleaned outside it with a tight art margin only.
-        val overflowIndexes = lines.indices.filter { inside.pointsOutside(lines[it]) >= 3 }
-        val overflowing = overflowIndexes.map { index -> grow(lines[index], overflowPad) }
-        val overflowQuads = overflowIndexes.map { index -> grownQuad(block, index, overflowPad) }
-        overflowing.forEach { work = union(work, it) }
+        val lineQuads = lines.indices.map { index -> grownQuad(block, index, pad) }
+        val hasOverflow = overflowIndexes.isNotEmpty()
 
         val rebuilt = AscentInpainter.erase(
             canvas,
             work,
             size,
             geometry = { x, y ->
-                lines.any { it.holds(x, y) } ||
-                    overflowing.indices.any { k ->
-                        val quad = overflowQuads[k]
-                        if (quad != null) inQuad(x, y, quad) else overflowing[k].holds(x, y)
-                    } ||
-                    (inside.onRun(x, y) && (core.holds(x, y) || stretched.any { it.holds(x, y) }))
+                val inLine = lines.indices.any { i ->
+                    val quad = lineQuads[i]
+                    if (quad != null) inQuad(x, y, quad) else padded[i].holds(x, y)
+                }
+                (inLine && (!hasOverflow || inside.within(x, y))) ||
+                    (inside.onRun(x, y) && stretched.any { it.holds(x, y) })
             },
             allowed = { x, y ->
-                lines.any { it.holds(x, y) } ||
-                    inside.within(x, y) ||
-                    overflowing.indices.any { k ->
-                        val quad = overflowQuads[k]
-                        if (quad != null) inQuad(x, y, quad) else overflowing[k].holds(x, y)
-                    }
+                if (hasOverflow) {
+                    inside.within(x, y)
+                } else {
+                    lines.indices.any { i ->
+                        val quad = lineQuads[i]
+                        if (quad != null) inQuad(x, y, quad) else lines[i].holds(x, y)
+                    } || inside.within(x, y)
+                }
             },
             quietGround = { x, y -> inside.onRun(x, y) && padded.none { it.holds(x, y) } },
-            strokeLimit = if (overflowing.isNotEmpty()) 0.55f else 1f,
+            paper = block.paper,
+            strokeLimit = 1f,
         )
-        if (rebuilt == 0) return false
+        // Clean only the protruding outside part of overflowing lines with artwork safety limits,
+        // so the balloon's paper colour is never painted onto adjacent artwork.
+        var overflowRebuilt = 0
+        for (index in overflowIndexes) {
+            val line = grow(lines[index], overflowPad)
+            val quad = grownQuad(block, index, overflowPad)
+            overflowRebuilt += AscentInpainter.erase(
+                canvas,
+                grow(line, 4),
+                size,
+                geometry = { x, y ->
+                    !inside.within(x, y) && if (quad != null) inQuad(x, y, quad) else line.holds(x, y)
+                },
+                allowed = { x, y -> !inside.within(x, y) },
+                strokeLimit = 0.55f,
+            )
+        }
+        if (rebuilt == 0 && overflowRebuilt == 0) return false
+        if (rebuilt == 0) return true
 
         val wide = lines.map { grow(it, size) }
         val outerBand = lines.map { grow(it, 3) }
